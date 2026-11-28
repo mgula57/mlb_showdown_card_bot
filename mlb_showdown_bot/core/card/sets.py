@@ -1655,8 +1655,19 @@ class Set(str, Enum):
                     case '2000' | '2001': return "#D2D2D2"
                     case '2002': return "#b5b4b5"
                     case _: return "#FFFFFF"
+            case TemplateImageComponent.YEAR_CONTAINER:
+                # MATCHES EACH SET'S OWN SET/NUMBER BOX
+                match self.value:
+                    case '2000' | '2001': return "#01010180" # THE 2001 SET NUMBER CHIP: BLACK AT 50% OPACITY
+                    case '2003': return "#E2E2E2" # LIGHT HALF OF THE 2003 SET BOX (SITS OVER THE PHOTO)
+                    case _: return "#000000"
 
         return None
+
+    @property
+    def year_container_corner_radius(self) -> int:
+        """Corner radius of the optional year box. 00/01 match the 2001 set number chip; the other sets use square boxes."""
+        return 20 if self.is_00_01 else 0
 
     # ---------------------------------------
     # BASELINE PLAYERS

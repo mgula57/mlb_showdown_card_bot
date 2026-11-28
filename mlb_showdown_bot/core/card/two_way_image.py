@@ -208,10 +208,12 @@ class TwoWayLayout:
         return canvas
 
     @contextmanager
-    def secondary_colored(self, card: ShowdownPlayerCard) -> Iterator[None]:
-        """Temporarily render `card` in the opposite team color (primary <-> secondary)."""
+    def side_colored(self, card: ShowdownPlayerCard) -> Iterator[None]:
+        """Temporarily render `card`'s side in its own single team color, following the image coloring setting:
+        primary or secondary colors both sides alike, and multi splits them (hitter primary, pitcher secondary)."""
         original = card.image.coloring
-        card.image.coloring = ImageColoring.PRIMARY if original == ImageColoring.SECONDARY else ImageColoring.SECONDARY
+        if original == ImageColoring.MULTI:
+            card.image.coloring = ImageColoring.SECONDARY if card is self.pitcher else ImageColoring.PRIMARY
         try:
             yield
         finally:
@@ -443,9 +445,10 @@ class SplitLayout0001(TwoWayLayout):
     # ---------- PHOTO HALVES ----------
 
     def _backgrounds(self) -> Image.Image:
-        """Hitter half in the team color, pitcher half in the other team color for contrast."""
-        top = self._side_background(self.hitter)
-        with self.secondary_colored(self.pitcher):
+        """Each half in its side's team color (see `side_colored`)."""
+        with self.side_colored(self.hitter):
+            top = self._side_background(self.hitter)
+        with self.side_colored(self.pitcher):
             bottom = self._side_background(self.pitcher)
             if self.hitter.set == Set._2001:
                 bottom.alpha_composite(self._pitcher_half_logo())
@@ -489,12 +492,14 @@ class SplitLayout0001(TwoWayLayout):
 
     @cached_property
     def hitter_layers(self) -> PlayerImageGroups:
-        return self._side_layers(self.hitter)
+        """Built in the hitter half's color, like its background (team colored parallel art matches it)."""
+        with self.side_colored(self.hitter):
+            return self._side_layers(self.hitter)
 
     @cached_property
     def pitcher_layers(self) -> PlayerImageGroups:
-        """Built in the opposite team color, like the pitcher's half background (team colored parallel art matches it)."""
-        with self.secondary_colored(self.pitcher):
+        """Built in the pitcher half's color, like its background (team colored parallel art matches it)."""
+        with self.side_colored(self.pitcher):
             return self._side_layers(self.pitcher)
 
     def _side_layers(self, card: ShowdownPlayerCard) -> PlayerImageGroups:

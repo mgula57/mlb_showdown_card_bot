@@ -5537,14 +5537,19 @@ class ShowdownPlayerCard(BaseModel):
           PIL image with year range.
         """
 
-        # LOAD CONTAINER
-        path = self._template_img_path("YEAR CONTAINER")
-        year_img = Image.open(path)
+        # FLAT BOX STYLED LIKE THE SET'S OWN SET/NUMBER BOX (KEEPS THE OLD TEMPLATE'S FOOTPRINT SO PLACEMENT IS UNCHANGED)
+        # 00/01 REUSE THE 2001 SET NUMBER CHIP (151x47) AND ITS TEXT STYLE
+        is_00_01 = self.set.is_00_01
+        size, box = (165, 61), ((4, 5, 155, 52) if is_00_01 else (4, 5, 157, 52))
+        year_img = Image.new('RGBA', size, (0, 0, 0, 0))
+        box_fill = self.set.template_component_color(TemplateImageComponent.YEAR_CONTAINER, parallel=self.image.parallel)
+        year_img.paste(box_fill, (0, 0), self._rounded_rectangle_mask(size=size, box=box, radius=self.set.year_container_corner_radius))
 
-        # ADD TEXT
-        helvetica_neue_cond_bold_path = self._font_path('HelveticaNeueLtStd107ExtraBlack', extension='otf')
+        # ADD TEXT (SAME FONT AS THE SET TEXT)
+        helvetica_neue_cond_bold_path = self._font_path('Helvetica Neue 77 Bold Condensed')
         is_multi_year = len(self.stats_period.year_list) > 1
-        set_font = ImageFont.truetype(helvetica_neue_cond_bold_path, size=120 if is_multi_year else 160)
+        single_size, multi_size = (135, 110) if is_00_01 else (165, 130)
+        set_font = ImageFont.truetype(helvetica_neue_cond_bold_path, size=multi_size if is_multi_year else single_size)
         year_end = max(self.stats_period.year_list)
         year_start = min(self.stats_period.year_list)
         year_str = f'{year_start}-{year_end}' if len(self.stats_period.year_list) > 1 else f'{year_end}'
@@ -5556,7 +5561,10 @@ class ShowdownPlayerCard(BaseModel):
         )
         multi_year_y_adjustment = 3 if is_multi_year else 0
         year_text = year_text.resize((150,75), Image.Resampling.LANCZOS)
-        year_img.paste("#272727", (4,13 + multi_year_y_adjustment), year_text)
+        text_color_component = TemplateImageComponent.SET if is_00_01 else TemplateImageComponent.NUMBER
+        year_text_color = self.set.template_component_font_color(text_color_component, is_dark_mode=self.image.is_dark_mode)
+        text_y = (17 if is_00_01 else 13) + multi_year_y_adjustment
+        year_img.paste(year_text_color, (4, text_y), year_text)
 
         return year_img
 
