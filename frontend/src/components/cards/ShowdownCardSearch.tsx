@@ -167,6 +167,9 @@ type ShowdownCardSearchProps = {
      * Cards explorer.
      */
     includeTwoWayCards?: boolean;
+    /** BOT only: the points filters price a two-way card at its own side's points, not its total, so a
+     *  drafter's points budget lets it through when one side fits (it can be drafted one way) */
+    priceTwoWayBySide?: boolean;
 };
 
 // =============================================================================
@@ -854,7 +857,7 @@ const DEFAULT_QUICK_FILTERS: Record<CardSource, { id: string; name: string; filt
  * @param disableLocalStorage - Optionally disable storing and loading from local storage
  * @param verticalOffset - Vertical offset of the content that lives above
  */
-export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableStyleEditor = false, toolbarSlot, enableVariableSpeedToggle = false, includeTwoWayCards = false }: ShowdownCardSearchProps) {
+export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableStyleEditor = false, toolbarSlot, enableVariableSpeedToggle = false, includeTwoWayCards = false, priceTwoWayBySide = false }: ShowdownCardSearchProps) {
     // =============================================================================
     // CORE STATE MANAGEMENT
     // =============================================================================
@@ -1349,6 +1352,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                 ...scopeFilters,
                 variable_speed: isVariableSpeedAvailable ? filters.variable_speed : undefined,
                 two_way_cards: includeTwoWayCards && source === CardSource.BOT ? true : undefined,
+                two_way_side_points: includeTwoWayCards && priceTwoWayBySide && source === CardSource.BOT ? true : undefined,
                 page: pageNum,
                 limit: pageLimit // Cards per page
             };

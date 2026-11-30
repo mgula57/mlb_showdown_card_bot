@@ -2584,6 +2584,8 @@ const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChang
                         excludeIds={draftedCardIds}
                         resetTrigger={resetTrigger}
                         includeTwoWayCards={s.key === CardSource.BOT}
+                        // "Fits my roster" lets a two-way card through when one side fits the budget
+                        priceTwoWayBySide
                         actionButton={{
                             icon: <FaPlus />,
                             label: 'Select',

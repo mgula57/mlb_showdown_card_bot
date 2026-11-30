@@ -1156,11 +1156,23 @@ class PostgresDB:
         """WHERE clauses (AND-ed by the caller) and their bound values for a card-list `filters`
         dict: list filters become IN / array-overlap tests, `min_`/`max_` prefixes become range
         bounds, plus the special-cased search / multi-team / chart-slot / fielding filters.
-        `variable_speed` filters points/speed on their variable speed values (see `_card_list_column`)."""
+        `variable_speed` filters points/speed on their variable speed values (see `_card_list_column`).
+
+        `two_way_side_points` (popped from `filters`) prices a two-way row at its own side's points
+        for `min_points`/`max_points` instead of the card's total: a drafter's points budget should let
+        a two-way card through when one of its sides fits, since it can be drafted one way. The
+        hitting row then stands for the card when its side fits, the pitching row when only it does
+        (see `_two_way_dedupe_clause`)."""
         filter_clauses: list[sql.Composable] = []
         filter_values: list = []
         if not filters:
             return filter_clauses, filter_values
+        price_two_way_by_side = bool(filters.pop('two_way_side_points', False)) and source == 'bot'
+        def range_column(field_name: str) -> sql.Composable:
+            column = self._card_list_column(field_name, variable_speed)
+            if field_name != 'points' or not price_two_way_by_side:
+                return column
+            return sql.SQL("(CASE WHEN is_two_way_card THEN coalesce(side_points, points) ELSE {} END)").format(column)
 
         # SOURCE SPECIFIC FILTERS
         match source:
@@ -1275,14 +1287,14 @@ class PostgresDB:
             if key.startswith('min_'):
                 field_name = key[4:]  # Remove 'min_' prefix
                 filter_clauses.append(sql.SQL("({field} >= %s OR {field} IS NULL)").format(
-                    field=self._card_list_column(field_name, variable_speed)
+                    field=range_column(field_name)
                 ))
                 filter_values.append(value)
 
             elif key.startswith('max_'):
                 field_name = key[4:]  # Remove 'max_' prefix
                 filter_clauses.append(sql.SQL("{field} <= %s").format(
-                    field=self._card_list_column(field_name, variable_speed)
+                    field=range_column(field_name)
                 ))
                 filter_values.append(value)
 
