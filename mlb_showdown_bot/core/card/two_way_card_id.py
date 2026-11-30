@@ -7,7 +7,8 @@ its own `card_id` so a team roster can hold the two sides in separate slots:
 - pitching side: `{year}-{player}-(two_way)-(pitcher)-{set}`
 
 `{player}` is the MLB id (or the bref id when there's none). Single-role cards are
-`{year}-{player}-{set}` (hitter) and `{year}-{player}-(pitcher)-{set}`. Mirrored in
+`{year}-{player}-{set}` (hitter) and `{year}-{player}-(pitcher)-{set}`, or `{year}-{player}-(hitter)-{set}`
+for a hitter card with a type override (Baseball Reference seasons of two-way players). Mirrored in
 frontend/src/domain/twoWay.ts (TWO_WAY_CARD_ID): keep both in sync.
 """
 

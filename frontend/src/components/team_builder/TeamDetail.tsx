@@ -53,7 +53,7 @@ import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../do
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
 import { Modal } from '../shared/Modal';
-import { TWO_WAY_CARD_ID, rosterSlotCost, singleRoleCardId, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
+import { TWO_WAY_CARD_ID, rosterSlotCost, singleRoleCardIds, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
 import { TwoWayPlacementPicker } from './TwoWayPlacementPicker';
 import { Plate } from '../shared/Plate';
 import { buttonClass } from '../shared/buttonStyles';
@@ -809,11 +809,11 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             handleConfirmTwoWay(placement.hitting, placement.pitching, card);
             return;
         }
-        const cardId = singleRoleCardId(slotRefForCard(card).card_id, side);
+        const cardIds = singleRoleCardIds(slotRefForCard(card).card_id, side);
         const label = side === 'hitting' ? 'hitter' : 'pitcher';
         setOneWayPick({ loading: true, error: null });
         try {
-            const [regularCard] = cardId ? await fetchCardData(CardSource.BOT, { card_id: [cardId], limit: 1 }, token) : [];
+            const [regularCard] = cardIds.length ? await fetchCardData(CardSource.BOT, { card_id: cardIds, limit: 1 }, token) : [];
             if (!regularCard) {
                 setOneWayPick({ loading: false, error: `His regular ${label} card isn't available.` });
                 return;

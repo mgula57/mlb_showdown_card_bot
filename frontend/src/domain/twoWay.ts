@@ -109,9 +109,10 @@ export const TWO_WAY_CARD_ID = (() => {
         const parts = cardId.split('-');
         return parts.length >= 3 && /^\d+$/.test(parts[0]) ? `${parts[0]}-${parts[1]}` : null;
     };
-    /** Every BOT card id a player season can have in a set */
+    /** Every BOT card id a player season can have in a set. A two-way player's own cards can carry a
+     *  type override (`(hitter)`/`(pitcher)`), as Baseball Reference seasons do. */
     const playerSeasonIds = (key: string, set: string): { single: string[]; twoWay: string[] } => ({
-        single: [`${key}-${set}`, `${key}-(pitcher)-${set}`],
+        single: [`${key}-${set}`, `${key}-(hitter)-${set}`, `${key}-(pitcher)-${set}`],
         twoWay: [`${key}${TWO_WAY_MARKER}${set}`, `${key}${PITCHING_MARKER}${set}`],
     });
     return { side, archiveId, sideId, partnerId, playerSeasonKey, playerSeasonIds };
@@ -140,14 +141,14 @@ export const sidePoints = (record: CardDatabaseRecord): number =>
 export const twoWayRecordSidePoints = (record: CardDatabaseRecord, side: TwoWaySide): number =>
     twoWayRecordSide(record) === side ? sidePoints(record) : record.two_way?.points ?? 0;
 
-/** The player's own single-role card for one side of a two-way card id: the regular hitter or
- *  pitcher card of that player season and set, which a one-way pick drafts instead. */
-export const singleRoleCardId = (twoWayCardId: string, side: TwoWaySide): string | null => {
+/** Ids the player's own single-role card for one side of a two-way card id can have: the regular
+ *  hitter or pitcher card of that player season and set, which a one-way pick drafts instead. */
+export const singleRoleCardIds = (twoWayCardId: string, side: TwoWaySide): string[] => {
     const key = TWO_WAY_CARD_ID.playerSeasonKey(twoWayCardId);
     const set = twoWayCardId.split('-').pop();
-    if (!key || !set) return null;
-    const [hitterId, pitcherId] = TWO_WAY_CARD_ID.playerSeasonIds(key, set).single;
-    return side === 'pitching' ? pitcherId : hitterId;
+    if (!key || !set) return [];
+    const ids = TWO_WAY_CARD_ID.playerSeasonIds(key, set).single;
+    return ids.filter(id => id.includes('-(pitcher)-') === (side === 'pitching'));
 };
 
 /** A card record as a roster slot holds it: a two-way side row is priced at its own side's points,

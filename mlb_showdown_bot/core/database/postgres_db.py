@@ -1142,14 +1142,19 @@ class PostgresDB:
         if source != 'bot' or scope_clauses or filters.get('id') or filters.get('card_id'):
             return [], []
         hitting_matches = sql.SQL(" AND ").join([sql.SQL("TRUE")] + filter_clauses)
-        clause = sql.SQL("""NOT (two_way_side = 'PITCHER' AND EXISTS (
+        # A primary key lookup run only for the (rare) pitching rows: the hitting row's id is the pitching
+        # row's minus the pitcher suffix. The version match is IS NOT DISTINCT FROM (versions are never
+        # null) because with only `=` matches Postgres may instead hash every row of the set up front,
+        # which took ~100ms a search.
+        pitcher_suffix = f"-{TwoWayCardId.PITCHER_SUFFIX}"
+        clause = sql.SQL("""(two_way_side IS DISTINCT FROM 'PITCHER' OR NOT EXISTS (
             SELECT 1 FROM card_bot AS hitting_side
-            WHERE card_bot.id = hitting_side.id || {pitcher_suffix}
+            WHERE hitting_side.id = left(card_bot.id, {suffix_length})
                 AND hitting_side.showdown_set = card_bot.showdown_set
-                AND hitting_side.showdown_bot_version = card_bot.showdown_bot_version
+                AND hitting_side.showdown_bot_version IS NOT DISTINCT FROM card_bot.showdown_bot_version
                 AND hitting_side.two_way_side = 'HITTER'
                 AND {hitting_matches}
-        ))""").format(hitting_matches=hitting_matches, pitcher_suffix=sql.Literal(f"-{TwoWayCardId.PITCHER_SUFFIX}"))
+        ))""").format(hitting_matches=hitting_matches, suffix_length=sql.Literal(-len(pitcher_suffix)))
         return [clause], list(clause_values)
 
     def _card_list_filter_clauses(self, source: str, filters: dict, variable_speed: bool = False) -> tuple[list[sql.Composable], list]:
@@ -6070,9 +6075,10 @@ class PostgresDB:
                 SELECT rr.card_id, rr.card_source,
                        COALESCE(cbx.points, cwx.points, 0) AS pts
                 FROM internal.user_team_roster rr
-                LEFT JOIN LATERAL (SELECT points FROM card_bot  WHERE card_id = rr.card_id LIMIT 1) cbx ON rr.card_source = 'BOT'
+                LEFT JOIN LATERAL (SELECT points, two_way_side FROM card_bot  WHERE card_id = rr.card_id LIMIT 1) cbx ON rr.card_source = 'BOT'
                 LEFT JOIN LATERAL (SELECT points FROM card_wotc WHERE card_id = rr.card_id LIMIT 1) cwx ON rr.card_source = 'WOTC'
-                WHERE rr.team_id = t.team_id
+                -- A two-way card fills two slots: its hitting side (shown as the whole card, at the total) stands for it
+                WHERE rr.team_id = t.team_id AND cbx.two_way_side IS DISTINCT FROM 'PITCHER'
                 ORDER BY pts DESC
                 LIMIT 3
             ) x
