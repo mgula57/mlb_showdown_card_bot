@@ -338,15 +338,39 @@ def _team_draft_scope(team: Team, payload_filters: dict) -> tuple[dict, list[str
     return filters, card_sources, sets_by_source
 
 
-def _draft_defense_minimums(db, team: Team, active_filters: dict):
-    """`min_team_defense_*` rules a draft into `team` has to reach. A challenge team's own
-    `player_filters` leave the challenge's roster rules out (they'd break the card picker), so for
-    one those come from its challenge; explicit keys in `active_filters` still win."""
+def _draft_defense_bounds(db, team: Team, active_filters: dict, requested: dict | None = None):
+    """(minimums, maximums) on lineup IF/OF defense a draft into `team` has to land within.
+    A challenge team's own `player_filters` leave the challenge's roster rules out (they'd break
+    the card picker), so for one those come from its challenge; explicit keys in `active_filters`
+    still win. `requested` is a one-off `{min,max}_team_defense_*` range from the Autofill panel:
+    it can only tighten a challenge's minimum, never loosen it. Raises ValueError on a bad value
+    or a max under the effective min."""
     challenge_filters = (
         db.get_latest_challenge_player_filters(team.origin_template_id)
         if team.creation_source == 'challenge' and team.origin_template_id else None
     ) or {}
-    return PlayerFilterSet(filters={**challenge_filters, **active_filters}).team_defense_minimums()
+    rules = PlayerFilterSet(filters={**challenge_filters, **active_filters})
+    minimums, maximums = rules.team_defense_minimums(), rules.team_defense_maximums()
+
+    parsed: dict = {}
+    for key, value in (requested or {}).items():
+        if value is None or value == '':
+            continue
+        try:
+            parsed[key] = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f'{key} must be a whole number')
+    asked = PlayerFilterSet(filters=parsed)
+    for parent, value in asked.team_defense_minimums().items():
+        minimums[parent] = max(value, minimums.get(parent, value))
+    for parent, value in asked.team_defense_maximums().items():
+        maximums[parent] = min(value, maximums.get(parent, value))
+
+    for parent, maximum in maximums.items():
+        if parent in minimums and maximum < minimums[parent]:
+            label = PlayerFilterSet.team_defense_label(parent)
+            raise ValueError(f"The {label} defense max of {maximum} is under the minimum of {minimums[parent]}")
+    return minimums, maximums
 
 
 @user_teams_bp.route('/user/teams/<team_id>/autofill', methods=['POST'])
@@ -390,7 +414,10 @@ def autofill_team_route(team_id: str):
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use autofill'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, active_filters)
-            defense_minimums = _draft_defense_minimums(db, team, active_filters)
+            try:
+                defense_minimums, defense_maximums = _draft_defense_bounds(db, team, active_filters, payload.get('team_defense'))
+            except ValueError as exc:
+                return jsonify({'error': 'autofill_failed', 'message': str(exc)}), 422
 
             # Fetch candidate pools for each bucket via stratified sampling across price bands.
             # Cheap tier (10-100 pts) gets the most cards to ensure bench fill has affordable
@@ -413,6 +440,7 @@ def autofill_team_route(team_id: str):
             pts_target=pts_target,
             existing_card_points=existing_card_points,
             defense_minimums=defense_minimums,
+            defense_maximums=defense_maximums,
             existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
         )
 
@@ -464,7 +492,7 @@ def guided_round_route(team_id: str):
                 pts_target=pts_target,
                 user_id=g.user_id,
                 order=payload.get('order') or 'linear',
-                defense_minimums=_draft_defense_minimums(db, team, active_filters),
+                defense_minimums=_draft_defense_bounds(db, team, active_filters)[0],
                 existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
             )
             guided_round = planner.next_round(db)

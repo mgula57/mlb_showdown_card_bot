@@ -15,7 +15,12 @@ TEAM_DEFENSE_KEYS = {
     'min_team_defense_if': PositionSlotParent.INFIELD,
     'min_team_defense_of': PositionSlotParent.OUTFIELD,
 }
-ROSTER_RULE_KEYS = {REQUIRED_PLAYERS_KEY, *TEAM_DEFENSE_KEYS}
+# Caps on the same totals. Not a challenge rule (yet) - set per autofill from the Autofill panel.
+TEAM_DEFENSE_MAX_KEYS = {
+    'max_team_defense_if': PositionSlotParent.INFIELD,
+    'max_team_defense_of': PositionSlotParent.OUTFIELD,
+}
+ROSTER_RULE_KEYS = {REQUIRED_PLAYERS_KEY, *TEAM_DEFENSE_KEYS, *TEAM_DEFENSE_MAX_KEYS}
 _TEAM_DEFENSE_LABELS = {PositionSlotParent.INFIELD: 'infield', PositionSlotParent.OUTFIELD: 'outfield'}
 
 
@@ -94,6 +99,10 @@ class PlayerFilterSet(BaseModel):
     def team_defense_minimums(self) -> dict[PositionSlotParent, int]:
         """Every `min_team_defense_*` rule that's set, keyed by infield/outfield group."""
         return {parent: self.filters[key] for key, parent in TEAM_DEFENSE_KEYS.items() if self.filters.get(key) is not None}
+
+    def team_defense_maximums(self) -> dict[PositionSlotParent, int]:
+        """Every `max_team_defense_*` cap that's set, keyed by infield/outfield group."""
+        return {parent: self.filters[key] for key, parent in TEAM_DEFENSE_MAX_KEYS.items() if self.filters.get(key) is not None}
 
     @staticmethod
     def team_defense_label(parent: PositionSlotParent) -> str:

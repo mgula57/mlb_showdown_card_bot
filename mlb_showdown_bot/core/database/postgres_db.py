@@ -1140,10 +1140,10 @@ class PostgresDB:
                     filter_values.extend(base_values)
                 continue
 
-            # `required_players` / `min_team_defense_*` are challenge roster-level rules (players a
+            # `required_players` / `{min,max}_team_defense_*` are roster-level rules (players a
             # roster must contain, lineup defense totals), not column filters - see
             # `PlayerFilterSet.ROSTER_RULE_KEYS`.
-            if key in ('required_players', 'min_team_defense_if', 'min_team_defense_of'):
+            if key in ('required_players', 'min_team_defense_if', 'min_team_defense_of', 'max_team_defense_if', 'max_team_defense_of'):
                 continue
 
             # Catchers-only variant of any other filter (e.g. max_fielding_ca_catchers) - anyone not

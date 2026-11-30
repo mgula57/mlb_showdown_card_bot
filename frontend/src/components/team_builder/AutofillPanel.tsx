@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { FaWandMagicSparkles, FaSpinner } from 'react-icons/fa6';
 import { buttonClass } from '../shared/buttonStyles';
 
-import type { AutofillStrategy, PtsDistribution } from '../../api/userTeams';
+import type { AutofillStrategy, PtsDistribution, TeamDefenseBounds } from '../../api/userTeams';
 import {
     AUTOFILL_PRESETS,
     PITCHING_STRATEGY_OPTIONS,
@@ -16,6 +16,7 @@ import FormEnabler from '../customs/FormEnabler';
 import { FIELD_LABEL_CLASS, CAPS_LABEL_CLASS, fieldClass } from '../shared/fieldStyles';
 import { choiceClass } from '../shared/choiceStyles';
 import { Modal } from '../shared/Modal';
+import { InlineError } from '../shared/InlineError';
 type BucketSizes = {
     offense: number;   // always 9
     rotation: number;  // num_starters
@@ -33,9 +34,27 @@ type Props = {
     existingPts: BucketPts;
     /** Number of players already on the roster. Non-zero enables the "replace existing" toggle. */
     existingPickCount: number;
+    /** A challenge's own lineup defense minimums, shown as the floor of the Min fields. */
+    challengeDefenseMins?: Partial<Record<DefenseGroup, number>>;
     onConfirm: (strategy: AutofillStrategy) => Promise<void>;
     onClose: () => void;
 };
+
+type DefenseGroup = 'if' | 'of';
+type DefenseInputs = Record<DefenseGroup, { min: string; max: string }>;
+
+const DEFENSE_GROUPS: { key: DefenseGroup; label: string; positions: string }[] = [
+    { key: 'if', label: 'Infield', positions: '1B · 2B · 3B · SS' },
+    { key: 'of', label: 'Outfield', positions: 'LF · CF · RF' },
+];
+
+/** Parses a defense bound field: blank means no bound. */
+function parseBound(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (trimmed === '') return null;
+    const n = Number(trimmed);
+    return Number.isInteger(n) ? n : null;
+}
 
 const ZERO_PTS: BucketPts = { offense: 0, rotation: 0, bullpen: 0, bench: 0 };
 
@@ -77,7 +96,7 @@ function StrategyPill({ label, active, onClick }: { label: string; active: boole
     );
 }
 
-export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPickCount, onConfirm, onClose }: Props) {
+export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPickCount, challengeDefenseMins, onConfirm, onClose }: Props) {
     const hasCap = ptsLimit != null;
 
     // When "replace existing" is on the server wipes the roster first, so manual picks no
@@ -99,6 +118,10 @@ export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPick
     const [hittingStrategy, setHittingStrategy] = useState<string | null>(null);
     const [defenseStrategy, setDefenseStrategy] = useState<string | null>(null);
     const [catcherDefenseStrategy, setCatcherDefenseStrategy] = useState<string | null>(null);
+    const [defenseInputs, setDefenseInputs] = useState<DefenseInputs>(() => ({
+        if: { min: challengeDefenseMins?.if != null ? String(challengeDefenseMins.if) : '', max: '' },
+        of: { min: challengeDefenseMins?.of != null ? String(challengeDefenseMins.of) : '', max: '' },
+    }));
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -108,6 +131,27 @@ export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPick
     );
 
     const overBudget = totalFloors > effectiveLimit;
+
+    // Bounds actually sent: a Min under the challenge's own minimum is raised to it (the server
+    // does the same), and a Max under the effective Min is an error the user has to fix.
+    const { teamDefense, defenseError } = useMemo(() => {
+        const bounds: TeamDefenseBounds = {};
+        const errors: string[] = [];
+        for (const { key, label } of DEFENSE_GROUPS) {
+            const floor = challengeDefenseMins?.[key] ?? null;
+            const rawMin = parseBound(defenseInputs[key].min);
+            const min = floor != null ? Math.max(floor, rawMin ?? floor) : rawMin;
+            const max = parseBound(defenseInputs[key].max);
+            if (min != null) bounds[`min_team_defense_${key}`] = min;
+            if (max != null) bounds[`max_team_defense_${key}`] = max;
+            if (min != null && max != null && max < min) errors.push(`${label} max of ${max} is under the min of ${min}.`);
+        }
+        return { teamDefense: bounds, defenseError: errors.join(' ') || null };
+    }, [defenseInputs, challengeDefenseMins]);
+
+    function updateDefenseInput(group: DefenseGroup, bound: 'min' | 'max', value: string) {
+        setDefenseInputs(prev => ({ ...prev, [group]: { ...prev[group], [bound]: value } }));
+    }
 
     // Highest a bucket can go without pushing the total past effectiveLimit, given the other buckets' floors
     function bucketMax(key: keyof PtsDistribution): number {
@@ -178,6 +222,7 @@ export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPick
                 defense_strategy: defenseStrategy,
                 catcher_defense_strategy: catcherDefenseStrategy,
                 replace_existing: replaceExisting,
+                team_defense: teamDefense,
                 ...(hasCap ? {} : { pts_target: effectiveLimit }),
             });
             onClose();
@@ -215,7 +260,7 @@ export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPick
                         <button
                             type="button"
                             onClick={handleConfirm}
-                            disabled={loading || overBudget || totalAllocated > effectiveLimit}
+                            disabled={loading || overBudget || totalAllocated > effectiveLimit || defenseError != null}
                             className={buttonClass('primary', 'md', 'w-full transform-gpu py-2.5!')}
                         >
                             {loading ? (
@@ -436,6 +481,61 @@ export function AutofillPanel({ ptsLimit, bucketSizes, existingPts, existingPick
                                 />
                             ))}
                         </div>
+                    </section>
+
+                    {/* Layer 6: Lineup defense bounds */}
+                    <section>
+                        <div className={`mb-1 ${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>
+                            Lineup Defense
+                        </div>
+                        <p className="text-[11px] text-(--text-secondary) mb-2">
+                            Total fielding of the starters in each group. Leave a field blank for no limit.
+                        </p>
+                        <div className="space-y-2">
+                            {DEFENSE_GROUPS.map(({ key, label, positions }) => {
+                                const floor = challengeDefenseMins?.[key];
+                                return (
+                                    <div key={key} className="flex items-center gap-2">
+                                        <div className="w-24 shrink-0">
+                                            <div className={`${CAPS_LABEL_CLASS} text-(--text-primary)`}>{label}</div>
+                                            <div className="text-[10px] text-(--text-tertiary)">{positions}</div>
+                                        </div>
+                                        <input
+                                            type="number"
+                                            inputMode="numeric"
+                                            aria-label={`${label} defense minimum`}
+                                            placeholder="Min"
+                                            min={floor ?? 0}
+                                            step={1}
+                                            value={defenseInputs[key].min}
+                                            onChange={e => updateDefenseInput(key, 'min', e.target.value)}
+                                            className={fieldClass('sm', 'w-full min-w-0 tabular-nums focus:outline-none')}
+                                        />
+                                        <span className="text-[11px] text-(--text-tertiary)">to</span>
+                                        <input
+                                            type="number"
+                                            inputMode="numeric"
+                                            aria-label={`${label} defense maximum`}
+                                            placeholder="Max"
+                                            min={0}
+                                            step={1}
+                                            value={defenseInputs[key].max}
+                                            onChange={e => updateDefenseInput(key, 'max', e.target.value)}
+                                            className={fieldClass('sm', 'w-full min-w-0 tabular-nums focus:outline-none')}
+                                        />
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        {(challengeDefenseMins?.if != null || challengeDefenseMins?.of != null) && (
+                            <div className="text-[10px] text-(--text-tertiary) mt-1.5">
+                                This challenge requires {DEFENSE_GROUPS
+                                    .filter(g => challengeDefenseMins?.[g.key] != null)
+                                    .map(g => `${g.label.toLowerCase()} ${challengeDefenseMins?.[g.key]}+`)
+                                    .join(' and ')}, so the Min can't go lower.
+                            </div>
+                        )}
+                        {defenseError && <InlineError size="sm" className="mt-2">{defenseError}</InlineError>}
                     </section>
 
                 </div>

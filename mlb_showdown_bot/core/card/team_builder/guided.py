@@ -21,9 +21,9 @@ from .autofill import (
     _split_extra_roster_slots,
     defense_pace,
     fetch_stratified_candidates,
+    open_defense_group_slots,
     slot_rating,
 )
-from .player_filters import PlayerFilterSet
 from .team import Team, ROTATION_ROLES, BULLPEN_ROLES
 
 # Budget split used to price each round. Mirrors the "Balanced" autofill preset
@@ -469,15 +469,11 @@ class GuidedDraftPlanner:
     def _defense_pace_for(self, slot: str | None) -> int | None:
         """Defense a pick at `slot` must bring for its infield/outfield group to stay on pace for
         the challenge's minimum, or None when the slot is in no group with defense still needed."""
-        parent, _ = PlayerFilterSet.slot_defense(None, slot)
+        parent, group_slots = open_defense_group_slots(slot, [p for p in OFFENSE_POSITIONS if p not in self.field_filled])
         needed = self.defense_needed.get(parent, 0)
-        if needed <= 0:
+        if needed <= 0 or slot not in group_slots:
             return None
-        slots_left = sum(
-            1 for p in OFFENSE_POSITIONS
-            if p not in self.field_filled and PlayerFilterSet.slot_defense(None, p)[0] == parent
-        )
-        return defense_pace(needed, slots_left)
+        return defense_pace(needed, slot, group_slots)
 
     def _has_defense_pace(self, spec: _RoundSpec) -> bool:
         if spec.role == 'star':
