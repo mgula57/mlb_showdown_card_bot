@@ -2616,6 +2616,56 @@ class ShowdownPlayerCard(BaseModel):
         """
         self.two_way = pitching_side
         self.total_points = self.points + pitching_side.points
+        # TRENDS (EX: WEEKLY POINTS CHANGE) TRACK THE TOTAL, SINCE THAT'S WHAT THE CARD COSTS
+        if self.points_change or pitching_side.points_change:
+            hitting_change, pitching_change = self.points_change or {}, pitching_side.points_change or {}
+            self.points_change = {
+                period: hitting_change.get(period, 0) + pitching_change.get(period, 0)
+                for period in hitting_change.keys() | pitching_change.keys()
+            }
+
+    def as_two_way_card(self, pitching_side: 'ShowdownPlayerCard') -> 'ShowdownPlayerCard':
+        """A copy of this (hitting) card carrying a copy of `pitching_side`. Both inputs are left as-is,
+        so bulk jobs can store each side's own card alongside the two-way card.
+
+        Args:
+          pitching_side: Fully built pitcher card for the same player and stats period.
+        """
+        two_way_card = self.model_copy(deep=True)
+        two_way_card.attach_two_way_side(pitching_side.model_copy(deep=True))
+        return two_way_card
+
+    @property
+    def _two_way_pairing_key(self) -> tuple:
+        """Cards for the same player, season and set share this key (same player id as the archive's)."""
+        return (str(self.year), self.set, str(self.mlb_id) if self.mlb_id else self.bref_id)
+
+    @classmethod
+    def two_way_cards_from_sides(cls, cards: list['ShowdownPlayerCard'], two_way_player_ids: set[str]) -> list['ShowdownPlayerCard']:
+        """Two-way cards for every two-way player in `cards` that has both a hitter and a pitcher card
+        for the same season and set (sets without a two-way layout are skipped).
+
+        Args:
+          cards: Built single-role cards, ex: a bulk archive run.
+          two_way_player_ids: Bref ids and/or MLB ids (as strings) of the players to pair.
+
+        Returns:
+          New two-way cards. `cards` is unchanged.
+        """
+        from .two_way_image import TwoWayCardImage
+        sides: dict[tuple, dict[PlayerType, ShowdownPlayerCard]] = {}
+        for card in cards:
+            if card.is_two_way or not TwoWayCardImage.supports(card.set):
+                continue
+            if card.bref_id not in two_way_player_ids and str(card.mlb_id) not in two_way_player_ids:
+                continue
+            sides.setdefault(card._two_way_pairing_key, {})[card.player_type] = card
+
+        return [
+            player_sides[PlayerType.HITTER].as_two_way_card(player_sides[PlayerType.PITCHER])
+            for player_sides in sides.values()
+            if PlayerType.HITTER in player_sides and PlayerType.PITCHER in player_sides
+        ]
 
     @property
     def is_two_way(self) -> bool:
@@ -8322,6 +8372,29 @@ class ShowdownPlayerCard(BaseModel):
             inputs['two_way'] = cls.rebuilt_from_card_data(inputs['two_way'])
         return cls(**inputs)
 
+    @staticmethod
+    def _two_way_card_bot_summary(other_side_data: Optional[dict]) -> Optional[dict]:
+        """`card_bot.two_way`: a summary of a two-way row's OTHER side (JSON). Mirrors the jsonb_build_object
+        in `PostgresDB.build_card_bot_view`; None for single-role cards."""
+        if not other_side_data:
+            return None
+        chart = other_side_data.get('chart') or {}
+        summary = {
+            'points': other_side_data.get('points'),
+            'command': chart.get('command'),
+            'outs': chart.get('outs_full'),
+            'is_pitcher': chart.get('is_pitcher'),
+            'ip': other_side_data.get('ip'),
+            'speed': (other_side_data.get('speed') or {}).get('speed'),
+            'hand': other_side_data.get('hand'),
+            'positions_and_defense_string': other_side_data.get('positions_and_defense_string'),
+            'positions_list': other_side_data.get('positions_list'),
+            'icons_list': other_side_data.get('icons'),
+            'chart_ranges': chart.get('ranges'),
+            'stat_highlights_list': (other_side_data.get('image') or {}).get('stat_highlights_list'),
+        }
+        return {key: value for key, value in summary.items() if value is not None}
+
     def card_bot_columns(self) -> dict:
         """Card-derived columns of a `card_bot` row, computed from this card.
 
@@ -8338,11 +8411,17 @@ class ShowdownPlayerCard(BaseModel):
         # The view's team is the player's full-season team (where a traded player finished). A
         # half-season card takes the team from its own stats, e.g. before a deadline trade.
         period_team = {'team': self.team.value} if self.stats_period.season_half and self.team else {}
+        # TWO-WAY: THIS IS THE CARD'S HITTING ROW, PRICED AT THE TOTAL, WITH THE PITCHING SIDE SUMMARIZED IN `two_way`
+        pitching_points = self.two_way.points if self.two_way else 0
         return {
             **period_team,
             'card_year': (data.get('stats_period') or {}).get('year'),
             'showdown_bot_version': data.get('version'),
-            'points': data.get('points'),
+            'points': self.total_points if self.is_two_way else data.get('points'),
+            'is_two_way_card': self.is_two_way,
+            'two_way_side': PlayerType.HITTER.name if self.is_two_way else None,
+            'side_points': data.get('points'),
+            'two_way': self._two_way_card_bot_summary(data.get('two_way')),
             'points_estimated': data.get('points_estimated'),
             'points_diff_estimated_vs_actual': data.get('points_diff_estimated_vs_actual'),
             'nationality': data.get('nationality'),
@@ -8369,7 +8448,7 @@ class ShowdownPlayerCard(BaseModel):
             'notes': data.get('notes'),
             'card_data': data,
             # VARIABLE SPEED (`points_change_yoy_vs` NEEDS THE PRIOR YEAR, SO IT'S LEFT TO THE VIEW)
-            'points_vs': variant.points if variant else None,
+            'points_vs': variant.points + pitching_points if variant else None,
             'speed_vs': variant_speed.speed if variant_speed else None,
             'speed_letter_vs': variant_speed.letter.value if variant_speed else None,
             'speed_full_vs': f"{variant_speed.letter.value}({variant_speed.speed})" if variant_speed else None,

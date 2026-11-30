@@ -402,7 +402,14 @@ class PlayerStatsArchive:
         if len(showdown_cards) == 0:
             print("NO SHOWDOWN CARDS GENERATED.")
             return
-        
+
+        # TWO-WAY CARDS FOR PLAYERS WHOSE HITTER AND PITCHER ROWS WERE BOTH BUILT IN THIS RUN
+        two_way_player_ids = {player.bref_id for player in self.player_list if player.is_two_way and player.bref_id}
+        two_way_cards = ShowdownPlayerCard.two_way_cards_from_sides(cards=showdown_cards, two_way_player_ids=two_way_player_ids)
+        if two_way_cards:
+            print(f"\nBUILT {len(two_way_cards)} TWO-WAY CARDS")
+            showdown_cards += two_way_cards
+
         db.upload_to_card_data(showdown_cards=showdown_cards, batch_size=1000)
 
         # TARGETED REBUILD: REPLACE THE PLAYERS' EXISTING CARDS RATHER THAN ADDING A NEW VERSION ALONGSIDE THEM

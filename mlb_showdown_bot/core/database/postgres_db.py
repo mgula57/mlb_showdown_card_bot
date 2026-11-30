@@ -86,6 +86,7 @@ from enum import Enum
 from .classes import WbcShowdownCardRecord, FangraphsLeaderboardRecord, ShowdownBotCardCompact
 
 # INTERNAL
+from ..card.two_way_card_id import TwoWayCardId
 from ..card.showdown_player_card import ShowdownPlayerCard, Team, PlayerType, Era, Edition, Expansion, SpecialEdition, Set, StatsPeriod, StatsPeriodType, __version__, Position, WBCTeam, StatHighlightsType
 from ..card.stats.normalized_player_stats import Datasource
 from ..card.stats.award_voting import AwardVotingResult
@@ -205,8 +206,14 @@ class ExploreDataRecord(BaseModel):
     # Player type information
     player_type: str
     player_type_override: Optional[str] = None
-    is_two_way: bool = False
-    
+    is_two_way: bool = False # STATS ARCHIVE TAG FOR A KNOWN TWO-WAY PLAYER (NOT A TWO-WAY CARD)
+    # TWO-WAY CARD (BOTH ROLES ON ONE CARD): ONE ROW PER SIDE, SHARING card_id. THE ROW'S COLUMNS DESCRIBE
+    # `two_way_side` ('HITTER'/'PITCHER'), `points` IS THE TOTAL, AND `two_way` SUMMARIZES THE OTHER SIDE
+    # (points, command, outs, is_pitcher, ip, speed, hand, chart_ranges, ...)
+    is_two_way_card: bool = False
+    two_way_side: Optional[str] = None
+    two_way: Optional[dict[str, Any]] = None
+
     # Position information
     primary_positions: List[str]
     secondary_positions: List[str]
@@ -837,11 +844,13 @@ class PostgresDB:
         """Fetch full cards for a batch of card IDs, keyed by card ID. IDs that aren't found are omitted.
 
         WOTC IDs (`-WOTC`) live in `card_wotc`; everything else in `internal.dim_card`, falling back
-        to `card_wbc` for any not found there (some WBC cards are only stored in that table).
+        to `card_wbc` for any not found there (some WBC cards are only stored in that table). Either
+        side's id of a two-way card returns the whole two-way card (see TwoWayCardId).
         """
         card_ids = list(dict.fromkeys(card_ids))  # Dedupe, preserving order
         wotc_ids = [card_id for card_id in card_ids if '-WOTC' in card_id]
-        bot_ids = [card_id for card_id in card_ids if '-WOTC' not in card_id]
+        requested_bot_ids = [card_id for card_id in card_ids if '-WOTC' not in card_id]
+        bot_ids = list(dict.fromkeys(TwoWayCardId.archive_id(card_id) for card_id in requested_bot_ids))
 
         rows: list[dict] = []
         for table, ids in ((sql.SQL("public.card_wotc"), wotc_ids), (sql.SQL("internal.dim_card"), bot_ids)):
@@ -859,7 +868,13 @@ class PostgresDB:
                 filter_values=(tuple(missing_ids),),
             ) or []
 
-        return {row['id']: ShowdownPlayerCard(**row['card_data']) for row in rows if row.get('card_data')}
+        cards = {row['id']: ShowdownPlayerCard(**row['card_data']) for row in rows if row.get('card_data')}
+        # A two-way card's pitching side id reads the card archived under its hitting side's id
+        for card_id in requested_bot_ids:
+            archive_id = TwoWayCardId.archive_id(card_id)
+            if card_id != archive_id and archive_id in cards:
+                cards[card_id] = cards[archive_id]
+        return {card_id: cards[card_id] for card_id in card_ids if card_id in cards}
 
     def fetch_compact_cards_by_mlb_id(self, mlb_ids: List[int], is_wbc: bool = False, season: int = None, showdown_set: str = "2000") -> Dict[int, ShowdownBotCardCompact]:
         """Fetch all explore data from the database for a given MLB ID."""
@@ -868,6 +883,7 @@ class PostgresDB:
         source_table = "card_wbc" if is_wbc else "card_bot"
         year_field = "year" if not is_wbc else "wbc_season"
         team_field = "wbc_team" if is_wbc else "team"
+        single_role_clause = sql.SQL("TRUE" if is_wbc else self.SINGLE_ROLE_CARDS_CLAUSE)
         
         year = season if is_wbc else str(season)
         if not is_wbc and datetime.now().date() < datetime(season, 5, 1).date():
@@ -893,7 +909,8 @@ class PostgresDB:
                 mlb_id IN %s
                 AND showdown_set = %s
                 AND {year_field} = %s
-        """).format(source_table=sql.Identifier(source_table), year_field=sql.Identifier(year_field), team_field=sql.Identifier(team_field))
+                AND {single_role_clause}
+        """).format(source_table=sql.Identifier(source_table), year_field=sql.Identifier(year_field), team_field=sql.Identifier(team_field), single_role_clause=single_role_clause)
         raw_data = self.execute_query(query=query, filter_values=(tuple(mlb_ids), showdown_set, year))
         if raw_data is None:
             return {}
@@ -914,9 +931,11 @@ class PostgresDB:
                 mlb_id IN %s
                 AND showdown_set = %s
                 AND {year_field} = %s
+                AND {single_role_clause}
         """).format(
             source_table=sql.Identifier(source_table),
             year_field=sql.Identifier(year_field),
+            single_role_clause=sql.SQL("TRUE" if is_wbc else self.SINGLE_ROLE_CARDS_CLAUSE),
         )
 
         raw_data = self.execute_query(query=query, filter_values=(tuple(mlb_ids), showdown_set, year))
@@ -942,6 +961,7 @@ class PostgresDB:
                     showdown_set = %s
                     AND bref_id = ANY(%s)
                     AND year <= %s
+                    AND is_two_way_card IS NOT TRUE
                 ORDER BY id, showdown_bot_version DESC
             ) seasons
             GROUP BY bref_id
@@ -967,6 +987,7 @@ class PostgresDB:
             WHERE
                 year::int = ANY(%s)
                 AND 'AS' = ANY(awards_list)
+                AND is_two_way_card IS NOT TRUE
                 {team_clause}
         """).format(team_clause=team_clause)
         filter_values = (list(years), list(teams)) if teams else (list(years),)
@@ -1094,6 +1115,42 @@ class PostgresDB:
         if variable_field is None:
             return sql.Identifier(field)
         return sql.SQL("coalesce({}, {})").format(sql.Identifier(variable_field), sql.Identifier(field))
+
+    # card_bot ROWS THAT ARE TWO-WAY CARDS (BOTH ROLES ON ONE CARD, SEE TwoWayCardId) ARE LEFT OUT OF
+    # EVERY POOL, ROSTER AND AGGREGATE UNTIL THAT FEATURE SUPPORTS THEM: THE PLAYER'S HITTER AND PITCHER ROWS
+    # ARE STILL IN card_bot, SO COUNTING THE TWO-WAY ROW TOO WOULD LIST/COUNT THE PLAYER TWICE.
+    SINGLE_ROLE_CARDS_CLAUSE = "is_two_way_card IS NOT TRUE"
+
+    def _card_list_scope_clauses(self, source: str, filters: dict) -> list[sql.Composable]:
+        """Clauses every BOT card list gets on top of `filters`: two-way cards are left out unless the
+        caller asks for them (`two_way_cards`, popped from `filters`) or looks cards up by id."""
+        include_two_way = bool(filters.pop('two_way_cards', False))
+        if source != 'bot' or include_two_way or filters.get('id') or filters.get('card_id'):
+            return []
+        return [sql.SQL(self.SINGLE_ROLE_CARDS_CLAUSE)]
+
+    def _two_way_dedupe_clause(self, source: str, filters: dict, scope_clauses: list[sql.Composable], filter_clauses: list[sql.Composable], clause_values: list) -> tuple[list[sql.Composable], list]:
+        """A two-way card has a card_bot row per side. When both match a card list, keep only the hitting row
+        (shown as the full card). The pitching row stays when it's the only side that matched, e.g. a pitcher
+        filter. The filters are re-applied to the hitting row inside EXISTS, where unqualified columns
+        resolve to `hitting_side`, so their values are bound again.
+
+        Returns:
+          Extra clauses and values, empty when two-way cards are already excluded (`scope_clauses`) or the
+          list looks cards up by id (e.g. a roster holding both sides of a two-way card).
+        """
+        if source != 'bot' or scope_clauses or filters.get('id') or filters.get('card_id'):
+            return [], []
+        hitting_matches = sql.SQL(" AND ").join([sql.SQL("TRUE")] + filter_clauses)
+        clause = sql.SQL("""NOT (two_way_side = 'PITCHER' AND EXISTS (
+            SELECT 1 FROM card_bot AS hitting_side
+            WHERE card_bot.id = hitting_side.id || {pitcher_suffix}
+                AND hitting_side.showdown_set = card_bot.showdown_set
+                AND hitting_side.showdown_bot_version = card_bot.showdown_bot_version
+                AND hitting_side.two_way_side = 'HITTER'
+                AND {hitting_matches}
+        ))""").format(hitting_matches=hitting_matches, pitcher_suffix=sql.Literal(f"-{TwoWayCardId.PITCHER_SUFFIX}"))
+        return [clause], list(clause_values)
 
     def _card_list_filter_clauses(self, source: str, filters: dict, variable_speed: bool = False) -> tuple[list[sql.Composable], list]:
         """WHERE clauses (AND-ed by the caller) and their bound values for a card-list `filters`
@@ -1427,8 +1484,11 @@ class PostgresDB:
             )
 
             # Apply filters if any
+            scope_clauses = self._card_list_scope_clauses(source, filters)
             filter_clauses, clause_values = self._card_list_filter_clauses(source, filters, variable_speed)
-            filter_values += clause_values
+            dedupe_clauses, dedupe_values = self._two_way_dedupe_clause(source, filters, scope_clauses, filter_clauses, clause_values)
+            filter_clauses = scope_clauses + filter_clauses + dedupe_clauses
+            filter_values += clause_values + dedupe_values
             if filter_clauses:
                 query += sql.SQL(" AND ") + sql.SQL(" AND ").join(filter_clauses)
 
@@ -1504,8 +1564,11 @@ class PostgresDB:
             if from_clause is None:
                 return []
             from_sql, from_values = from_clause
+            scope_clauses = self._card_list_scope_clauses(source, filters)
             filter_clauses, clause_values = self._card_list_filter_clauses(source, filters)
-            where_sql = sql.SQL(" AND ").join([sql.SQL("TRUE")] + filter_clauses)
+            dedupe_clauses, dedupe_values = self._two_way_dedupe_clause(source, filters, scope_clauses, filter_clauses, clause_values)
+            where_sql = sql.SQL(" AND ").join([sql.SQL("TRUE")] + scope_clauses + filter_clauses + dedupe_clauses)
+            clause_values = clause_values + dedupe_values
 
             # Row identity for the fetch-back: the physical ctid on a real table (a TID scan is a
             # direct heap fetch, no index round trip), or the flattened `id` on the custom subquery.
@@ -1876,6 +1939,7 @@ class PostgresDB:
             FROM card_bot AS cards
             JOIN internal.dim_card AS dim ON dim.id = cards.card_id
             WHERE cards.year = ANY(%s)
+              AND cards.is_two_way_card IS NOT TRUE
               AND (
                 cards.bref_id = ANY(%s)
                 OR ('mlb' || cards.mlb_id::text) = ANY(%s)
@@ -1938,7 +2002,7 @@ class PostgresDB:
                     team_games_played_dict,
                     row_number() OVER (ORDER BY points DESC NULLS LAST, bref_id, year) AS seq
                 FROM card_bot
-                WHERE year = %s AND showdown_set = %s
+                WHERE year = %s AND showdown_set = %s AND is_two_way_card IS NOT TRUE
             )
             SELECT pool.seq, pool.player_id, pool.card_id, pool.team_id_list, pool.team_games_played_dict, {card_data} AS card_data
             FROM pool
@@ -1996,6 +2060,9 @@ class PostgresDB:
 
         Returns:
           Dict keyed by card_id with hydrated ShowdownPlayerCard values. Card ids that can't be resolved are omitted.
+          A two-way card's slot gets the side it plays (see TwoWayCardId): the hitting slot the hitter
+          card without its pitching half, the pitching slot the nested pitcher card, so a roster (and the
+          sim) sees two ordinary one-role cards.
         """
 
         if self.connection is None:
@@ -2008,6 +2075,10 @@ class PostgresDB:
             source = slot.get('card_source') if isinstance(slot, dict) else slot.card_source
             source = str(source.value if hasattr(source, 'value') else source).upper()
             ids_by_source.setdefault(source, []).append(str(card_id))
+        # BOT TWO-WAY SIDES ARE ARCHIVED ONCE, UNDER THE HITTING SIDE'S ID
+        requested_bot_ids = ids_by_source.get('BOT', [])
+        if requested_bot_ids:
+            ids_by_source['BOT'] = list(dict.fromkeys(TwoWayCardId.archive_id(card_id) for card_id in requested_bot_ids))
 
         cards: dict[str, ShowdownPlayerCard] = {}
         try:
@@ -2043,6 +2114,16 @@ class PostgresDB:
             print("Error fetching cards for roster slots:", e)
             traceback.print_exc()
 
+        # READ EVERY WHOLE TWO-WAY CARD FIRST: THE HITTING SIDE'S ID IS ALSO THE ARCHIVE ID IT REPLACES
+        two_way_cards = {card_id: cards.get(TwoWayCardId.archive_id(card_id)) for card_id in requested_bot_ids if TwoWayCardId.side(card_id)}
+        for card_id, two_way_card in two_way_cards.items():
+            side = TwoWayCardId.side(card_id)
+            if two_way_card is None or not two_way_card.is_two_way:
+                continue
+            if side == PlayerType.PITCHER:
+                cards[card_id] = two_way_card.two_way
+            else:
+                cards[card_id] = two_way_card.model_copy(update={'two_way': None, 'total_points': None})
         return cards
 
     def add_showdown_cards_to_mlb_api_roster(self, roster: Roster, showdown_set: Set, season: int, sport_id: int, team_abbr: Optional[str] = None) -> Roster:
@@ -2207,6 +2288,7 @@ class PostgresDB:
                                 on cards.mlb_id::text = latest_rosters.player_id
                                 and cards.year + %s = latest_rosters.season
                                 and cards.showdown_set = %s
+                                and cards.is_two_way_card IS NOT TRUE
                             group by 1
                         """)
                         current_year = datetime.now().year
@@ -2244,6 +2326,7 @@ class PostgresDB:
                                 AND player_type = r.player_type
                                 AND year = CASE WHEN CURRENT_DATE < make_date(r.season, 5, 1) THEN r.season - 1 ELSE r.season END
                                 AND showdown_set = %s
+                                AND is_two_way_card IS NOT TRUE
                             LIMIT 1
                         ) cb ON TRUE
                         WHERE r.season = %s AND r.sport_id = %s
@@ -2361,7 +2444,7 @@ class PostgresDB:
                 SELECT cards.*, 'BOT' AS source
                 FROM card_bot AS cards
                 JOIN latest_roster ON cards.mlb_id::text = latest_roster.player_id
-                WHERE cards.year = %s AND cards.showdown_set = %s
+                WHERE cards.year = %s AND cards.showdown_set = %s AND cards.is_two_way_card IS NOT TRUE
             """)
             rows = self.execute_query(
                 query=roster_history_query,
@@ -2380,7 +2463,8 @@ class PostgresDB:
             SELECT cards.*, 'BOT' AS source
             FROM card_bot AS cards
             WHERE 
-                cards.team_id = %s 
+                cards.is_two_way_card IS NOT TRUE
+                AND cards.team_id = %s 
                 AND cards.year = %s 
                 AND cards.showdown_set = %s
         """)
@@ -2496,7 +2580,7 @@ class PostgresDB:
         query = sql.SQL("""
             SELECT cards.*, 'BOT' AS source
             FROM card_bot AS cards
-            WHERE cards.mlb_id IN %s AND cards.year = %s AND cards.showdown_set = %s
+            WHERE cards.mlb_id IN %s AND cards.year = %s AND cards.showdown_set = %s AND cards.is_two_way_card IS NOT TRUE
         """)
         rows = self.execute_query(query=query, filter_values=(tuple(mlb_ids), card_year, showdown_set))
         return [ExploreDataRecord(**row) for row in rows] if rows else []
@@ -2751,7 +2835,7 @@ class PostgresDB:
         LEFT JOIN LATERAL (
             SELECT points FROM card_bot
             WHERE mlb_id = r.mlb_id AND player_type = r.player_type
-                AND year = {_HISTORICAL_CARD_YEAR} AND showdown_set = %s
+                AND year = {_HISTORICAL_CARD_YEAR} AND showdown_set = %s AND is_two_way_card IS NOT TRUE
             LIMIT 1
         ) cb ON TRUE
         LEFT JOIN LATERAL (
@@ -2765,7 +2849,7 @@ class PostgresDB:
                 JOIN LATERAL (
                     SELECT card_id, points FROM card_bot
                     WHERE mlb_id = rr.mlb_id AND player_type = rr.player_type
-                        AND year = {_HISTORICAL_CARD_YEAR} AND showdown_set = %s
+                        AND year = {_HISTORICAL_CARD_YEAR} AND showdown_set = %s AND is_two_way_card IS NOT TRUE
                     LIMIT 1
                 ) cbx ON TRUE
                 WHERE rr.season = t.season AND rr.sport_id = t.sport_id AND rr.team_id = t.team_id
@@ -3115,7 +3199,7 @@ class PostgresDB:
         LEFT JOIN LATERAL (
             SELECT points FROM card_bot
             WHERE mlb_id = r.mlb_id AND player_type = r.player_type
-                AND year = r.year AND showdown_set = t.showdown_set
+                AND year = r.year AND showdown_set = t.showdown_set AND is_two_way_card IS NOT TRUE
             LIMIT 1
         ) cb ON TRUE
         LEFT JOIN LATERAL (
@@ -3129,7 +3213,7 @@ class PostgresDB:
                 JOIN LATERAL (
                     SELECT card_id, points FROM card_bot
                     WHERE mlb_id = rr.mlb_id AND player_type = rr.player_type
-                        AND year = rr.year AND showdown_set = t.showdown_set
+                        AND year = rr.year AND showdown_set = t.showdown_set AND is_two_way_card IS NOT TRUE
                     LIMIT 1
                 ) cbx ON TRUE
                 WHERE rr.era = t.era AND rr.showdown_set = t.showdown_set AND rr.sport_id = t.sport_id AND rr.team_id = t.team_id
@@ -3227,7 +3311,7 @@ class PostgresDB:
         query = sql.SQL("""
             SELECT cards.*, 'BOT' AS source
             FROM card_bot AS cards
-            WHERE cards.mlb_id IN %s AND cards.showdown_set = %s
+            WHERE cards.mlb_id IN %s AND cards.showdown_set = %s AND cards.is_two_way_card IS NOT TRUE
         """)
         rows = self.execute_query(query=query, filter_values=(tuple(mlb_ids), showdown_set))
         all_cards = [ExploreDataRecord(**row) for row in rows] if rows else []
@@ -3269,6 +3353,7 @@ class PostgresDB:
                 FROM card_bot AS cards
                 WHERE cards.year BETWEEN %s AND %s
                     AND cards.showdown_set = %s
+                    AND cards.is_two_way_card IS NOT TRUE
                     AND COALESCE(cards.is_small_sample_size, false) = false
                     AND COALESCE(cards.organization, 'MLB') = 'MLB'
             """)
@@ -3295,6 +3380,7 @@ class PostgresDB:
                 FROM card_bot AS cards
                 WHERE cards.team_id = %s AND cards.year BETWEEN %s AND %s
                     AND cards.showdown_set = %s
+                    AND cards.is_two_way_card IS NOT TRUE
                     AND COALESCE(cards.is_small_sample_size, false) = false
                     AND COALESCE(cards.organization, 'MLB') = 'MLB'
             """)
@@ -4280,9 +4366,14 @@ class PostgresDB:
         # ENSURE THE SEASON STATUS LOOKUP TABLE EXISTS (AND HAS A ROW FOR THE CURRENT YEAR)
         self.build_dim_season_status_table()
 
+        # TWO-WAY CARDS (SEE TwoWayCardId) GET ONE ROW PER SIDE (`side` BELOW): THE HITTING ROW JOINS TO THE
+        # HITTER'S player_season_stats ROW AND THE PITCHING ROW TO THE PITCHER'S, SO EVERY FILTER/SORT SEES THAT SIDE'S
+        # VALUES. BOTH SHARE card_id AND ARE PRICED AT THE TOTAL. EVERY OTHER CARD IS ONE ROW, AS BEFORE.
+        two_way_id_suffix = f"-{TwoWayCardId.TWO_WAY_SUFFIX}"
+        pitcher_id_suffix = f"-{TwoWayCardId.PITCHER_SUFFIX}"
         sql_logic = '''
             select 
-                player_season_stats.id,
+                dim_card.row_id as id,
                 player_season_stats.year,
                 player_season_stats.bref_id,
                 coalesce(player_season_stats.mlb_id, id_map.mlb_id) as mlb_id,
@@ -4290,6 +4381,8 @@ class PostgresDB:
                 player_season_stats.player_type,
                 player_season_stats.player_type_override,
                 player_season_stats.is_two_way,
+                dim_card.is_two_way_card,
+                dim_card.two_way_side,
                 player_season_stats.primary_positions,
                 player_season_stats.secondary_positions,
                 player_season_stats.g,
@@ -4309,7 +4402,7 @@ class PostgresDB:
                 ----- PARSED CARD ATTRIBUTES -----
 
                 -- IDENTIFIERS
-                dim_card.id as card_id,
+                dim_card.side_card_id as card_id,
                 (dim_card.card_data->'stats_period'->>'year')::text as card_year,
                 dim_card.showdown_set,
                 (dim_card.card_data->>'version')::text as showdown_bot_version,
@@ -4320,11 +4413,11 @@ class PostgresDB:
                 dim_card.card_data->>'set_number' as set_number,
 
                 -- POINTS
-                cast(dim_card.card_data->>'points' as int) as points,
+                side.card_points as points,
                 cast(dim_card.card_data->>'points_estimated' as int) as points_estimated,
                 cast(dim_card.card_data->>'points_diff_estimated_vs_actual' as int) as points_diff_estimated_vs_actual,
                 cast(dim_card.card_data->'points_change'->>'week' as int) as points_change,
-                cast(dim_card.card_data->>'points' as int) - prior_year_card.points as points_change_yoy,
+                side.card_points - prior_year_card.points as points_change_yoy,
 
                 -- TEAM
                 dim_card.card_data->>'nationality' as nationality,
@@ -4335,22 +4428,22 @@ class PostgresDB:
                 dim_card.card_data->'image'->>'color_secondary' as color_secondary,
                 
                 -- METADATA
-                dim_card.card_data->'positions_and_defense' as positions_and_defense,
-                dim_card.card_data->>'positions_and_defense_string' as positions_and_defense_string,
+                side.card_data->'positions_and_defense' as positions_and_defense,
+                side.card_data->>'positions_and_defense_string' as positions_and_defense_string,
                 ARRAY(
-                    SELECT jsonb_array_elements_text(dim_card.card_data->'positions_list')
+                    SELECT jsonb_array_elements_text(side.card_data->'positions_list')
                 ) as positions_list,
-                cast(dim_card.card_data->>'ip' as int) as ip,
-                cast(dim_card.card_data->'speed'->>'speed' as int) as speed,
-                dim_card.card_data->>'hand' as hand,
-                dim_card.card_data->'speed'->>'letter' as speed_letter,
-                (dim_card.card_data->'speed'->>'letter') || '(' || (dim_card.card_data->'speed'->>'speed') || ')' as speed_full,
+                cast(side.card_data->>'ip' as int) as ip,
+                cast(side.card_data->'speed'->>'speed' as int) as speed,
+                side.card_data->>'hand' as hand,
+                side.card_data->'speed'->>'letter' as speed_letter,
+                (side.card_data->'speed'->>'letter') || '(' || (side.card_data->'speed'->>'speed') || ')' as speed_full,
                 case
-                    when player_season_stats.player_type = 'HITTER' then cast(dim_card.card_data->'speed'->>'speed' as int)
-                    else cast(dim_card.card_data->>'ip' as int)
+                    when player_season_stats.player_type = 'HITTER' then cast(side.card_data->'speed'->>'speed' as int)
+                    else cast(side.card_data->>'ip' as int)
                 end as speed_or_ip,
                 ARRAY(
-                    SELECT jsonb_array_elements_text(dim_card.card_data->'icons')
+                    SELECT jsonb_array_elements_text(side.card_data->'icons')
                 ) as icons_list,
 
                 -- AWARDS / HIGHLIGHTS
@@ -4360,13 +4453,13 @@ class PostgresDB:
                     ELSE string_to_array(stats->>'award_summary', ',')
                 END as awards_list,
                 coalesce((stats->>'is_hof')::boolean, false) as is_hof,
-                card_data->'image'->'stat_highlights_list' as stat_highlights_list,
+                side.card_data->'image'->'stat_highlights_list' as stat_highlights_list,
 
                 -- SMALL SAMPLE (thresholds scale linearly for in-progress seasons)
                 case
-                    when ARRAY(SELECT jsonb_array_elements_text(dim_card.card_data->'positions_list')) && ARRAY['STARTER']
+                    when ARRAY(SELECT jsonb_array_elements_text(side.card_data->'positions_list')) && ARRAY['STARTER']
                         then player_season_stats.ip < round(75.0 * season_calc.season_progress)
-                    when ARRAY(SELECT jsonb_array_elements_text(dim_card.card_data->'positions_list')) && ARRAY['RELIEVER', 'CLOSER']
+                    when ARRAY(SELECT jsonb_array_elements_text(side.card_data->'positions_list')) && ARRAY['RELIEVER', 'CLOSER']
                         then player_season_stats.ip < round(30.0 * season_calc.season_progress)
                     else player_season_stats.pa < round(250.0 * season_calc.season_progress)
                 end as is_small_sample_size,
@@ -4400,12 +4493,12 @@ class PostgresDB:
                 case when length((stats->>'SV')) = 0 then null else (stats->>'SV')::int end as real_sv,
                 
                 -- CHART
-                cast(dim_card.card_data->'chart'->>'command' as int) as command,
-                cast(dim_card.card_data->'chart'->>'outs_full' as int) as outs,
-                cast(dim_card.card_data->'chart'->>'is_pitcher' as boolean) as is_pitcher,
-                cast(dim_card.card_data->'chart'->>'is_command_out_anomaly' as boolean) as is_chart_outlier,
-                card_data->'chart'->'ranges' as chart_ranges,
-                card_data->'chart'->'values' as chart_values,
+                cast(side.card_data->'chart'->>'command' as int) as command,
+                cast(side.card_data->'chart'->>'outs_full' as int) as outs,
+                cast(side.card_data->'chart'->>'is_pitcher' as boolean) as is_pitcher,
+                cast(side.card_data->'chart'->>'is_command_out_anomaly' as boolean) as is_chart_outlier,
+                side.card_data->'chart'->'ranges' as chart_ranges,
+                side.card_data->'chart'->'values' as chart_values,
 
                 -- CARD MISC
                 coalesce(cast(dim_card.card_data->>'is_errata' as boolean), false) as is_errata,
@@ -4452,16 +4545,72 @@ class PostgresDB:
                 NOW() as updated_at,
 
                 -- VARIABLE SPEED (2000/2001 HITTERS ONLY, NULL OTHERWISE - SEE VARIABLE_SPEED_COLUMNS)
-                cast(dim_card.card_data->'variable_speed_variant'->>'points' as int) as points_vs,
-                cast(dim_card.card_data->'variable_speed_variant'->>'points' as int) - coalesce(prior_year_card.points_vs, prior_year_card.points) as points_change_yoy_vs,
-                cast(dim_card.card_data->'variable_speed_variant'->'speed'->>'speed' as int) as speed_vs,
-                dim_card.card_data->'variable_speed_variant'->'speed'->>'letter' as speed_letter_vs,
-                (dim_card.card_data->'variable_speed_variant'->'speed'->>'letter') || '(' || (dim_card.card_data->'variable_speed_variant'->'speed'->>'speed') || ')' as speed_full_vs,
-                cast(dim_card.card_data->'variable_speed_variant'->'speed'->>'speed' as int) as speed_or_ip_vs
+                side.card_points_vs as points_vs,
+                side.card_points_vs - coalesce(prior_year_card.points_vs, prior_year_card.points) as points_change_yoy_vs,
+                cast(side.card_data->'variable_speed_variant'->'speed'->>'speed' as int) as speed_vs,
+                side.card_data->'variable_speed_variant'->'speed'->>'letter' as speed_letter_vs,
+                (side.card_data->'variable_speed_variant'->'speed'->>'letter') || '(' || (side.card_data->'variable_speed_variant'->'speed'->>'speed') || ')' as speed_full_vs,
+                cast(side.card_data->'variable_speed_variant'->'speed'->>'speed' as int) as speed_or_ip_vs,
+
+                -- TWO-WAY: SUMMARY OF THE CARD'S OTHER SIDE (THE PITCHING SIDE ON THE HITTING ROW AND VICE VERSA), NULL ON OTHER CARDS
+                case when dim_card.is_two_way_card then jsonb_strip_nulls(jsonb_build_object(
+                    'points', cast(side.other_side_data->>'points' as int),
+                    'command', cast(side.other_side_data->'chart'->>'command' as int),
+                    'outs', cast(side.other_side_data->'chart'->>'outs_full' as int),
+                    'is_pitcher', cast(side.other_side_data->'chart'->>'is_pitcher' as boolean),
+                    'ip', cast(side.other_side_data->>'ip' as int),
+                    'speed', cast(side.other_side_data->'speed'->>'speed' as int),
+                    'hand', side.other_side_data->>'hand',
+                    'positions_and_defense_string', side.other_side_data->>'positions_and_defense_string',
+                    'positions_list', side.other_side_data->'positions_list',
+                    'icons_list', side.other_side_data->'icons',
+                    'chart_ranges', side.other_side_data->'chart'->'ranges',
+                    'stat_highlights_list', side.other_side_data->'image'->'stat_highlights_list'
+                )) end as two_way,
+                -- WHAT THE ROW'S OWN SIDE IS WORTH: A TWO-WAY ROSTER SLOT'S COST, OTHERWISE THE SAME AS `points`
+                cast(side.card_data->>'points' as int) as side_points
                 
-            from player_season_stats
-            join internal.dim_card as dim_card
-                on player_season_stats.id = dim_card.player_id
+            from (
+                -- ONE ROW PER CARD, PLUS ONE PER TWO-WAY CARD FOR ITS PITCHING SIDE. ONLY ID-BASED COLUMNS HERE:
+                -- card_data IS READ IN `side`, AFTER THE JOIN, SO UNMATCHED CARDS ARE NEVER DETOASTED
+                select
+                    dim_card.*,
+                    two_way.is_two_way_card,
+                    case when two_way.is_two_way_card then 'HITTER' end as two_way_side,
+                    dim_card.player_id as row_id,
+                    dim_card.id as side_card_id,
+                    case when two_way.is_two_way_card then left(dim_card.player_id, -length('{two_way_id_suffix}')) else dim_card.player_id end as stats_id
+                from internal.dim_card as dim_card
+                cross join lateral (
+                    select right(dim_card.player_id, length('{two_way_id_suffix}')) = '{two_way_id_suffix}' as is_two_way_card
+                ) as two_way
+                union all
+                select
+                    dim_card.*,
+                    true,
+                    'PITCHER',
+                    dim_card.player_id || '{pitcher_id_suffix}',
+                    -- ITS OWN card_id, SO A ROSTER CAN HOLD THE TWO SIDES IN SEPARATE SLOTS (SEE TwoWayCardId)
+                    dim_card.player_id || '{pitcher_id_suffix}-' || dim_card.showdown_set,
+                    left(dim_card.player_id, -length('{two_way_id_suffix}')) || '{pitcher_id_suffix}'
+                from internal.dim_card as dim_card
+                where right(dim_card.player_id, length('{two_way_id_suffix}')) = '{two_way_id_suffix}'
+            ) as dim_card
+            cross join lateral (
+                select
+                    -- THE ROW'S OWN SIDE, AND A SUMMARY SOURCE FOR THE TWO-WAY CARD'S OTHER SIDE
+                    case when dim_card.two_way_side = 'PITCHER' then dim_card.card_data->'two_way' else dim_card.card_data end as card_data,
+                    case when dim_card.two_way_side = 'PITCHER' then dim_card.card_data else dim_card.card_data->'two_way' end as other_side_data,
+                    -- THE CARD'S COST: THE TOTAL ON TWO-WAY CARDS, OTHERWISE THE CARD'S OWN POINTS
+                    coalesce(cast(dim_card.card_data->>'total_points' as int), cast(dim_card.card_data->>'points' as int)) as card_points,
+                    -- VARIABLE SPEED (2000/2001 HITTERS) PLUS A TWO-WAY CARD'S PITCHING POINTS
+                    case when dim_card.two_way_side = 'PITCHER' then null else
+                        cast(dim_card.card_data->'variable_speed_variant'->>'points' as int)
+                            + coalesce(cast(dim_card.card_data->'two_way'->>'points' as int), 0)
+                    end as card_points_vs
+            ) as side
+            join player_season_stats
+                on player_season_stats.id = dim_card.stats_id
             left join internal.dim_player_id_map as id_map
                 on id_map.bref_id = player_season_stats.bref_id
             left join internal.dim_team_years as team_years
@@ -4488,6 +4637,7 @@ class PostgresDB:
                     and prior_year_bot.year = player_season_stats.year - 1
                     and prior_year_bot.showdown_set = dim_card.showdown_set
                     and coalesce(prior_year_bot.player_type_override, 'n/a') = coalesce(player_season_stats.player_type_override, 'n/a')
+                    and coalesce(prior_year_bot.is_two_way_card, false) = dim_card.is_two_way_card
                 order by prior_year_bot.showdown_bot_version desc, prior_year_bot.updated_at desc
                 limit 1
             ) as prior_year_card on true
@@ -4500,7 +4650,7 @@ class PostgresDB:
                         else least(1.0, greatest(0.1, (now()::date - make_date(player_season_stats.year, 4, 1))::float / 183.0))
                     end as season_progress
             ) as season_calc
-        '''
+        '''.replace('{two_way_id_suffix}', two_way_id_suffix).replace('{pitcher_id_suffix}', pitcher_id_suffix)
         
         # CARD_BOT COLUMNS. COLUMNS ADDED AFTER THE TABLE WAS FIRST BUILT ARE ALSO IN `added_columns`
         # SO EXISTING TABLES PICK THEM UP WITHOUT A DROP
@@ -4599,10 +4749,14 @@ class PostgresDB:
                 speed_letter_vs text,
                 speed_full_vs text,
                 speed_or_ip_vs integer,
+                is_two_way_card boolean DEFAULT false,
+                two_way_side text,
+                two_way jsonb,
+                side_points integer,
                 PRIMARY KEY (id, showdown_set, showdown_bot_version)
             );
         """
-        added_columns = ["status text DEFAULT 'final'",'points_vs integer','points_change_yoy_vs integer', 'speed_vs integer', 'speed_letter_vs text', 'speed_full_vs text', 'speed_or_ip_vs integer']
+        added_columns = ["status text DEFAULT 'final'",'points_vs integer','points_change_yoy_vs integer', 'speed_vs integer', 'speed_letter_vs text', 'speed_full_vs text', 'speed_or_ip_vs integer', 'is_two_way_card boolean DEFAULT false', 'two_way jsonb', 'two_way_side text', 'side_points integer']
 
         # SHOOT MESSAGE TO USER WHILE THE VIEW IS REBUILDING (IF DROPPED)
         if drop_existing:
@@ -4671,7 +4825,7 @@ class PostgresDB:
             # UPSERT into card_bot
             upsert_query = f"""
                 INSERT INTO card_bot (
-                    id, year, bref_id, mlb_id, name, player_type, player_type_override, is_two_way,
+                    id, year, bref_id, mlb_id, name, player_type, player_type_override, is_two_way, is_two_way_card, two_way_side,
                     primary_positions, secondary_positions, g, gs, pa, real_ip, lg_id, team_id,
                     team_id_list, team_games_played_dict, team_override, stats_modified_date, card_modified_date,
                     card_id, card_year, showdown_set, showdown_bot_version, expansion, edition, set_number,
@@ -4685,7 +4839,7 @@ class PostgresDB:
                     real_earned_run_avg, real_whip, real_h, real_1b, real_2b, real_3b, real_hr, real_sb,
                     real_so, real_bb, real_w, real_sv, command, outs, is_pitcher, is_chart_outlier,
                     chart_ranges, chart_values, is_errata, notes, image_match_type, image_ids, status, updated_at,
-                    points_vs, points_change_yoy_vs, speed_vs, speed_letter_vs, speed_full_vs, speed_or_ip_vs
+                    points_vs, points_change_yoy_vs, speed_vs, speed_letter_vs, speed_full_vs, speed_or_ip_vs, two_way, side_points
                 )
                 SELECT * FROM ({full_query}) as source_data
                 ON CONFLICT (id, showdown_set, showdown_bot_version)
@@ -4699,6 +4853,8 @@ class PostgresDB:
                     player_type = EXCLUDED.player_type,
                     player_type_override = EXCLUDED.player_type_override,
                     is_two_way = EXCLUDED.is_two_way,
+                    is_two_way_card = EXCLUDED.is_two_way_card,
+                    two_way_side = EXCLUDED.two_way_side,
                     primary_positions = EXCLUDED.primary_positions,
                     secondary_positions = EXCLUDED.secondary_positions,
                     g = EXCLUDED.g,
@@ -4783,7 +4939,9 @@ class PostgresDB:
                     speed_vs = EXCLUDED.speed_vs,
                     speed_letter_vs = EXCLUDED.speed_letter_vs,
                     speed_full_vs = EXCLUDED.speed_full_vs,
-                    speed_or_ip_vs = EXCLUDED.speed_or_ip_vs;
+                    speed_or_ip_vs = EXCLUDED.speed_or_ip_vs,
+                    two_way = EXCLUDED.two_way,
+                    side_points = EXCLUDED.side_points;
             """
             
             cursor.execute(upsert_query)
@@ -4946,6 +5104,7 @@ class PostgresDB:
                 from card_bot
                 where true
                 and league != 'MLB'
+                and is_two_way_card IS NOT TRUE
                 group by 1,2,3
             
             )
@@ -5755,12 +5914,28 @@ class PostgresDB:
     # tolerates and sorts last. User-created lineups come from the pre-aggregated `ul` LATERAL:
     # it must stay a LATERAL rather than a plain join, or it would fan out against the
     # one-to-many roster join and corrupt both json_agg(roster) and SUM(total_points).
-    _TEAM_BASE_SELECT = """
+    # What a roster slot costs: bench slots at the bench multiplier, a two-way card's two slots each at
+    # their own side's points with the team's two-way discount (a multiplier on both sides, or a flat
+    # amount taken off once, on the hitting side), everything else at the card's points. Mirrors
+    # `Team.slot_cost` and frontend `rosterSlotCost`. Needs the `t`, `r`, `cb` and `cw` aliases.
+    _ROSTER_SLOT_COST_SQL = """
+                CASE
+                    WHEN r.roster_position = 'BE'
+                        THEN COALESCE(cb.side_points, cb.points, cw.points, 0) * t.bench_pts_multiplier
+                    WHEN cb.is_two_way_card AND t.two_way_discount_mode = 'FLAT'
+                        THEN cb.side_points - CASE WHEN cb.two_way_side = 'HITTER' THEN COALESCE(t.two_way_discount_value, 0) ELSE 0 END
+                    WHEN cb.is_two_way_card
+                        THEN cb.side_points * COALESCE(t.two_way_discount_value, 1)
+                    ELSE COALESCE(cb.points, cw.points, 0)
+                END"""
+
+    _TEAM_BASE_SELECT = f"""
         SELECT
             t.team_id, t.user_id, t.name, t.abbreviation,
             t.primary_color, t.secondary_color,
             t.is_public, t.source, t.logo_url, t.is_archived,
             t.pts_limit, t.roster_size, t.min_bench, t.min_bullpen, t.num_starters, t.bench_pts_multiplier,
+            t.two_way_discount_mode, t.two_way_discount_value,
             t.bullpen_order_custom,
             t.created_at, t.updated_at, t.allowed_sets, t.allowed_sets_by_source, t.player_filters, t.allowed_card_sources,
             t.origin_template_id, t.creation_source,
@@ -5775,7 +5950,7 @@ class PostgresDB:
                         'roster_position', r.roster_position,
                         'draft_order',     r.draft_order,
                         'pick_source',     r.pick_source,
-                        'points',          COALESCE(cb.points, cw.points),
+                        'points',          COALESCE(cb.side_points, cb.points, cw.points),
                         'command',         COALESCE(cb.command, cw.command),
                         'outs',            COALESCE(cb.outs, cw.outs),
                         'speed',           COALESCE(cb.speed, cw.speed),
@@ -5791,18 +5966,13 @@ class PostgresDB:
                 ) FILTER (WHERE r.card_id IS NOT NULL),
                 '[]'::json
             ) AS roster,
-            COALESCE(SUM(
-                CASE
-                    WHEN r.roster_position = 'BE'
-                    THEN COALESCE(cb.points, cw.points, 0) * t.bench_pts_multiplier
-                    ELSE COALESCE(cb.points, cw.points, 0)
-                END
-            ), 0)::int AS total_points,
+            COALESCE(SUM({_ROSTER_SLOT_COST_SQL}), 0)::int AS total_points,
             COALESCE(MAX(ul.lineups::text)::json, '[]'::json) AS lineups
         FROM internal.user_teams t
         LEFT JOIN internal.user_team_roster r ON r.team_id = t.team_id
         LEFT JOIN LATERAL (
-            SELECT points, command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year::text AS year,
+            SELECT points, side_points, is_two_way_card, two_way_side,
+                   command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year::text AS year,
                    positions_and_defense, chart_ranges
             FROM card_bot  WHERE card_id = r.card_id LIMIT 1
         ) cb ON r.card_source = 'BOT'
@@ -5837,12 +6007,13 @@ class PostgresDB:
     # Lightweight per-team summary for the teams-list/carousel views. Avoids returning
     # the full roster: only counts, total_points, and the top-3 player refs (hydrated
     # into full card records afterwards via fetch_card_list).
-    _TEAM_SUMMARY_SELECT = """
+    _TEAM_SUMMARY_SELECT = f"""
         SELECT
             t.team_id, t.user_id, t.name, t.abbreviation,
             t.primary_color, t.secondary_color,
             t.is_public, t.source, t.logo_url, t.is_archived,
             t.pts_limit, t.roster_size, t.min_bench, t.min_bullpen, t.num_starters, t.bench_pts_multiplier,
+            t.two_way_discount_mode, t.two_way_discount_value,
             t.allowed_sets, t.allowed_sets_by_source, t.allowed_card_sources, t.created_at, t.updated_at,
             t.origin_template_id, t.creation_source,
             t.view_count, t.like_count, t.fork_count, t.forked_from_id,
@@ -5853,18 +6024,12 @@ class PostgresDB:
             COUNT(*) FILTER (WHERE r.roster_position ~ '^SP[0-9]')                                    AS filled_starters,
             COUNT(*) FILTER (WHERE r.roster_position IN ('RP','CL'))                                   AS filled_bullpen,
             COUNT(*) FILTER (WHERE r.roster_position = 'BE')                                           AS filled_bench,
-            COALESCE(SUM(
-                CASE
-                    WHEN r.roster_position = 'BE'
-                    THEN COALESCE(cb.points, cw.points, 0) * t.bench_pts_multiplier
-                    ELSE COALESCE(cb.points, cw.points, 0)
-                END
-            ), 0)::int AS total_points,
+            COALESCE(SUM({_ROSTER_SLOT_COST_SQL}), 0)::int AS total_points,
             COALESCE(tp.refs, '[]'::jsonb) AS top_player_refs
         FROM internal.user_teams t
         LEFT JOIN internal.user_team_roster r ON r.team_id = t.team_id
         LEFT JOIN public.profiles p ON p.id::text = t.user_id
-        LEFT JOIN LATERAL (SELECT points FROM card_bot  WHERE card_id = r.card_id LIMIT 1) cb ON r.card_source = 'BOT'
+        LEFT JOIN LATERAL (SELECT points, side_points, is_two_way_card, two_way_side FROM card_bot  WHERE card_id = r.card_id LIMIT 1) cb ON r.card_source = 'BOT'
         LEFT JOIN LATERAL (SELECT points FROM card_wotc WHERE card_id = r.card_id LIMIT 1) cw ON r.card_source = 'WOTC'
         LEFT JOIN LATERAL (
             SELECT jsonb_agg(
@@ -6025,6 +6190,13 @@ class PostgresDB:
             cur.execute("""
                 ALTER TABLE internal.user_teams
                     ADD COLUMN IF NOT EXISTS bullpen_order_custom BOOLEAN NOT NULL DEFAULT FALSE;
+            """)
+            # Two-way card discount (see Team.slot_cost): 'MULTIPLIER' scales both sides' points by the
+            # value (1.0 = the plain hitting + pitching sum), 'FLAT' takes the value off each two-way card.
+            cur.execute("""
+                ALTER TABLE internal.user_teams
+                    ADD COLUMN IF NOT EXISTS two_way_discount_mode TEXT NOT NULL DEFAULT 'MULTIPLIER',
+                    ADD COLUMN IF NOT EXISTS two_way_discount_value FLOAT NOT NULL DEFAULT 1.0;
             """)
             # How the team was first created, so it can be filtered later. Free-form text set by
             # the create route: 'new_team' (plain New Team button), 'challenge' (the New Team
@@ -6620,6 +6792,7 @@ class PostgresDB:
         'name', 'abbreviation', 'primary_color', 'secondary_color',
         'is_public', 'logo_url', 'is_archived',
         'pts_limit', 'roster_size', 'min_bench', 'min_bullpen', 'num_starters', 'bench_pts_multiplier',
+        'two_way_discount_mode', 'two_way_discount_value',
         'bullpen_order_custom',
         'allowed_sets', 'allowed_sets_by_source', 'player_filters', 'allowed_card_sources',
         'origin_template_id', 'creation_source', 'forked_from_id',
@@ -9814,11 +9987,16 @@ class PostgresDB:
             print(f"Could not compute variable speed for {len(failed_ids)} cards: {', '.join(failed_ids[:20])}{' ...' if len(failed_ids) > 20 else ''}")
         return updated_count
 
-    @staticmethod
-    def _dim_card_player_id(showdown: ShowdownPlayerCard) -> str:
-        """dim_card.player_id for a card (matches player_season_stats.id, which card_bot uses as its id)."""
+    @classmethod
+    def _dim_card_player_id(cls, showdown: ShowdownPlayerCard) -> str:
+        """dim_card.player_id for a card (matches player_season_stats.id, which card_bot uses as its id).
+        A two-way card is its hitting side's id plus TwoWayCardId.TWO_WAY_SUFFIX, so it gets its own row."""
         bref_or_mlb_id = str(showdown.mlb_id) if showdown.mlb_id else showdown.bref_id
-        id_fields = [field for field in [showdown.year, bref_or_mlb_id, f'({showdown.player_type_override.value})' if showdown.player_type_override else None] if field is not None]
+        if showdown.is_two_way:
+            type_suffix = TwoWayCardId.TWO_WAY_SUFFIX
+        else:
+            type_suffix = f'({showdown.player_type_override.value})' if showdown.player_type_override else None
+        id_fields = [field for field in [showdown.year, bref_or_mlb_id, type_suffix] if field is not None]
         return "-".join(id_fields).lower()
 
     @classmethod
@@ -9833,12 +10011,19 @@ class PostgresDB:
         if self.connection is None or not showdown_cards:
             return
         keys = list({(self._dim_card_player_id(c), c.set.value, c.version) for c in showdown_cards})
+        two_way_suffix, pitcher_suffix = f"-{TwoWayCardId.TWO_WAY_SUFFIX}", f"-{TwoWayCardId.PITCHER_SUFFIX}"
         with self.connection.cursor() as cursor:
-            execute_values(cursor, """
+            delete_query = cursor.mogrify("""
                 DELETE FROM card_bot b
-                USING (VALUES %s) AS k(player_id, showdown_set, version)
-                WHERE b.id = k.player_id AND b.showdown_set = k.showdown_set AND b.showdown_bot_version <> k.version
-            """, keys, page_size=len(keys))
+                USING (VALUES %%s) AS k(player_id, showdown_set, version)
+                WHERE (
+                    b.id = k.player_id
+                    -- A TWO-WAY CARD'S PITCHING ROW (SEE build_card_bot_view)
+                    OR (right(k.player_id, length(%s)) = %s AND b.id = k.player_id || %s)
+                )
+                AND b.showdown_set = k.showdown_set AND b.showdown_bot_version <> k.version
+            """, (two_way_suffix, two_way_suffix, pitcher_suffix)).decode()
+            execute_values(cursor, delete_query, keys, page_size=len(keys))
             print(f"✓ Removed {cursor.rowcount} superseded card_bot rows")
 
     # Rate stats: averaged across years (rates don't compound). Everything else is a counting stat and is summed.

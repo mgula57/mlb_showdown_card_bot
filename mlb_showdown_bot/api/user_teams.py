@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, g, jsonify, request
 
 from ..core.database.postgres_db import PostgresDB
-from ..core.card.team_builder.team import Team, DEFAULT_LINEUP_NAME
+from ..core.card.team_builder.team import Team, TeamRosterSlot, DEFAULT_LINEUP_NAME
 from ..core.card.team_builder.autofill import BUCKET_QUERY_FILTERS, autofill_team, fetch_stratified_candidates
 from ..core.card.team_builder.guided import GuidedDraftPlanner
 from ..core.supabase import SupabaseClientManager, upload_to_supabase
@@ -93,6 +93,25 @@ def normalize_lineups(payload: dict) -> str | None:
     return None
 
 
+def check_two_way_rules(payload: dict) -> str | None:
+    """Validate the two-way card rules for the payload's roster (see `Team.two_way_roster_errors`)
+    and its two-way discount setting. Returns an error message, or None. Only checks what the
+    payload carries, so a partial update is left alone."""
+    if 'two_way_discount_mode' in payload or 'two_way_discount_value' in payload:
+        error = Team.two_way_discount_error(payload.get('two_way_discount_mode'), payload.get('two_way_discount_value'))
+        if error:
+            return error
+    roster = payload.get('roster')
+    if not isinstance(roster, list):
+        return None
+    try:
+        slots = [TeamRosterSlot(**slot) for slot in roster if isinstance(slot, dict)]
+    except Exception:
+        return None  # malformed slots are the roster writer's to reject
+    errors = Team.two_way_roster_errors(slots)
+    return errors[0] if errors else None
+
+
 def check_profanity(payload: dict) -> str | None:
     """Reject a name/abbreviation containing filtered language. Returns an error message, or None.
 
@@ -133,6 +152,9 @@ def create_team():
         error = normalize_lineups(payload)
         if error:
             return jsonify({'error': error}), 400
+        error = check_two_way_rules(payload)
+        if error:
+            return jsonify({'error': error}), 400
         with PostgresDB() as db:
             team_id = db.create_team(g.user_id, payload)
             team = db.get_team(team_id, g.user_id)
@@ -170,6 +192,9 @@ def update_team(team_id: str):
         if error:
             return jsonify({'error': error}), 400
         error = normalize_lineups(payload)
+        if error:
+            return jsonify({'error': error}), 400
+        error = check_two_way_rules(payload)
         if error:
             return jsonify({'error': error}), 400
         with PostgresDB() as db:

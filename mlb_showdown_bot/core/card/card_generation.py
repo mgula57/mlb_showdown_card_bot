@@ -1013,7 +1013,7 @@ def generate_random_player(**kwargs) -> PlayerArchive:
     if random_player:
         return random_player
 
-def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:bool=False, sets: list[str] = None, inject_bref_ids: bool = False, points_change_cutoff_date: date = None, two_way_ids: list[str] = None, **kwargs) -> list[dict[str, Any]]:
+def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:bool=False, sets: list[str] = None, inject_bref_ids: bool = False, points_change_cutoff_date: date = None, two_way_ids: list[str] = None, include_two_way_cards: bool = False, **kwargs) -> list[dict[str, Any]]:
     """Generate multiple cards for a list of player ids and a year. Only works with MLB API datasource.
 
     Args:
@@ -1023,6 +1023,8 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
         sets: Optional list of sets to generate cards for. If provided, will generate a card for each set specified for each player and year combination. Ex: ["2000", "EXPANDED"]
         inject_bref_ids: When True, does a single batch lookup against dim_player_id_map to enrich each NormalizedPlayerStats with its bref_id before building the stats row.
         points_change_cutoff_date: If provided, passed through to weekly trend generation so `points_change['week']` is only populated for players who have played a game on or after this date.
+        two_way_ids: Player ids to treat as two-way (one card per type) on top of the API's own two-way flag.
+        include_two_way_cards: When True, also returns a two-way card (both sides on one card) for each two-way player with both sides built.
         **kwargs: Keyword arguments to pass to card generation function
 
     Returns:
@@ -1109,10 +1111,16 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
 
     # Generate cards for each player
     final_cards: list[dict] = []
+    built_cards: list[ShowdownPlayerCard] = [] # EVERY CARD BUILT, KEPT AS OBJECTS FOR PAIRING TWO-WAY SIDES
+    # Two-way players (e.g. Ohtani) get one card per type; all others get a single card.
+    # (A comprehension, since the per-set loop below shadows the `set` builtin in this function.)
+    two_way_player_ids = {
+        str(player.id) for player in player_stats.players
+        if player.is_two_way or (two_way_ids and player.id in two_way_ids)
+    }
     errors: list[tuple[str, str]] = []
     for player_data in player_stats.players:
-        # Two-way players (e.g. Ohtani) get one card per type; all others get a single card.
-        is_two_way = player_data.is_two_way or (two_way_ids and player_data.id in two_way_ids)
+        is_two_way = str(player_data.id) in two_way_player_ids
         player_type_overrides: list[PlayerType | None] = (
             [PlayerType.HITTER, PlayerType.PITCHER]
             if is_two_way
@@ -1204,16 +1212,22 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
                         else:
                             # If not keeping as py objects, we still want to inject the points_change into the card data for easy access, so we'll add it to the final_data dict
                             final_data["card"]["points_change"] = in_season_trends_data.pts_change
+                            card.points_change = in_season_trends_data.pts_change
                     else:
                         print(f"No in-season trends data for {player_data.full_name} in {years[0]}.")
 
                     final_cards.append(final_data)
+                    built_cards.append(card)
                 except Exception as e:
                     import traceback
                     traceback.print_exc()
                     errors.append((player_data.full_name, str(e)))
                     continue
 
+
+    if include_two_way_cards:
+        for two_way_card in ShowdownPlayerCard.two_way_cards_from_sides(cards=built_cards, two_way_player_ids=two_way_player_ids):
+            final_cards.append({"card": two_way_card if keep_as_py_objects else two_way_card.as_json()})
 
     for error in errors:
         print(f"Error generating card for {error[0]}: {error[1]}")

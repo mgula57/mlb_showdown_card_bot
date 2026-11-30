@@ -109,6 +109,8 @@ type CardItemCompactProps = {
     /** Two-way cards: the side the slot uses (a lineup slot hits, a rotation slot pitches). Omitted,
      *  the card shows both commands and the hitting + pitching total. */
     twoWaySide?: TwoWaySide;
+    /** One side of a two-way card on its own, e.g. a team slot holding a search row's side: shows the TWP badge */
+    isTwoWaySide?: boolean;
 };
 
 export type CardItemStatBadge = {
@@ -186,6 +188,7 @@ export const CardItemCompact = ({
     hasAdvantage,
     statBadge,
     twoWaySide,
+    isTwoWaySide = false,
 }: CardItemCompactProps) => {
 
     // Two-way: in a slot the card shows that side; otherwise both commands and the total points
@@ -342,7 +345,7 @@ export const CardItemCompact = ({
                             )}
                             <span className="hidden @[120px]:block">S</span>
                         </div>
-                        {isTwoWay && <TwoWayBadge size="xs" iconOnly className="hidden @[90px]:flex" />}
+                        {(isTwoWay || isTwoWaySide) && <TwoWayBadge size="xs" iconOnly className="hidden @[90px]:flex" />}
                         <ChartVersionBadge chartVersion={card?.chart_version} className="hidden @[110px]:flex text-[8px] px-0.5 rounded-plate" />
                     </div>
                 )}
@@ -596,6 +599,7 @@ export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelec
             ptsMultiplier={ptsMultiplier}
             backgroundSettings={backgroundSettings}
             statBadge={statBadge}
+            isTwoWaySide={!!card?.is_two_way_card}
         />
     );
 };

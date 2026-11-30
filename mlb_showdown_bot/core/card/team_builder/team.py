@@ -1,10 +1,12 @@
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import ClassVar, Optional
 
 from pydantic import BaseModel, field_validator
 
 from .lineup import LineupBuilder, LineupCandidate
+from ..two_way_card_id import TwoWayCardId
+from ...shared.player_position import PlayerType
 
 
 class CardSource(str, Enum):
@@ -65,6 +67,11 @@ def infer_allowed_sets_from_cards(cards) -> dict:
         'allowed_sets_by_source': sets_by_source,
         'allowed_sets': sorted({s for sets in sets_by_source.values() for s in sets}),
     }
+
+
+class TwoWayDiscountMode(str, Enum):
+    MULTIPLIER = "MULTIPLIER"  # both sides' points scaled by the value (1.0 = the plain hitting + pitching sum)
+    FLAT       = "FLAT"        # the value taken off each two-way card's total
 
 
 class PickSource(str, Enum):
@@ -214,6 +221,9 @@ class Team(BaseModel):
     min_bullpen: int = 5
     num_starters: int = 5
     bench_pts_multiplier: float = 1.0
+    # Two-way cards (one card, a hitting slot + a pitching slot): their discount, see `slot_cost`
+    two_way_discount_mode: TwoWayDiscountMode = TwoWayDiscountMode.MULTIPLIER
+    two_way_discount_value: float = 1.0
     # True once the owner has ordered the bullpen by hand: roster order is then its ranking.
     bullpen_order_custom: bool = False
     # Set / source restrictions. `allowed_sets_by_source` is the source of truth — Bot cards exist
@@ -268,6 +278,78 @@ class Team(BaseModel):
     def bullpen(self) -> list[TeamRosterSlot]:
         return [s for s in self.roster if s.roster_position.upper() in BULLPEN_ROLES]
 
+    def slot_cost(self, slot: TeamRosterSlot, points: Optional[float]) -> float:
+        """What one roster slot costs, given the points of the card (or two-way side) in it.
+
+        Bench slots take the bench multiplier. A two-way card fills two slots, each priced at its own
+        side's points: a MULTIPLIER discount scales both, a FLAT discount comes off once, on the hitting
+        side. Mirrors `PostgresDB._ROSTER_SLOT_COST_SQL` and frontend `rosterSlotCost`.
+        """
+        points = points or 0
+        if slot.roster_position.upper() == 'BE':
+            return points * self.bench_pts_multiplier
+        side = TwoWayCardId.side(slot.card_id) if slot.card_source == CardSource.BOT else None
+        if side is None:
+            return points
+        if self.two_way_discount_mode == TwoWayDiscountMode.FLAT:
+            return points - self.two_way_discount_value if side == PlayerType.HITTER else points
+        return points * self.two_way_discount_value
+
+    @staticmethod
+    def two_way_roster_errors(roster: list[TeamRosterSlot]) -> list[str]:
+        """Rule breaks for the two-way cards on `roster`, empty when there are none.
+
+        Each two-way card fills exactly two slots: its hitting side in the lineup (a field position or
+        DH) and its pitching side in the rotation or bullpen. And a player season appears once, so a
+        two-way card can't sit next to that player's own hitter or pitcher card.
+        """
+        errors: list[str] = []
+        bot_ids = {s.card_id for s in roster if s.card_source == CardSource.BOT}
+        lineup_positions = set(FIELD_POSITIONS)
+        pitcher_positions = set(PITCHER_ROLES)
+        for slot in roster:
+            if slot.card_source != CardSource.BOT:
+                continue
+            side = TwoWayCardId.side(slot.card_id)
+            if side is None:
+                continue
+            position = slot.roster_position.upper()
+            if side == PlayerType.HITTER and position not in lineup_positions:
+                errors.append(f"A two-way card's hitting side goes in the lineup, not {position}.")
+            if side == PlayerType.PITCHER and position not in pitcher_positions:
+                errors.append(f"A two-way card's pitching side goes in the rotation or bullpen, not {position}.")
+            if TwoWayCardId.partner_id(slot.card_id) not in bot_ids:
+                errors.append("A two-way card needs both its hitting and pitching slots on the roster.")
+
+        # ONE CARD PER PLAYER SEASON ONCE A TWO-WAY CARD IS INVOLVED (BOTH ITS SIDES SHARE A KEY)
+        cards_by_player: dict[str, set[str]] = {}
+        for card_id in bot_ids:
+            key = TwoWayCardId.player_season_key(card_id)
+            if key:
+                cards_by_player.setdefault(key, set()).add(TwoWayCardId.archive_id(card_id))
+        for archive_ids in cards_by_player.values():
+            if len(archive_ids) > 1 and any(TwoWayCardId.is_two_way(card_id) for card_id in archive_ids):
+                errors.append("A two-way card can't be on the same roster as that player's own hitter or pitcher card.")
+        return list(dict.fromkeys(errors))
+
+    # BOUNDS FOR THE TWO-WAY DISCOUNT VALUE: A MULTIPLIER ONLY DISCOUNTS, A FLAT AMOUNT IS PT OFF PER CARD
+    TWO_WAY_DISCOUNT_BOUNDS: ClassVar[dict[TwoWayDiscountMode, tuple[float, float]]] = {
+        TwoWayDiscountMode.MULTIPLIER: (0.0, 1.0),
+        TwoWayDiscountMode.FLAT: (0.0, 500.0),
+    }
+
+    @classmethod
+    def two_way_discount_error(cls, mode: Optional[str], value: Optional[float]) -> Optional[str]:
+        """Why a two-way discount setting is invalid, or None. Either argument may be absent (a partial update)."""
+        if mode is not None and mode not in TwoWayDiscountMode.__members__:
+            return f"two_way_discount_mode must be one of {', '.join(TwoWayDiscountMode.__members__)}"
+        if value is None:
+            return None
+        bounds = cls.TWO_WAY_DISCOUNT_BOUNDS[TwoWayDiscountMode(mode or TwoWayDiscountMode.MULTIPLIER)]
+        if not isinstance(value, (int, float)) or not bounds[0] <= value <= bounds[1]:
+            return f"two_way_discount_value must be between {bounds[0]:g} and {bounds[1]:g}"
+        return None
+
     def sets_for_source(self, source: str) -> list[str]:
         """Sets allowed when drafting from one card source.
 
@@ -301,6 +383,8 @@ class Team(BaseModel):
             'min_bullpen': self.min_bullpen,
             'num_starters': self.num_starters,
             'bench_pts_multiplier': self.bench_pts_multiplier,
+            'two_way_discount_mode': self.two_way_discount_mode.value,
+            'two_way_discount_value': self.two_way_discount_value,
             'bullpen_order_custom': self.bullpen_order_custom,
             'allowed_sets': self.allowed_sets,
             'allowed_sets_by_source': self.allowed_sets_by_source,
@@ -359,6 +443,8 @@ class Team(BaseModel):
             min_bullpen=row.get('min_bullpen', 5),
             num_starters=row.get('num_starters', 5),
             bench_pts_multiplier=row.get('bench_pts_multiplier', 1.0),
+            two_way_discount_mode=row.get('two_way_discount_mode') or TwoWayDiscountMode.MULTIPLIER,
+            two_way_discount_value=row.get('two_way_discount_value', 1.0) if row.get('two_way_discount_value') is not None else 1.0,
             bullpen_order_custom=bool(row.get('bullpen_order_custom')),
             allowed_sets=row.get('allowed_sets') or [],
             allowed_sets_by_source=row.get('allowed_sets_by_source') or {},

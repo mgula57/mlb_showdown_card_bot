@@ -71,7 +71,7 @@ export default function CardExplorer() {
                     className="focus:outline-none data-[state=inactive]:hidden"
                     forceMount
                 >
-                    <ShowdownBotSearch source={CardSource.BOT} enableSetSwitcher enableSetOverride enableVariableSpeedToggle enableStyleEditor />
+                    <ShowdownBotSearch source={CardSource.BOT} enableSetSwitcher enableSetOverride enableVariableSpeedToggle enableStyleEditor includeTwoWayCards />
                 </Tabs.Content>
             )}
             {visitedTabs.has(CardSource.WOTC) && (

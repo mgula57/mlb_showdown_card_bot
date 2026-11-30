@@ -46,6 +46,7 @@ import FormEnabler from "../customs/FormEnabler";
 import { hasVariableSpeedSet } from "../../functions/showdownSets";
 import CustomSelect, { type SelectOption } from '../shared/CustomSelect';
 import { CardItemFromCardDatabaseRecord, CardItemFromCard, CardItemSkeleton } from "./CardItem";
+import { twoWayRecordSide, type TwoWaySide } from "../../domain/twoWay";
 import { type CardItemActionButton } from "./CardItemCompact";
 import { FaPersonRunning } from "react-icons/fa6";
 import RangeFilter from "../customs/RangeFilter";
@@ -158,6 +159,14 @@ type ShowdownCardSearchProps = {
      * Edition Builder's manual search.
      */
     enableVariableSpeedToggle?: boolean;
+
+    /**
+     * Includes two-way cards (both roles on one card) in BOT results. Each shows the side that fits
+     * the search: the full card, or one side when the search is scoped to one player type or only
+     * that side matched. Off by default until a page's flow handles them — currently just the
+     * Cards explorer.
+     */
+    includeTwoWayCards?: boolean;
 };
 
 // =============================================================================
@@ -845,7 +854,7 @@ const DEFAULT_QUICK_FILTERS: Record<CardSource, { id: string; name: string; filt
  * @param disableLocalStorage - Optionally disable storing and loading from local storage
  * @param verticalOffset - Vertical offset of the content that lives above
  */
-export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableStyleEditor = false, toolbarSlot, enableVariableSpeedToggle = false }: ShowdownCardSearchProps) {
+export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableStyleEditor = false, toolbarSlot, enableVariableSpeedToggle = false, includeTwoWayCards = false }: ShowdownCardSearchProps) {
     // =============================================================================
     // CORE STATE MANAGEMENT
     // =============================================================================
@@ -921,6 +930,10 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         [seededDefaultFilters]
     );
     const [filters, setFilters] = useState<FilterSelections>(getInitialFilters(source, defaultFilters, disableLocalStorage));
+    // Two-way cards: the side each result was paged to, so its detail opens on that side
+    const [twoWaySideByRowId, setTwoWaySideByRowId] = useState<Record<string, TwoWaySide>>({});
+    const detailTwoWaySide = (record: CardDatabaseRecord | null): TwoWaySide =>
+        (record && twoWaySideByRowId[record.id]) ?? twoWayRecordSide(record) ?? 'hitting';
     const [filtersForEditing, setFiltersForEditing] = useState<FilterSelections>(getInitialFilters(source, defaultFilters, disableLocalStorage));
     // Variable speed only changes 2000/2001 cards
     const searchedSets = filters.showdown_set?.length ? filters.showdown_set : [effectiveShowdownSet];
@@ -1335,6 +1348,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                 ...showdownSetFilter,
                 ...scopeFilters,
                 variable_speed: isVariableSpeedAvailable ? filters.variable_speed : undefined,
+                two_way_cards: includeTwoWayCards && source === CardSource.BOT ? true : undefined,
                 page: pageNum,
                 limit: pageLimit // Cards per page
             };
@@ -1936,6 +1950,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                                             isSelected={selectedCard?.id === cardRecord.id}
                                             actionButton={resolvedAction}
                                             ptsChangeField={filters.sort_by === 'points_change_yoy' ? 'points_change_yoy' : 'points_change'}
+                                            onTwoWaySideChange={(side) => setTwoWaySideByRowId((sides) => ({ ...sides, [cardRecord.id]: side }))}
                                         />
                                     )}
                                     {source === CardSource.WBC && (
@@ -2015,6 +2030,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                                 cardId={selectedCardForSidebar?.card_id}
                                 styleOverrides={sidebarStyleOverrides}
                                 variableSpeed={!!selectedCardForSidebar?.is_variable_speed_00_01}
+                                initialTwoWaySide={detailTwoWaySide(selectedCardForSidebar)}
                                 hideTrendGraphs={true}
                                 context='explore'
                                 parent="sidebar"
@@ -2056,6 +2072,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                         cardId={selectedCardForModal?.card_id}
                         styleOverrides={modalStyleOverrides}
                         variableSpeed={!!selectedCardForModal?.is_variable_speed_00_01}
+                        initialTwoWaySide={detailTwoWaySide(selectedCardForModal)}
                         hideTrendGraphs={true}
                         context='explore'
                         parent="modal"

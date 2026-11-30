@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ShowdownBotCard, StatsPeriod } from "../../api/showdownBotCard";
 import AdvantageBadge from "./card_elements/AdvantageBadge";
 import type { CardDatabaseRecord } from "../../api/card_db/cardDatabase";
@@ -18,18 +19,28 @@ import type { CardStyleOverrides } from "./cardStyleOverrides";
 import { Plate } from "../shared/Plate";
 import { buttonVariantClass } from '../shared/buttonStyles';
 import TwoWayBadge from "./card_elements/TwoWayBadge";
-import { isTwoWayCard } from "../../domain/twoWay";
+import { choiceClass } from "../shared/choiceStyles";
+import { isTwoWayCard, twoWayRecordSide, type TwoWaySide } from "../../domain/twoWay";
+import { useSideSwipe } from "./useSideSwipe";
 
-/** The pitching side of a two-way card. The card's own props describe the hitting side. */
+/** One side of a two-way card: everything the tile swaps when it pages between sides */
 export type CardItemTwoWaySide = {
+    isPitcher?: boolean;
     command?: number;
     points?: number;
+    speed?: number;
     hand?: string;
     ip?: number;
     positionsAndDefenseString?: string;
     chartRanges?: Record<string, string>;
     statHighlightsList?: string[];
+    icons?: string[];
 };
+
+const TWO_WAY_SIDES: { side: TwoWaySide; label: string }[] = [
+    { side: 'hitting', label: 'HIT' },
+    { side: 'pitching', label: 'PITCH' },
+];
 
 /** Speed/hand/positions for hitters, positions/hand/IP for pitchers */
 const sideMetadata = ({ isPitcher, speed, hand, ip, positions }: { isPitcher?: boolean; speed?: number; hand?: string; ip?: number; positions?: string }): string[] => (
@@ -124,8 +135,14 @@ type CardItemProps = {
     hasAdvantage?: boolean;
     /** Sim only — the chart result the swing landed on (e.g. "1b+"); that cell lights up. */
     chartHighlight?: string;
-    /** Two-way cards: the pitching side, stacked under the hitting side */
+    /** Two-way cards: the side the card's own props don't describe. The tile shows one side at a
+     *  time, switched with HIT/PITCH chips or a sideways swipe on the header. The points plate shows
+     *  the total (`cardPoints` + this side's points). */
     cardTwoWay?: CardItemTwoWaySide;
+    /** Two-way cards: the side shown first. Defaults to the side the card's own props describe. */
+    initialTwoWaySide?: TwoWaySide;
+    /** Two-way cards: called when the user switches sides, e.g. so the detail opens on that side */
+    onTwoWaySideChange?: (side: TwoWaySide) => void;
 };
 
 /**
@@ -166,8 +183,45 @@ export const CardItem = ({
     cardSet, cardExpansion, cardSetNumber,
     cardIcons, cardAwardList, cardStatHighlightsList,
     cardChartRanges, cardChartVersion, cardLeague, cardSource, cardStatus,
-    onClick, className, isSelected, actionButton, hasAdvantage, chartHighlight, cardTwoWay
+    onClick, className, isSelected, actionButton, hasAdvantage, chartHighlight, cardTwoWay, initialTwoWaySide, onTwoWaySideChange
 }: CardItemProps) => {
+
+    // Two-way cards page between sides. `own` is the side the card's props describe.
+    const ownSideName: TwoWaySide = cardIsPitcher ? 'pitching' : 'hitting';
+    // The user's pick holds until the card or its starting side changes (keyed, so no reset effect)
+    const startingSideName = initialTwoWaySide ?? ownSideName;
+    const sideResetKey = `${cardId}|${startingSideName}`;
+    const [sidePick, setSidePick] = useState<{ key: string; side: TwoWaySide } | null>(null);
+    const shownSideName = sidePick?.key === sideResetKey ? sidePick.side : startingSideName;
+    const own: CardItemTwoWaySide = {
+        isPitcher: cardIsPitcher, command: cardCommand, points: cardPoints, speed: cardSpeed, hand: cardHand, ip: cardIp,
+        positionsAndDefenseString: cardPositionsAndDefenseString, chartRanges: cardChartRanges,
+        statHighlightsList: cardStatHighlightsList, icons: cardIcons,
+    };
+    const isShowingOwnSide = !cardTwoWay || shownSideName === ownSideName;
+    const shown = isShowingOwnSide ? own : cardTwoWay;
+    const selectSide = (side: TwoWaySide) => {
+        setSidePick({ key: sideResetKey, side });
+        onTwoWaySideChange?.(side);
+    };
+
+    // A sideways swipe on the header (touch or trackpad) flips sides: pushing left shows pitching. It gives
+    // way to scrolling (e.g. inside a CarouselRow), and the click a touch swipe may produce is swallowed.
+    const { ref: sideSwipeRef, handlers: sideSwipeHandlers, rootHandlers: sideSwipeRootHandlers, consumeSwipe } =
+        useSideSwipe<HTMLDivElement>(cardTwoWay ? (direction) => selectSide(direction === 'left' ? 'pitching' : 'hitting') : undefined);
+    const handleClick = onClick ? () => {
+        if (consumeSwipe()) return;
+        onClick();
+    } : undefined;
+    // Arrow keys on the focused HIT/PITCH chips switch sides too, keeping focus on the picked chip
+    const handleSideKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        e.stopPropagation();
+        const side: TwoWaySide = e.key === 'ArrowRight' ? 'pitching' : 'hitting';
+        selectSide(side);
+        e.currentTarget.querySelector<HTMLButtonElement>(`[data-side="${side}"]`)?.focus();
+    };
 
     const isRedacted = cardId === null || cardId === undefined;
 
@@ -214,20 +268,10 @@ export const CardItem = ({
      * Hitters show: Speed, Batting handedness, Defensive positions
      * Pitchers show: Positions, Pitching handedness, Innings pitched
      */
-    const metadataArray = sideMetadata({ isPitcher: cardIsPitcher, speed: cardSpeed, hand: cardHand, ip: cardIp, positions: cardPositionsAndDefenseString });
+    const metadataArray = sideMetadata({ isPitcher: shown.isPitcher, speed: shown.speed, hand: shown.hand, ip: shown.ip, positions: shown.positionsAndDefenseString });
 
-    // Two-way: the headline plate is the hitting + pitching total, and each side shows its own points
+    // Two-way: the headline plate is the hitting + pitching total, next to the shown side's own points
     const totalPoints = cardTwoWay && cardPoints != null ? cardPoints + (cardTwoWay.points ?? 0) : undefined;
-    const pitchingMetadata = cardTwoWay
-        ? sideMetadata({ isPitcher: true, hand: cardTwoWay.hand, ip: cardTwoWay.ip, positions: cardTwoWay.positionsAndDefenseString })
-        : [];
-    const chartProps = {
-        showdownSet: cardSet || '2001',
-        primaryColor: colorStylingPrimary.backgroundColor,
-        secondaryColor: colorStylingSecondary.backgroundColor,
-        team: cardTeam,
-        cellClassName: 'min-w-6 md:min-w-8',
-    };
 
     return (
         <div className={`${className} relative`}>
@@ -266,16 +310,17 @@ export const CardItem = ({
                     ${borderSettings}
                     ${hasAdvantage ? 'card-advantage' : ''}
                 `}
-                onClick={onClick}
+                onClick={handleClick}
+                {...sideSwipeRootHandlers}
             >
                 {/* Header: Command Rating + Player Info */}
-                <div className="flex flex-row gap-2 items-center text-nowrap">
+                <div ref={sideSwipeRef} className="flex flex-row gap-2 items-center text-nowrap" {...sideSwipeHandlers}>
                     {/* Command rating with themed background */}
                     <CardCommand
-                        isPitcher={cardIsPitcher || false}
+                        isPitcher={shown.isPitcher || false}
                         primaryColor={primaryColor}
                         secondaryColor={secondaryColor}
-                        command={cardCommand}
+                        command={shown.command}
                         team={cardTeam}
                         className="w-9 h-9 shrink-0" 
                     />
@@ -317,7 +362,7 @@ export const CardItem = ({
                             )}
                             
                             {/* Special ability icons (e.g., "R" for Rookie, "S" for Silver Slugger) */}
-                            {cardIcons?.map((icon, index) => (
+                            {shown.icons?.map((icon, index) => (
                                 <CardIcon
                                     key={`${cardId}-icon-${index}`} 
                                     color={colorStylingSecondary.backgroundColor} 
@@ -353,11 +398,29 @@ export const CardItem = ({
                                     {cardPtsChange > 0 ? '▲' : '▼'}{Math.abs(cardPtsChange)}
                                 </span>
                             )}
-                            {cardTwoWay && <TwoWayBadge size="xs" />}
                             {cardPointsEstimated && cardPoints && !cardTwoWay && (
                                 <PointsEstimateComparison estimated={cardPointsEstimated} diff={cardPointsDiffEstimatedVsActual || 0} />
                             )}
-                            {cardTwoWay && <Plate variant="outline" size="xs" title="Hitting points">{cardPoints}</Plate>}
+                            {cardTwoWay && (
+                                <>
+                                    <TwoWayBadge size="xs" iconOnly />
+                                    <div className="flex flex-row gap-0.5" role="group" aria-label="Card side" onKeyDown={handleSideKeyDown}>
+                                        {TWO_WAY_SIDES.map(({ side, label }) => (
+                                            <button
+                                                key={side}
+                                                type="button"
+                                                data-side={side}
+                                                aria-pressed={shownSideName === side}
+                                                className={choiceClass(shownSideName === side, 'tile')}
+                                                onClick={(e) => { e.stopPropagation(); selectSide(side); }}
+                                            >
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <Plate variant="outline" size="xs" title={shown.isPitcher ? 'Pitching points' : 'Hitting points'}>{shown.points}</Plate>
+                                </>
+                            )}
                             {metadataArray.map((meta, index) => (
                                 <div key={index} className={`${isRedacted ? 'redacted' : ''}`}>{meta}</div>
                             ))}
@@ -367,33 +430,16 @@ export const CardItem = ({
 
                 {/* Interactive chart showing dice roll outcomes */}
                 <div className="overflow-x-scroll scrollbar-hide">
-                    <CardChart {...chartProps} chartRanges={cardChartRanges || {}} highlightResult={chartHighlight} />
+                    <CardChart
+                        showdownSet={cardSet || '2001'}
+                        primaryColor={colorStylingPrimary.backgroundColor}
+                        secondaryColor={colorStylingSecondary.backgroundColor}
+                        team={cardTeam}
+                        cellClassName="min-w-6 md:min-w-8"
+                        chartRanges={shown.chartRanges || {}}
+                        highlightResult={isShowingOwnSide ? chartHighlight : undefined}
+                    />
                 </div>
-
-                {/* Two-way: the pitching side, with its own command, points and chart */}
-                {cardTwoWay && (
-                    <>
-                        <div className="flex flex-row gap-2 items-center text-nowrap">
-                            <CardCommand
-                                isPitcher
-                                primaryColor={primaryColor}
-                                secondaryColor={secondaryColor}
-                                command={cardTwoWay.command}
-                                team={cardTeam}
-                                className="w-9 h-9 shrink-0"
-                            />
-                            <div className="flex flex-row gap-1.5 text-[11px] text-secondary tracking-tight items-center overflow-x-scroll scrollbar-hide">
-                                <Plate variant="outline" size="xs" title="Pitching points">{cardTwoWay.points}</Plate>
-                                {pitchingMetadata.map((meta, index) => (
-                                    <div key={index}>{meta}</div>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="overflow-x-scroll scrollbar-hide">
-                            <CardChart {...chartProps} chartRanges={cardTwoWay.chartRanges || {}} />
-                        </div>
-                    </>
-                )}
 
                 {/* Bottom bar */}
                 <div className={`flex flex-row justify-between items-center gap-x-1`}>
@@ -448,20 +494,11 @@ export const CardItem = ({
                             {isStatsEstimate && (
                                 <span>**</span>
                             )}
-                            {cardStatHighlightsList?.map((stat, index) => (
+                            {shown.statHighlightsList?.map((stat, index) => (
                                 <div key={index} className="">
                                     {stat}
                                 </div>
                             ))}
-                            {/* Two-way: hitting highlights | pitching highlights */}
-                            {!!cardTwoWay?.statHighlightsList?.length && (
-                                <>
-                                    {!!cardStatHighlightsList?.length && <div className="w-px h-2.5 bg-(--divider) shrink-0" />}
-                                    {cardTwoWay.statHighlightsList.map((stat, index) => (
-                                        <div key={`p-${index}`}>{stat}</div>
-                                    ))}
-                                </>
-                            )}
                             {/* Add empty space to scroll through, accounting for the image in bottom right */}
                             <div className={`${hasSetBadgeContent ? 'w-40' : 'w-24'} h-2 shrink-0`} />
                             </>
@@ -593,6 +630,7 @@ export const CardItemFromCard = ({ card, onClick, className, isSelected, hideYea
             hasAdvantage={hasAdvantage}
             chartHighlight={chartHighlight}
             cardTwoWay={isTwoWayCard(card) ? {
+                isPitcher: card.two_way.chart.is_pitcher,
                 command: card.two_way.chart.command,
                 points: card.two_way.points,
                 hand: card.two_way.hand || undefined,
@@ -600,6 +638,7 @@ export const CardItemFromCard = ({ card, onClick, className, isSelected, hideYea
                 positionsAndDefenseString: card.two_way.positions_and_defense_string || undefined,
                 chartRanges: card.two_way.chart.ranges || {},
                 statHighlightsList: card.two_way.image.stat_highlights_list || [],
+                icons: card.two_way.icons || [],
             } : undefined}
         />
     );
@@ -636,9 +675,14 @@ type CardItemFromCardDatabaseRecordProps = {
     /** Shows the card as it appears with this styling (e.g. a Release edition's edition/expansion
      * and set number) instead of its own — same overrides CardDetail takes. */
     styleOverrides?: CardStyleOverrides;
+    /** Two-way cards: the side shown first. Defaults to the row's own side (a pitching row comes
+     *  back when only that side matched the search). */
+    initialTwoWaySide?: TwoWaySide;
+    /** Two-way cards: called when the user switches sides */
+    onTwoWaySideChange?: (side: TwoWaySide) => void;
 };
 
-export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSelected, hideYear, ptsChangeField = 'points_change', actionButton, cardPtsMultiplier, statHighlightsOverride, awardListOverride, styleOverrides }: CardItemFromCardDatabaseRecordProps) => {
+export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSelected, hideYear, ptsChangeField = 'points_change', actionButton, cardPtsMultiplier, statHighlightsOverride, awardListOverride, styleOverrides, initialTwoWaySide, onTwoWaySideChange }: CardItemFromCardDatabaseRecordProps) => {
     const primaryColor = (['NYM', 'SDP'].includes(card?.wbc_team || card?.team || '') 
                             ? card?.color_secondary
                             : card?.color_primary) || 'rgb(0, 0, 0)';
@@ -652,6 +696,10 @@ export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSel
         ? styleOverrides.setNumber ?? undefined
         : (card?.set_number ? parseInt(card.set_number) : undefined);
 
+    // Two-way rows are priced at the total; the row's own side is worth the total minus the other side
+    const otherSide = twoWayRecordSide(card) ? card?.two_way : undefined;
+    const points = otherSide && card ? card.points - (otherSide.points ?? 0) : card?.points;
+
     return (
         <CardItem
             // Custom release cards have no archived `card_id`; without an id the item renders redacted
@@ -663,7 +711,7 @@ export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSel
             cardCommand={card?.command}
             cardOuts={card?.outs}
             cardIsPitcher={card?.is_pitcher}
-            cardPoints={card?.points}
+            cardPoints={points}
             cardPointsEstimated={card?.points_estimated || undefined}
             cardPointsDiffEstimatedVsActual={card?.points_diff_estimated_vs_actual || undefined}
             cardSource={card?.source}
@@ -693,6 +741,20 @@ export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSel
             className={className}
             isSelected={isSelected}
             actionButton={actionButton}
+            cardTwoWay={otherSide ? {
+                isPitcher: otherSide.is_pitcher,
+                command: otherSide.command,
+                points: otherSide.points,
+                speed: otherSide.speed,
+                hand: otherSide.hand,
+                ip: otherSide.ip,
+                positionsAndDefenseString: otherSide.positions_and_defense_string,
+                chartRanges: otherSide.chart_ranges || {},
+                statHighlightsList: otherSide.stat_highlights_list || [],
+                icons: otherSide.icons_list || [],
+            } : undefined}
+            initialTwoWaySide={initialTwoWaySide}
+            onTwoWaySideChange={onTwoWaySideChange}
         />
     );
 }

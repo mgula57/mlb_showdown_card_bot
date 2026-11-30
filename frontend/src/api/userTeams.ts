@@ -2,6 +2,7 @@ import type { CardSource } from '../types/cardSource';
 import type { CardDatabaseRecord } from './card_db/cardDatabase';
 import { activeSources, allowedSetsForSource } from '../domain/teamSets';
 import { containsProfanity } from '../domain/profanity';
+import type { TwoWayDiscountMode } from '../domain/twoWay';
 
 const API_BASE = import.meta.env.PROD ? "/api" : "http://127.0.0.1:5000/api";
 
@@ -71,6 +72,10 @@ export type Team = {
     min_bullpen: number;
     num_starters: number;
     bench_pts_multiplier: number;
+    /** Two-way cards' discount: 'MULTIPLIER' scales each two-way card's total by the value (1 = the
+     *  plain hitting + pitching sum), 'FLAT' takes the value off each one. See `twoWayDiscountPoints`. */
+    two_way_discount_mode?: TwoWayDiscountMode;
+    two_way_discount_value?: number;
     /** True once the owner has ordered the bullpen by hand: roster order is then its ranking. */
     bullpen_order_custom?: boolean;
     allowed_sets: string[] | null;
@@ -398,6 +403,8 @@ export function buildForkPayload(source: Team): TeamCreatePayload {
         min_bullpen: source.min_bullpen,
         num_starters: source.num_starters,
         bench_pts_multiplier: source.bench_pts_multiplier,
+        two_way_discount_mode: source.two_way_discount_mode,
+        two_way_discount_value: source.two_way_discount_value,
         bullpen_order_custom: source.bullpen_order_custom,
         allowed_sets: source.allowed_sets,
         allowed_sets_by_source: source.allowed_sets_by_source,

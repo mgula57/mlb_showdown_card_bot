@@ -75,6 +75,8 @@ type CardDetailProps = {
     cardId?: string;
     /** Load the `cardId` card with variable speed (2000/2001 hitters only), e.g. from a variable speed search */
     variableSpeed?: boolean;
+    /** Two-way cards: the side the Hitting/Pitching switch starts on, e.g. a search's pitching row */
+    initialTwoWaySide?: TwoWaySide;
     /** Whether to hide trend graphs (optional for mobile/compact views) */
     hideTrendGraphs?: boolean;
     /** Loading state for the main card data */
@@ -173,7 +175,7 @@ const SectionPanel = ({ title, subtitle, isLoading, children }: { title: string;
  * />
  * ```
  */
-export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
+export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, initialTwoWaySide = 'hitting', isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
     // Unsaved restyling (`localStyleDefaults`): Customize snapshots the card's own style as the base,
     // and edits render through the same overrides path as a caller's `styleOverrides`
     const [localStyleBase, setLocalStyleBase] = useState<CardStyleSettings | null>(null);
@@ -323,7 +325,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
             // Fetch ranges whenever the card changes or on initial mount (isSameCard is true
             // on first render because useState initializes internalCardData from the prop)
             if (!isSamePlayer || seasonStatRanges === null) {
-                fetchRanges(showdownBotCardData.card);
+                fetchRanges(twoWaySide(showdownBotCardData.card, initialTwoWaySide));
             }
 
             handledCardIdPropRef.current = cardFetchKey;
@@ -365,7 +367,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                         }
 
                         if (cardResponse.card) {
-                            fetchRanges(cardResponse.card);
+                            fetchRanges(twoWaySide(cardResponse.card, initialTwoWaySide));
                         }
                     }
                 })
@@ -399,14 +401,16 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     const styleEditorCardKey = cardId ?? `${showdownBotCardDataProp?.card?.bref_id}-${showdownBotCardDataProp?.card?.year}-${showdownBotCardDataProp?.card?.set}`;
     const hasStyleEditor = !!styleEditor || !!localStyleDefaults;
     // Two-way cards: which side's chart the analysis panels show
-    const [twoWaySideChoice, setTwoWaySideChoice] = useState<TwoWaySide>('hitting');
+    const [twoWaySideChoice, setTwoWaySideChoice] = useState<TwoWaySide>(initialTwoWaySide);
     useEffect(() => {
         setIsStyleEditorOpen(false);
         setLocalStyleBase(null);
         setLocalStyle(null);
         setShowBorderChoice(null);
-        setTwoWaySideChoice('hitting');
     }, [styleEditorCardKey, hasStyleEditor]);
+    useEffect(() => {
+        setTwoWaySideChoice(initialTwoWaySide);
+    }, [styleEditorCardKey, initialTwoWaySide]);
     const localStyleEditor = useMemo<CardStyleEditorConfig | undefined>(() => localStyleBase ? {
         style: localStyle ?? localStyleBase,
         defaults: localStyleBase,
