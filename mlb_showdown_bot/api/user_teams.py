@@ -7,6 +7,7 @@ from ..core.database.postgres_db import PostgresDB
 from ..core.card.team_builder.team import Team, DEFAULT_LINEUP_NAME
 from ..core.card.team_builder.autofill import BUCKET_QUERY_FILTERS, autofill_team, fetch_stratified_candidates
 from ..core.card.team_builder.guided import GuidedDraftPlanner
+from ..core.card.team_builder.player_filters import PlayerFilterSet
 from ..core.supabase import SupabaseClientManager, upload_to_supabase
 from .user_settings import require_auth, optional_user_id
 from .utils.file_upload import process_uploaded_file, cleanup_uploaded_file
@@ -303,12 +304,13 @@ def delete_team_logo(team_id: str):
         return jsonify({'error': str(exc)}), 500
 
 
-def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int]] | None:
+def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int], list[dict]] | None:
     """The caller's team plus card_id -> points for every card already on its roster, or None
     if the team isn't theirs. Points come straight off the raw DB row: `TeamRosterSlot`
     deliberately drops card metadata like `points` (it's transient, refetched wherever it's
     needed), so this is the only place that data is available to compute how many points a
-    partially-filled team has already spent."""
+    partially-filled team has already spent. The raw roster rows are returned too, for the same
+    reason (e.g. their `positions_and_defense`, to total a challenge's team defense)."""
     team_row = db.get_team(team_id, g.user_id)
     if team_row is None:
         return None
@@ -317,7 +319,8 @@ def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int]] | None
         for s in (team_row.get('roster') or [])
     } if isinstance(team_row, dict) else {}
     team = Team.from_db_row(team_row) if isinstance(team_row, dict) else team_row
-    return team, existing_card_points
+    roster_rows = (team_row.get('roster') or []) if isinstance(team_row, dict) else []
+    return team, existing_card_points, roster_rows
 
 
 def _team_draft_scope(team: Team, payload_filters: dict) -> tuple[dict, list[str], dict[str, list[str]]]:
@@ -333,6 +336,41 @@ def _team_draft_scope(team: Team, payload_filters: dict) -> tuple[dict, list[str
     card_sources: list[str] = [s.upper() for s in (team.allowed_card_sources or [])] or ['BOT']
     sets_by_source = {source: team.sets_for_source(source) for source in card_sources}
     return filters, card_sources, sets_by_source
+
+
+def _draft_defense_bounds(db, team: Team, active_filters: dict, requested: dict | None = None):
+    """(minimums, maximums) on lineup IF/OF defense a draft into `team` has to land within.
+    A challenge team's own `player_filters` leave the challenge's roster rules out (they'd break
+    the card picker), so for one those come from its challenge; explicit keys in `active_filters`
+    still win. `requested` is a one-off `{min,max}_team_defense_*` range from the Autofill panel:
+    it can only tighten a challenge's minimum, never loosen it. Raises ValueError on a bad value
+    or a max under the effective min."""
+    challenge_filters = (
+        db.get_latest_challenge_player_filters(team.origin_template_id)
+        if team.creation_source == 'challenge' and team.origin_template_id else None
+    ) or {}
+    rules = PlayerFilterSet(filters={**challenge_filters, **active_filters})
+    minimums, maximums = rules.team_defense_minimums(), rules.team_defense_maximums()
+
+    parsed: dict = {}
+    for key, value in (requested or {}).items():
+        if value is None or value == '':
+            continue
+        try:
+            parsed[key] = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f'{key} must be a whole number')
+    asked = PlayerFilterSet(filters=parsed)
+    for parent, value in asked.team_defense_minimums().items():
+        minimums[parent] = max(value, minimums.get(parent, value))
+    for parent, value in asked.team_defense_maximums().items():
+        maximums[parent] = min(value, maximums.get(parent, value))
+
+    for parent, maximum in maximums.items():
+        if parent in minimums and maximum < minimums[parent]:
+            label = PlayerFilterSet.team_defense_label(parent)
+            raise ValueError(f"The {label} defense max of {maximum} is under the minimum of {minimums[parent]}")
+    return minimums, maximums
 
 
 @user_teams_bp.route('/user/teams/<team_id>/autofill', methods=['POST'])
@@ -359,7 +397,7 @@ def autofill_team_route(team_id: str):
             loaded = _load_team_for_draft(db, team_id)
             if loaded is None:
                 return jsonify({'error': 'Team not found or access denied'}), 404
-            team, existing_card_points = loaded
+            team, existing_card_points, roster_rows = loaded
 
             # "Replace existing" wipes the current roster before filling, so autofill drafts a
             # clean team against the full budget instead of topping up around manual picks. Only
@@ -370,11 +408,16 @@ def autofill_team_route(team_id: str):
                 team.rotation = []
                 team.lineups = []
                 existing_card_points = {}
+                roster_rows = []
 
             if not team.pts_limit and not pts_target:
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use autofill'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, active_filters)
+            try:
+                defense_minimums, defense_maximums = _draft_defense_bounds(db, team, active_filters, payload.get('team_defense'))
+            except ValueError as exc:
+                return jsonify({'error': 'autofill_failed', 'message': str(exc)}), 422
 
             # Fetch candidate pools for each bucket via stratified sampling across price bands.
             # Cheap tier (10-100 pts) gets the most cards to ensure bench fill has affordable
@@ -396,6 +439,9 @@ def autofill_team_route(team_id: str):
             catcher_defense_strategy=catcher_defense_strategy,
             pts_target=pts_target,
             existing_card_points=existing_card_points,
+            defense_minimums=defense_minimums,
+            defense_maximums=defense_maximums,
+            existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
         )
 
         if isinstance(result, tuple):
@@ -431,7 +477,7 @@ def guided_round_route(team_id: str):
             loaded = _load_team_for_draft(db, team_id)
             if loaded is None:
                 return jsonify({'error': 'Team not found or access denied'}), 404
-            team, existing_card_points = loaded
+            team, existing_card_points, roster_rows = loaded
 
             if not team.pts_limit and not pts_target:
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use Guided Draft'}), 400
@@ -446,6 +492,8 @@ def guided_round_route(team_id: str):
                 pts_target=pts_target,
                 user_id=g.user_id,
                 order=payload.get('order') or 'linear',
+                defense_minimums=_draft_defense_bounds(db, team, active_filters)[0],
+                existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
             )
             guided_round = planner.next_round(db)
 
