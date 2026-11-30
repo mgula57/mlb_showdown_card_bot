@@ -14,6 +14,7 @@ import { FaCaretDown, FaCheck, FaChevronDown, FaTimes } from 'react-icons/fa';
 
 import { fieldClass, FIELD_CHANGED_CLASS, FIELD_FRAME_CLASS, CAPS_LABEL_CLASS, INLINE_FIELD_LABEL_CLASS, checkBoxClass } from '../shared/fieldStyles';
 import { Plate } from '../shared/Plate';
+import { swallowNextClick } from '../shared/outsidePress';
 export type SetMultiSelectOption = { value: string; icon?: ReactNode; label?: string; group?: string };
 
 type SetMultiSelectProps = {
@@ -59,7 +60,10 @@ export default function SetMultiSelect({ options, selections, onChange, defaultI
         const handleClickOutside = (e: MouseEvent) => {
             const target = e.target;
             if (!(target instanceof Node)) return;
-            if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) setIsOpen(false);
+            if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) {
+                setIsOpen(false);
+                swallowNextClick();
+            }
         };
         updatePosition();
         window.addEventListener('resize', updatePosition);

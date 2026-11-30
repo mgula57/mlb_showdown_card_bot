@@ -309,6 +309,10 @@ export type AlgorithmTeamMinimums = {
 /** Players who already have a card in another edition of the release: allowed, left out, or only allowed on a new team. */
 export type AlgorithmOtherEditionsRule = 'ALLOW' | 'EXCLUDE' | 'NEW_TEAM_ONLY';
 
+/** How a two-way player's season goes in: one two-way card (both sides, at the total points) or his
+ *  separate hitter and pitcher cards. Mirrors `TwoWayPlayers` on the backend. */
+export type AlgorithmTwoWayPlayers = 'COMBINED' | 'SPLIT';
+
 /** Relative importance (0-1) of each factor when the algorithm picks the next card. */
 export type AlgorithmSelectionWeights = {
     /** WAR plus All-Star/award bonuses. */
@@ -363,6 +367,8 @@ export type AlgorithmConfig = {
     team_weighting?: AlgorithmTeamWeighting;
     team_minimums?: AlgorithmTeamMinimums;
     other_editions_rule?: AlgorithmOtherEditionsRule;
+    /** How two-way players go in. Editions saved before this setting existed are SPLIT; new ones start COMBINED. */
+    two_way_players?: AlgorithmTwoWayPlayers;
     /** Only players whose card is on one of these teams (e.g. ["NYY", "BOS"]). Empty for every team. */
     teams?: string[];
     /** Frontend-only: the Algorithm tab template these settings started from. Saved with the edition; ignored by the backend. */

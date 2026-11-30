@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { swallowNextClick } from '../shared/outsidePress';
 import type { SelectOption } from '../shared/CustomSelect';
 
 import { FIELD_FRAME_CLASS, CAPS_LABEL_CLASS, INLINE_FIELD_LABEL_CLASS } from '../shared/fieldStyles';
@@ -75,6 +76,7 @@ const SortButton: React.FC<SortButtonProps> = ({
                 buttonRef.current && !buttonRef.current.contains(target)
             ) {
                 setIsOpen(false);
+                swallowNextClick();
             }
         };
 

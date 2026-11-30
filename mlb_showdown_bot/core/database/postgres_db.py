@@ -2062,13 +2062,15 @@ class PostgresDB:
                     .format(table=sql.Identifier("player_season_stats"))
         return [ArchivePlayingTime(**row) for row in self.execute_query(query=query, filter_values=(tuple(year_list),))]
 
-    def fetch_cards_for_roster_slots(self, slots: list, strip_diagnostics: bool = False) -> dict[str, ShowdownPlayerCard]:
+    def fetch_cards_for_roster_slots(self, slots: list, strip_diagnostics: bool = False, split_two_way_sides: bool = True) -> dict[str, ShowdownPlayerCard]:
         """Fetch full card data for team_builder roster slots across card sources.
 
         Args:
           slots: TeamRosterSlot objects (or dicts) with `card_id` and `card_source` ("BOT", "WOTC", "CUSTOM", "RELEASE").
           strip_diagnostics: Drop `CARD_DATA_DIAGNOSTIC_KEYS` from the payload. Safe for consumers that
             never render the card-detail UI (the simulation); leave off when the card is served to it.
+          split_two_way_sides: Give a two-way card's slot the side it plays (below). Off for callers that
+            keep the card whole, like a release edition, which holds the two-way card as one card.
 
         Returns:
           Dict keyed by card_id with hydrated ShowdownPlayerCard values. Card ids that can't be resolved are omitted.
@@ -2125,6 +2127,13 @@ class PostgresDB:
         except Exception as e:
             print("Error fetching cards for roster slots:", e)
             traceback.print_exc()
+
+        if not split_two_way_sides:
+            for card_id in requested_bot_ids:
+                archive_id = TwoWayCardId.archive_id(card_id)
+                if card_id != archive_id and archive_id in cards:
+                    cards[card_id] = cards[archive_id]
+            return cards
 
         # READ EVERY WHOLE TWO-WAY CARD FIRST: THE HITTING SIDE'S ID IS ALSO THE ARCHIVE ID IT REPLACES
         two_way_cards = {card_id: cards.get(TwoWayCardId.archive_id(card_id)) for card_id in requested_bot_ids if TwoWayCardId.side(card_id)}

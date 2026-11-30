@@ -38,6 +38,7 @@ import { FaChevronDown, FaCheck, FaTimes } from 'react-icons/fa';
 
 import { FIELD_CHANGED_CLASS, FIELD_FRAME_CLASS, FIELD_LABEL_CLASS, checkBoxClass } from './fieldStyles';
 import { Plate } from './Plate';
+import { swallowNextClick } from './outsidePress';
 type MultiSelectOption = { value: string; label: string; icon?: ReactNode; iconCompact?: ReactNode };
 
 /** Renders an option's icon when it has one (e.g. a set badge), otherwise its label (falling back to the raw value). */
@@ -221,18 +222,20 @@ const MultiSelect = ({ label, labelDescription, options, selections, onChange, p
      * the normal component tree, requiring special handling for outside clicks.
      */
     useEffect(() => {
+        if (!isOpen) return;
         const onDocClick = (e: MouseEvent) => {
             const target = e.target as Node;
             
             // Close if click is outside both wrapper and portal menu
             if (!wrapperRef.current?.contains(target) && !menuRef.current?.contains(target)) {
                 setIsOpen(false);
+                swallowNextClick();
             }
         };
         
         document.addEventListener('mousedown', onDocClick);
         return () => document.removeEventListener('mousedown', onDocClick);
-    }, []);
+    }, [isOpen]);
 
     return (
         <div className={`space-y-2 ${className}`} ref={wrapperRef}>

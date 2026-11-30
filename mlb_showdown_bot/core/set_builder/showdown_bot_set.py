@@ -26,7 +26,7 @@ from ..card.utils.shared_functions import convert_year_string_to_list
 from .release_card_period import ReleaseCardPeriod, ReleaseCardPeriodError
 from .selection import (
     PLAYER_SUBTYPES, OtherEditionsRule, PositionTarget, SelectionReason, SelectionWeights, ShowdownBotSetPlayer, SlotGroup, SlotPosition,
-    TeamMinimums, TeamWeighting, WeightedPlayerSelector
+    TeamMinimums, TeamWeighting, TwoWayPlayers, WeightedPlayerSelector
 )
 
 # ANSI color codes
@@ -148,6 +148,10 @@ class ShowdownBotSet(BaseModel):
     team_weighting: TeamWeighting = Field(TeamWeighting.EVEN, description="Even share per team, or more cards for stronger teams")
     team_minimums: TeamMinimums = Field(default_factory=TeamMinimums, description="Cards every team gets of each player type")
     other_editions_rule: OtherEditionsRule = Field(OtherEditionsRule.ALLOW, description="How to treat players already in another edition of the release")
+    two_way_players: TwoWayPlayers = Field(
+        TwoWayPlayers.SPLIT,
+        description="COMBINED puts a two-way player's season in as one two-way card (both sides, priced at the total); SPLIT as his separate hitter and pitcher cards",
+    )
     teams: List[str] = Field(default_factory=list, description="Only players whose card is on one of these teams (ex: ['NYY', 'BOS']). Empty means every team")
     other_edition_players: Dict[str, List[str]] = Field(
         default_factory=dict,
@@ -188,6 +192,8 @@ class ShowdownBotSet(BaseModel):
 
     # Career WAR by bref_id, loaded with the player pool when legends or the career weight need it
     _career_wars: Dict[str, float] = PrivateAttr(default_factory=dict)
+    # COMBINED two-way cards (by the hitting row's id) -> the season's pitcher card, for the IP minimum
+    _two_way_pitching_sides: Dict[str, ExploreDataRecord] = PrivateAttr(default_factory=dict)
 
     def _load_expansion_players_from_csv(self) -> List[Dict]:
         """Load expansion players from CSV file in core/set_builder folder.
@@ -407,7 +413,8 @@ class ShowdownBotSet(BaseModel):
         if not target_rows:
             return []
         archived_cards = db.fetch_cards_for_roster_slots(
-            [{'card_id': row['card_id'], 'card_source': 'BOT'} for row in target_rows if row.get('card_id')]
+            [{'card_id': row['card_id'], 'card_source': 'BOT'} for row in target_rows if row.get('card_id')],
+            split_two_way_sides=False,
         )
         failed_names: List[str] = []
         changed_count = 0
@@ -660,7 +667,10 @@ class ShowdownBotSet(BaseModel):
             filters['team'] = self.teams
         if self.all_stars_only:
             filters['awards'] = ['AS']
+        if self.two_way_players == TwoWayPlayers.COMBINED:
+            filters['two_way_cards'] = True
         all_players = [p for p in db.fetch_cards_bot(filters) if p.showdown_set in self._showdown_sets_for(p)]
+        all_players = self._with_two_way_players_combined(all_players) if self.two_way_players == TwoWayPlayers.COMBINED else all_players
 
         print(f"Total players found in DB for years {self.years}: {len(all_players)}")
 
@@ -694,20 +704,57 @@ class ShowdownBotSet(BaseModel):
             if self.all_stars_only and not player.has_award('AS'):
                 continue
 
-            # Apply minimum thresholds based on player type
-            if player_type == 'POSITION_PLAYER':
+            # A two-way card qualifies on either side's minimum (e.g. a season he barely hit but pitched in full)
+            pitching_side = self._two_way_pitching_sides.get(player.id)
+            if self._meets_minimums(player) or (pitching_side is not None and self._meets_minimums(pitching_side)):
+                qualified_players.append(player)
+
+        return qualified_players
+
+    def _meets_minimums(self, player: ExploreDataRecord) -> bool:
+        """Whether the player's season clears the PA (hitters) or IP (starters, relievers) minimum for its type"""
+        match player.player_subtype:
+            case 'POSITION_PLAYER':
                 # Rows without PA fall back to games at a part-timer's pace
                 pa = player.pa if player.pa is not None else player.g * 3.5
-                if pa >= self.min_pa_hitters:
-                    qualified_players.append(player)
-            elif player_type == 'STARTING_PITCHER':
-                if player.real_ip and player.real_ip >= self.min_ip_starters:
-                    qualified_players.append(player)
-            elif player_type == 'RELIEF_PITCHER':
-                if player.real_ip and player.real_ip >= self.min_ip_relievers:
-                    qualified_players.append(player)
-        
-        return qualified_players
+                return pa >= self.min_pa_hitters
+            case 'STARTING_PITCHER':
+                return bool(player.real_ip) and player.real_ip >= self.min_ip_starters
+            case 'RELIEF_PITCHER':
+                return bool(player.real_ip) and player.real_ip >= self.min_ip_relievers
+        return False
+
+    def _with_two_way_players_combined(self, players: List[ExploreDataRecord]) -> List[ExploreDataRecord]:
+        """The pool with each two-way player's season as one two-way card. Keeps the card's hitting row (it
+        stands for the whole card, so it's picked as a hitter at the total points) and drops the pitching
+        row plus the player's own hitter and pitcher cards for that season, in every set. The card's WAR
+        becomes both sides' WAR, and its pitching side (the season's pitcher card, which has the same
+        stats) is kept for the IP minimum in `_two_way_pitching_sides`."""
+        def season_key(player: ExploreDataRecord) -> tuple:
+            return (player.year, player.bref_id)
+
+        two_way_seasons = {season_key(p) for p in players if p.is_two_way_card and p.two_way_side == 'HITTER'}
+        if not two_way_seasons:
+            return players
+        pitching_sides = {
+            season_key(p): p for p in players
+            if season_key(p) in two_way_seasons and not p.is_two_way_card and p.player_type != 'HITTER'
+        }
+
+        combined: List[ExploreDataRecord] = []
+        for player in players:
+            key = season_key(player)
+            if key not in two_way_seasons:
+                combined.append(player)
+                continue
+            if not player.is_two_way_card or player.two_way_side != 'HITTER':
+                continue
+            pitching_side = pitching_sides.get(key)
+            if pitching_side is not None:
+                player = player.model_copy(update={'war': (player.war or 0.0) + (pitching_side.war or 0.0)})
+                self._two_way_pitching_sides[player.id] = pitching_side
+            combined.append(player)
+        return combined
 
     @staticmethod
     def _is_named_in(player: ExploreDataRecord, ids: Optional[List[str]]) -> bool:
@@ -1242,6 +1289,8 @@ class AlgorithmPreviewRequest(BaseModel):
     team_weighting: TeamWeighting = TeamWeighting.EVEN
     team_minimums: TeamMinimums = Field(default_factory=TeamMinimums)
     other_editions_rule: OtherEditionsRule = OtherEditionsRule.ALLOW
+    # Requests without it (older editions, the CLI) keep the original split behavior
+    two_way_players: TwoWayPlayers = TwoWayPlayers.SPLIT
     teams: List[str] = Field(default_factory=list, description="Only players whose card is on one of these teams. Empty means every team")
 
     def to_showdown_bot_set(self, other_edition_players: Optional[Dict[str, List[str]]] = None) -> ShowdownBotSet:
@@ -1272,6 +1321,7 @@ class AlgorithmPreviewRequest(BaseModel):
             team_weighting=self.team_weighting,
             team_minimums=self.team_minimums,
             other_editions_rule=self.other_editions_rule,
+            two_way_players=self.two_way_players,
             teams=self.teams,
             other_edition_players=other_edition_players or {},
         )
