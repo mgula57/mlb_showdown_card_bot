@@ -5,11 +5,12 @@
  * app-wide selection treatment, a navy outline, rather than an inverted fill, so it never reads
  * as a primary button. Kept component-free so it works on any `<button>`.
  */
-/** `tile` sits inside a card tile's 16px plate rows (e.g. a two-way CardItem's HIT/PITCH switch) */
+/** `tile` fits on a card tile (e.g. a two-way CardItem's HIT/PITCH switch): 20px to look at, with an
+ *  invisible hit area 8px taller above and below for fingers */
 export type ChoiceSize = 'tile' | 'xs' | 'sm' | 'md';
 
 const SIZE_CLASSES: Record<ChoiceSize, string> = {
-    tile: 'h-4 px-1 text-[9px] leading-none tracking-tight',
+    tile: "relative h-5 px-1.5 text-[10px] leading-none tracking-tight after:absolute after:inset-x-0 after:-inset-y-2 after:content-['']",
     xs: 'min-h-7 px-2 py-0.5 text-[11px]',
     sm: 'min-h-8 px-2.5 py-1 text-[12px]',
     md: 'min-h-9 px-3 py-2 text-[13px]',

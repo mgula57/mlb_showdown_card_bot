@@ -198,17 +198,21 @@ export const CardItem = ({
         positionsAndDefenseString: cardPositionsAndDefenseString, chartRanges: cardChartRanges,
         statHighlightsList: cardStatHighlightsList, icons: cardIcons,
     };
-    const isShowingOwnSide = !cardTwoWay || shownSideName === ownSideName;
-    const shown = isShowingOwnSide ? own : cardTwoWay;
     const selectSide = (side: TwoWaySide) => {
+        if (side === shownSideName) return;
         setSidePick({ key: sideResetKey, side });
         onTwoWaySideChange?.(side);
     };
 
-    // A sideways swipe on the header (touch or trackpad) flips sides: pushing left shows pitching. It gives
-    // way to scrolling (e.g. inside a CarouselRow), and the click a touch swipe may produce is swallowed.
-    const { ref: sideSwipeRef, handlers: sideSwipeHandlers, rootHandlers: sideSwipeRootHandlers, consumeSwipe } =
+    // The sides are pages (hitting left, pitching right) that follow a sideways touch or trackpad drag
+    // anywhere on the tile: pushing left shows pitching. Drags give way to scrolling (e.g. inside a
+    // CarouselRow or an overflowing row), and the click a touch drag may produce is swallowed.
+    const { ref: sideSwipeRef, dragOffset, rootHandlers: sideSwipeRootHandlers, consumeSwipe } =
         useSideSwipe<HTMLDivElement>(cardTwoWay ? (direction) => selectSide(direction === 'left' ? 'pitching' : 'hitting') : undefined);
+    const shownPageIndex = TWO_WAY_SIDES.findIndex(({ side }) => side === shownSideName);
+    // Past the first or last page the drag only stretches, at a quarter of the finger's pace
+    const isDraggingPastEnd = dragOffset != null && (shownPageIndex === 0 ? dragOffset > 0 : shownPageIndex === TWO_WAY_SIDES.length - 1 && dragOffset < 0);
+    const pageDragOffset = dragOffset == null ? 0 : isDraggingPastEnd ? dragOffset / 4 : dragOffset;
     const handleClick = onClick ? () => {
         if (consumeSwipe()) return;
         onClick();
@@ -262,16 +266,232 @@ export const CardItem = ({
     const badgeSet = cardSet || '2005';
     const hasSetBadge = showdownSets.some(s => s.value === badgeSet);
 
-    /**
-     * Player-type specific metadata display
-     * 
-     * Hitters show: Speed, Batting handedness, Defensive positions
-     * Pitchers show: Positions, Pitching handedness, Innings pitched
-     */
-    const metadataArray = sideMetadata({ isPitcher: shown.isPitcher, speed: shown.speed, hand: shown.hand, ip: shown.ip, positions: shown.positionsAndDefenseString });
-
-    // Two-way: the headline plate is the hitting + pitching total, next to the shown side's own points
+    // Two-way: the headline plate is the hitting + pitching total, next to each side's own points
     const totalPoints = cardTwoWay && cardPoints != null ? cardPoints + (cardTwoWay.points ?? 0) : undefined;
+
+    // The two-way switch is pinned top right, clear of an action button there, and stays put while the
+    // sides slide beneath it. Each side's name row ends in an invisible copy of it, so a long name
+    // scrolls out from under the switch instead of running behind it.
+    const hasRightActionButton = !!actionButton && actionButton.placement !== 'left';
+    const renderSideSwitch = (isPlaceholder: boolean) => (
+        <div className={`flex flex-row items-center gap-1 ${isPlaceholder ? 'invisible' : ''}`} aria-hidden={isPlaceholder || undefined}>
+            <TwoWayBadge size="xs" iconOnly />
+            <div
+                className="flex flex-row gap-0.5"
+                role={isPlaceholder ? undefined : 'group'}
+                aria-label={isPlaceholder ? undefined : 'Card side'}
+                onKeyDown={isPlaceholder ? undefined : handleSideKeyDown}
+            >
+                {TWO_WAY_SIDES.map(({ side, label }) => (
+                    <button
+                        key={side}
+                        type="button"
+                        tabIndex={isPlaceholder ? -1 : undefined}
+                        data-side={side}
+                        aria-pressed={shownSideName === side}
+                        className={choiceClass(shownSideName === side, 'tile')}
+                        onClick={isPlaceholder ? undefined : (e) => { e.stopPropagation(); selectSide(side); }}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+
+    /** One side's face: header (command, name, points, metadata), chart and highlights ribbon */
+    const renderFace = (side: CardItemTwoWaySide, sideName: TwoWaySide) => (
+        <>
+            {/* Header: Command Rating + Player Info */}
+            <div className="flex flex-row gap-2 items-center text-nowrap">
+                {/* Command rating with themed background */}
+                <CardCommand
+                    isPitcher={side.isPitcher || false}
+                    primaryColor={primaryColor}
+                    secondaryColor={secondaryColor}
+                    command={side.command}
+                    team={cardTeam}
+                    className="w-9 h-9 shrink-0" 
+                />
+
+                <div className="flex flex-col gap-1.5 pt-0.5 overflow-x-scroll scrollbar-hide">
+                    {/* Player name, year/team badge, and special ability icons */}
+                    {/* Fixed height so edition logos (which are taller than the text) never change the row height */}
+                    {(() => {
+                        const nameRowItems = (
+                            <>
+                                <div className={`font-display-upright text-[17px] leading-none ${isRedacted ? 'redacted text-sm' : ''}`}>{cardName?.toUpperCase() || 'REDACTED NAME'}</div>
+
+                                {cardIsErrata && (
+                                    <Plate variant="red" size="sm" title="Errata Card">
+                                        <FaScrewdriverWrench className="inline-block w-2 h-2" />
+                                        ER
+                                    </Plate>
+                                )}
+
+                                {cardNotes && (
+                                    <FaBook className="inline-block w-3 h-3 text-secondary shrink-0" title={cardNotes} />
+                                )}
+                        
+                                {/* Year and team badge with team colors */}
+                                {cardTeam && cardYear && (
+                                    <Plate variant="custom" size="sm" className="font-display-upright text-[12px]" style={colorStylingPrimary}>
+                                        {formatYear(cardYear)} {cardTeam?.toUpperCase()}
+                                    </Plate>
+                                )}
+
+                                {/* Edition */}
+                                {(cardEdition && cardEdition !== 'NONE') && (
+                                    <>
+                                        {cardEdition === 'ASG' ? (
+                                            <FaStar className="inline-block w-4 h-4 text-(--gold) shrink-0" />
+                                        ) : (
+                                            <img src={`/images/card/edition-${cardEdition.toLowerCase()}.png`} className="w-6 h-6 max-h-6 shrink-0 object-contain object-center" alt="Edition" />
+                                        )}
+                                
+                                    </>
+                                )}
+                        
+                                {/* Special ability icons (e.g., "R" for Rookie, "S" for Silver Slugger) */}
+                                {side.icons?.map((icon, index) => (
+                                    <CardIcon
+                                        key={`${cardId}-icon-${index}`} 
+                                        color={colorStylingSecondary.backgroundColor} 
+                                        textColor={colorStylingSecondary.color} 
+                                        value={icon} 
+                                        circleSize="4" 
+                                        textSize={9} 
+                                    />
+                                ))}
+                            </>
+                        );
+                        return cardTwoWay ? (
+                            <div className="flex flex-row items-center h-6 -my-0.5">
+                                <div className="flex flex-row gap-1 items-center h-full min-w-0 flex-1 overflow-x-auto scrollbar-hide">{nameRowItems}</div>
+                                <div className={`shrink-0 ml-1 ${hasRightActionButton ? 'mr-8 md:mr-6' : 'mr-1.5'}`}>{renderSideSwitch(true)}</div>
+                            </div>
+                        ) : (
+                            <div className="flex flex-row gap-1 items-center h-6 -my-0.5">{nameRowItems}</div>
+                        );
+                    })()}
+                    
+                    {/* Point value and player-specific metadata */}
+                    <div className="flex flex-row gap-1.5 text-[11px] text-secondary tracking-tight items-center">
+                        <Plate variant="custom" size="sm" textSize="text-[11px]" style={colorStylingSecondary}>
+                            {isRedacted ? (
+                                <span className="text-transparent">REDACTED</span>
+                            ) : totalPoints != null ? (
+                                `${totalPoints} PT.`
+                            ) : hasPtsMultiplier ? (
+                                <>
+                                    <span className="line-through opacity-60">{cardPoints}</span>
+                                    <span>{effectivePoints} PT.</span>
+                                </>
+                            ) : (
+                                `${cardPoints} PT.`
+                            )}
+                        </Plate>
+                        {cardPtsChange != null && cardPtsChange !== 0 && (
+                            <span
+                                className={`text-[9px] font-bold leading-none ${cardPtsChange > 0 ? 'text-(--green)' : 'text-(--red)'}`}
+                                title={cardPtsChangeLabel ? `${cardPtsChangeLabel} points change` : undefined}
+                            >
+                                {cardPtsChange > 0 ? '▲' : '▼'}{Math.abs(cardPtsChange)}
+                            </span>
+                        )}
+                        {cardPointsEstimated && cardPoints && !cardTwoWay && (
+                            <PointsEstimateComparison estimated={cardPointsEstimated} diff={cardPointsDiffEstimatedVsActual || 0} />
+                        )}
+                        {cardTwoWay && (
+                            <Plate variant="outline" size="xs" title={side.isPitcher ? 'Pitching points' : 'Hitting points'}>{side.points}</Plate>
+                        )}
+                        {sideMetadata({ isPitcher: side.isPitcher, speed: side.speed, hand: side.hand, ip: side.ip, positions: side.positionsAndDefenseString }).map((meta, index) => (
+                            <div key={index} className={`${isRedacted ? 'redacted' : ''}`}>{meta}</div>
+                        ))}
+                    </div>
+                </div>
+            </div>
+
+            {/* Interactive chart showing dice roll outcomes */}
+            <div className="overflow-x-scroll scrollbar-hide">
+                <CardChart
+                    showdownSet={cardSet || '2001'}
+                    primaryColor={colorStylingPrimary.backgroundColor}
+                    secondaryColor={colorStylingSecondary.backgroundColor}
+                    team={cardTeam}
+                    cellClassName="min-w-6 md:min-w-8"
+                    chartRanges={side.chartRanges || {}}
+                    highlightResult={sideName === ownSideName ? chartHighlight : undefined}
+                />
+            </div>
+
+            {/* Bottom bar */}
+            <div className={`flex flex-row justify-between items-center gap-x-1`}>
+
+                {/* Statistical highlights ribbon */}
+                <div className="flex flex-row items-center text-[9px] gap-1.5 px-1 text-nowrap overflow-x-scroll scrollbar-hide text-secondary">
+
+                    {/* Alternate (V2+) chart */}
+                    <ChartVersionBadge chartVersion={cardChartVersion} style={colorStylingSecondary} />
+
+                    {/* On WBC Cards, show the Stat Source */}
+                    {cardLeague && cardEdition === 'WBC' && (() => {
+                        const leagueGrouped = ['AL', 'NL'].includes(cardLeague) ? 'MLB' : cardLeague;
+                        return (
+                            <div className="font-semibold text-(--text-secondary)">
+                                {leagueGrouped}
+                            </div>
+                        )
+                    })()}
+
+                    {/* Awards as quiet outline plates */}
+                    {awardList.length > 0 && (
+                        <div className="flex flex-row gap-1">
+                            {awardList.map((award, index) => (
+                                <Plate key={index} variant="outline" size="xs">{award}</Plate>
+                            ))}
+                        </div>
+                    )}
+
+                    {/* Non-regular stats periods (dates, splits, etc.) */}
+                    {cardStatsPeriod && !['REGULAR', 'REPLACEMENT'].includes(cardStatsPeriod.type) && cardStatsPeriod.display_text && (
+                        <Plate variant="custom" size="xs" style={colorStylingSecondary}>
+                            {cardStatsPeriod.display_text}
+                        </Plate>
+                    )}
+
+                    {isRedacted && (
+                        <div className="space-x-2">
+                            {['-----', '----', '----------', '-----'].map((stat, index) => (
+                                <span key={index} className="font-semibold redacted">
+                                    {stat}
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                    {cardStatsPeriod?.type === 'REPLACEMENT' ? (
+                        <div className="font-semibold text-(--text-secondary)">
+                            Showing Replacement Level Stats
+                        </div>
+                    ) : (
+                        <>
+                        {isStatsEstimate && (
+                            <span>**</span>
+                        )}
+                        {side.statHighlightsList?.map((stat, index) => (
+                            <div key={index} className="">
+                                {stat}
+                            </div>
+                        ))}
+                        {/* Add empty space to scroll through, accounting for the image in bottom right */}
+                        <div className={`${hasSetBadgeContent ? 'w-40' : 'w-24'} h-2 shrink-0`} />
+                        </>
+                    )}
+                </div>
+
+            </div>
+        </>
+    );
 
     return (
         <div className={`${className} relative`}>
@@ -313,199 +533,30 @@ export const CardItem = ({
                 onClick={handleClick}
                 {...sideSwipeRootHandlers}
             >
-                {/* Header: Command Rating + Player Info */}
-                <div ref={sideSwipeRef} className="flex flex-row gap-2 items-center text-nowrap" {...sideSwipeHandlers}>
-                    {/* Command rating with themed background */}
-                    <CardCommand
-                        isPitcher={shown.isPitcher || false}
-                        primaryColor={primaryColor}
-                        secondaryColor={secondaryColor}
-                        command={shown.command}
-                        team={cardTeam}
-                        className="w-9 h-9 shrink-0" 
-                    />
-
-                    <div className="flex flex-col gap-1.5 pt-0.5 overflow-x-scroll scrollbar-hide">
-                        {/* Player name, year/team badge, and special ability icons */}
-                        {/* Fixed height so edition logos (which are taller than the text) never change the row height */}
-                        <div className="flex flex-row gap-1 items-center h-6 -my-0.5">
-                            <div className={`font-display-upright text-[17px] leading-none ${isRedacted ? 'redacted text-sm' : ''}`}>{cardName?.toUpperCase() || 'REDACTED NAME'}</div>
-
-                            {cardIsErrata && (
-                                <Plate variant="red" size="sm" title="Errata Card">
-                                    <FaScrewdriverWrench className="inline-block w-2 h-2" />
-                                    ER
-                                </Plate>
-                            )}
-
-                            {cardNotes && (
-                                <FaBook className="inline-block w-3 h-3 text-secondary shrink-0" title={cardNotes} />
-                            )}
-                            
-                            {/* Year and team badge with team colors */}
-                            {cardTeam && cardYear && (
-                                <Plate variant="custom" size="sm" className="font-display-upright text-[12px]" style={colorStylingPrimary}>
-                                    {formatYear(cardYear)} {cardTeam?.toUpperCase()}
-                                </Plate>
-                            )}
-
-                            {/* Edition */}
-                            {(cardEdition && cardEdition !== 'NONE') && (
-                                <>
-                                    {cardEdition === 'ASG' ? (
-                                        <FaStar className="inline-block w-4 h-4 text-(--gold) shrink-0" />
-                                    ) : (
-                                        <img src={`/images/card/edition-${cardEdition.toLowerCase()}.png`} className="w-6 h-6 max-h-6 shrink-0 object-contain object-center" alt="Edition" />
-                                    )}
-                                    
-                                </>
-                            )}
-                            
-                            {/* Special ability icons (e.g., "R" for Rookie, "S" for Silver Slugger) */}
-                            {shown.icons?.map((icon, index) => (
-                                <CardIcon
-                                    key={`${cardId}-icon-${index}`} 
-                                    color={colorStylingSecondary.backgroundColor} 
-                                    textColor={colorStylingSecondary.color} 
-                                    value={icon} 
-                                    circleSize="4" 
-                                    textSize={9} 
-                                />
-                            ))}
-                        </div>
-                        
-                        {/* Point value and player-specific metadata */}
-                        <div className="flex flex-row gap-1.5 text-[11px] text-secondary tracking-tight items-center">
-                            <Plate variant="custom" size="sm" textSize="text-[11px]" style={colorStylingSecondary}>
-                                {isRedacted ? (
-                                    <span className="text-transparent">REDACTED</span>
-                                ) : totalPoints != null ? (
-                                    `${totalPoints} PT.`
-                                ) : hasPtsMultiplier ? (
-                                    <>
-                                        <span className="line-through opacity-60">{cardPoints}</span>
-                                        <span>{effectivePoints} PT.</span>
-                                    </>
-                                ) : (
-                                    `${cardPoints} PT.`
-                                )}
-                            </Plate>
-                            {cardPtsChange != null && cardPtsChange !== 0 && (
-                                <span
-                                    className={`text-[9px] font-bold leading-none ${cardPtsChange > 0 ? 'text-(--green)' : 'text-(--red)'}`}
-                                    title={cardPtsChangeLabel ? `${cardPtsChangeLabel} points change` : undefined}
+                {cardTwoWay ? (
+                    // Two-way: both sides side by side, sliding with the drag (clipped at the tile's border)
+                    <div ref={sideSwipeRef} className="-ml-2 overflow-x-clip">
+                        <div
+                            className={`flex flex-row items-start ${dragOffset == null ? 'transition-transform duration-200 ease-out motion-reduce:transition-none' : ''}`}
+                            style={{ transform: `translateX(calc(${-shownPageIndex * 100}% + ${pageDragOffset}px))` }}
+                        >
+                            {TWO_WAY_SIDES.map(({ side }) => (
+                                <div
+                                    key={side}
+                                    inert={side !== shownSideName}
+                                    className="w-full shrink-0 min-w-0 pl-2 flex flex-col gap-1.5"
                                 >
-                                    {cardPtsChange > 0 ? '▲' : '▼'}{Math.abs(cardPtsChange)}
-                                </span>
-                            )}
-                            {cardPointsEstimated && cardPoints && !cardTwoWay && (
-                                <PointsEstimateComparison estimated={cardPointsEstimated} diff={cardPointsDiffEstimatedVsActual || 0} />
-                            )}
-                            {cardTwoWay && (
-                                <>
-                                    <TwoWayBadge size="xs" iconOnly />
-                                    <div className="flex flex-row gap-0.5" role="group" aria-label="Card side" onKeyDown={handleSideKeyDown}>
-                                        {TWO_WAY_SIDES.map(({ side, label }) => (
-                                            <button
-                                                key={side}
-                                                type="button"
-                                                data-side={side}
-                                                aria-pressed={shownSideName === side}
-                                                className={choiceClass(shownSideName === side, 'tile')}
-                                                onClick={(e) => { e.stopPropagation(); selectSide(side); }}
-                                            >
-                                                {label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    <Plate variant="outline" size="xs" title={shown.isPitcher ? 'Pitching points' : 'Hitting points'}>{shown.points}</Plate>
-                                </>
-                            )}
-                            {metadataArray.map((meta, index) => (
-                                <div key={index} className={`${isRedacted ? 'redacted' : ''}`}>{meta}</div>
+                                    {renderFace(side === ownSideName ? own : cardTwoWay, side)}
+                                </div>
                             ))}
                         </div>
                     </div>
-                </div>
-
-                {/* Interactive chart showing dice roll outcomes */}
-                <div className="overflow-x-scroll scrollbar-hide">
-                    <CardChart
-                        showdownSet={cardSet || '2001'}
-                        primaryColor={colorStylingPrimary.backgroundColor}
-                        secondaryColor={colorStylingSecondary.backgroundColor}
-                        team={cardTeam}
-                        cellClassName="min-w-6 md:min-w-8"
-                        chartRanges={shown.chartRanges || {}}
-                        highlightResult={isShowingOwnSide ? chartHighlight : undefined}
-                    />
-                </div>
-
-                {/* Bottom bar */}
-                <div className={`flex flex-row justify-between items-center gap-x-1`}>
-
-                    {/* Statistical highlights ribbon */}
-                    <div className="flex flex-row items-center text-[9px] gap-1.5 px-1 text-nowrap overflow-x-scroll scrollbar-hide text-secondary">
-
-                        {/* Alternate (V2+) chart */}
-                        <ChartVersionBadge chartVersion={cardChartVersion} style={colorStylingSecondary} />
-
-                        {/* On WBC Cards, show the Stat Source */}
-                        {cardLeague && cardEdition === 'WBC' && (() => {
-                            const leagueGrouped = ['AL', 'NL'].includes(cardLeague) ? 'MLB' : cardLeague;
-                            return (
-                                <div className="font-semibold text-(--text-secondary)">
-                                    {leagueGrouped}
-                                </div>
-                            )
-                        })()}
-
-                        {/* Awards as quiet outline plates */}
-                        {awardList.length > 0 && (
-                            <div className="flex flex-row gap-1">
-                                {awardList.map((award, index) => (
-                                    <Plate key={index} variant="outline" size="xs">{award}</Plate>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Non-regular stats periods (dates, splits, etc.) */}
-                        {cardStatsPeriod && !['REGULAR', 'REPLACEMENT'].includes(cardStatsPeriod.type) && cardStatsPeriod.display_text && (
-                            <Plate variant="custom" size="xs" style={colorStylingSecondary}>
-                                {cardStatsPeriod.display_text}
-                            </Plate>
-                        )}
-
-                        {isRedacted && (
-                            <div className="space-x-2">
-                                {['-----', '----', '----------', '-----'].map((stat, index) => (
-                                    <span key={index} className="font-semibold redacted">
-                                        {stat}
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-                        {cardStatsPeriod?.type === 'REPLACEMENT' ? (
-                            <div className="font-semibold text-(--text-secondary)">
-                                Showing Replacement Level Stats
-                            </div>
-                        ) : (
-                            <>
-                            {isStatsEstimate && (
-                                <span>**</span>
-                            )}
-                            {shown.statHighlightsList?.map((stat, index) => (
-                                <div key={index} className="">
-                                    {stat}
-                                </div>
-                            ))}
-                            {/* Add empty space to scroll through, accounting for the image in bottom right */}
-                            <div className={`${hasSetBadgeContent ? 'w-40' : 'w-24'} h-2 shrink-0`} />
-                            </>
-                        )}
+                ) : renderFace(own, ownSideName)}
+                {cardTwoWay && (
+                    <div className={`absolute top-2.5 ${hasRightActionButton ? 'right-8 md:right-6' : 'right-1.5'} z-4`}>
+                        {renderSideSwitch(false)}
                     </div>
-
-                </div>
+                )}
 
                 {/* Source, Set Number, Expansion, and Showdown Set badge — pinned to the bottom-right corner,
                     on the panel surface so highlights that scroll beneath don't show through */}
