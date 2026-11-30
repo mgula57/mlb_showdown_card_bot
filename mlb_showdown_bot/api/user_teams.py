@@ -338,6 +338,17 @@ def _team_draft_scope(team: Team, payload_filters: dict) -> tuple[dict, list[str
     return filters, card_sources, sets_by_source
 
 
+def _draft_defense_minimums(db, team: Team, active_filters: dict):
+    """`min_team_defense_*` rules a draft into `team` has to reach. A challenge team's own
+    `player_filters` leave the challenge's roster rules out (they'd break the card picker), so for
+    one those come from its challenge; explicit keys in `active_filters` still win."""
+    challenge_filters = (
+        db.get_latest_challenge_player_filters(team.origin_template_id)
+        if team.creation_source == 'challenge' and team.origin_template_id else None
+    ) or {}
+    return PlayerFilterSet(filters={**challenge_filters, **active_filters}).team_defense_minimums()
+
+
 @user_teams_bp.route('/user/teams/<team_id>/autofill', methods=['POST'])
 @require_auth
 def autofill_team_route(team_id: str):
@@ -379,7 +390,7 @@ def autofill_team_route(team_id: str):
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use autofill'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, active_filters)
-            defense_minimums = PlayerFilterSet(filters=active_filters).team_defense_minimums()
+            defense_minimums = _draft_defense_minimums(db, team, active_filters)
 
             # Fetch candidate pools for each bucket via stratified sampling across price bands.
             # Cheap tier (10-100 pts) gets the most cards to ensure bench fill has affordable
@@ -453,7 +464,7 @@ def guided_round_route(team_id: str):
                 pts_target=pts_target,
                 user_id=g.user_id,
                 order=payload.get('order') or 'linear',
-                defense_minimums=PlayerFilterSet(filters=active_filters).team_defense_minimums(),
+                defense_minimums=_draft_defense_minimums(db, team, active_filters),
                 existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
             )
             guided_round = planner.next_round(db)
