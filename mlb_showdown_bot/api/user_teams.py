@@ -438,7 +438,7 @@ def guided_round_route(team_id: str):
             loaded = _load_team_for_draft(db, team_id)
             if loaded is None:
                 return jsonify({'error': 'Team not found or access denied'}), 404
-            team, existing_card_points, _ = loaded
+            team, existing_card_points, roster_rows = loaded
 
             if not team.pts_limit and not pts_target:
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use Guided Draft'}), 400
@@ -453,6 +453,8 @@ def guided_round_route(team_id: str):
                 pts_target=pts_target,
                 user_id=g.user_id,
                 order=payload.get('order') or 'linear',
+                defense_minimums=PlayerFilterSet(filters=active_filters).team_defense_minimums(),
+                existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
             )
             guided_round = planner.next_round(db)
 

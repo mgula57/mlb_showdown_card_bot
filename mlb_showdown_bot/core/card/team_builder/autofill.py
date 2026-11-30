@@ -531,20 +531,26 @@ def _card_source(card: dict) -> CardSource:
         return CardSource.BOT
 
 
-def _slot_rating(card: dict, position: str) -> int:
+def slot_rating(card: dict, position: str) -> int:
     return PlayerFilterSet.slot_defense(card.get('positions_and_defense'), position)[1]
+
+
+def defense_pace(needed: int, slots_left: int) -> int:
+    """Defense each of the `slots_left` open slots in a group must add for the group to reach
+    `needed` - an even share, rounded up."""
+    return math.ceil(needed / max(1, slots_left))
 
 
 def _meets_defense_pace(candidates: list[dict], position: str, needed: int, slots_left: int) -> list[dict]:
     """Narrow to cards whose defense at `position` keeps the group on pace for `needed` across
-    the `slots_left` open slots in it (this one included) - an even share, rounded up. If no card
+    the `slots_left` open slots in it (this one included) - see `defense_pace`. If no card
     clears that bar, keep the best-rated ones so a later, stronger pick can still make it up."""
-    pace = math.ceil(needed / max(1, slots_left))
-    on_pace = [c for c in candidates if _slot_rating(c, position) >= pace]
+    pace = defense_pace(needed, slots_left)
+    on_pace = [c for c in candidates if slot_rating(c, position) >= pace]
     if on_pace:
         return on_pace
-    best = max(_slot_rating(c, position) for c in candidates)
-    return [c for c in candidates if _slot_rating(c, position) == best]
+    best = max(slot_rating(c, position) for c in candidates)
+    return [c for c in candidates if slot_rating(c, position) == best]
 
 
 def _fill_offense(
@@ -605,7 +611,7 @@ def _fill_offense(
         pts_remaining -= pts
         result.pts_used += pts
         if parent in defense_needed:
-            defense_needed[parent] -= _slot_rating(picked, position)
+            defense_needed[parent] -= slot_rating(picked, position)
 
         result.roster_slots.append(TeamRosterSlot(
             card_id=card_id, card_source=src, roster_position=position,

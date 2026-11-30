@@ -8,7 +8,9 @@ stateless — the client just asks for "the next round" after every pick is save
 """
 import random
 from dataclasses import dataclass, field
+from typing import Callable
 
+from ...shared.player_position import PositionSlotParent
 from .autofill import (
     BUCKET_QUERY_FILTERS,
     OFFENSE_POSITIONS,
@@ -17,8 +19,11 @@ from .autofill import (
     _is_small_sample,
     _pos_matches,
     _split_extra_roster_slots,
+    defense_pace,
     fetch_stratified_candidates,
+    slot_rating,
 )
+from .player_filters import PlayerFilterSet
 from .team import Team, ROTATION_ROLES, BULLPEN_ROLES
 
 # Budget split used to price each round. Mirrors the "Balanced" autofill preset
@@ -138,7 +143,13 @@ class GuidedDraftPlanner:
         pts_target: int | None = None,
         user_id: str | None = None,
         order: str = 'linear',
+        defense_minimums: dict[PositionSlotParent, int] | None = None,
+        existing_defense: dict[PositionSlotParent, int] | None = None,
     ):
+        """defense_minimums / existing_defense: a challenge's `min_team_defense_*` rules and what
+        the team's filled lineup slots already supply toward them (`PlayerFilterSet
+        .team_defense_minimums` / `.team_defense_totals`). Infield/outfield rounds then only offer
+        cards that keep the group on pace to reach its minimum (see `_defense_pace_for`)."""
         self.team = team
         self.existing_card_points = existing_card_points
         self.card_sources = card_sources
@@ -154,6 +165,10 @@ class GuidedDraftPlanner:
         self.bullpen_count = sum(1 for s in roster if s.roster_position in BULLPEN_ROLES)
         self.bench_count = sum(1 for s in roster if s.roster_position == 'BE')
         self.drafted_ids = {s.card_id for s in roster}
+        self.defense_needed = {
+            parent: minimum - (existing_defense or {}).get(parent, 0)
+            for parent, minimum in (defense_minimums or {}).items()
+        }
 
         extra = max(0, team.roster_size - (len(OFFENSE_POSITIONS) + team.num_starters + team.min_bench + team.min_bullpen))
         bench_extra, bullpen_extra = _split_extra_roster_slots(extra, team.min_bench, team.min_bullpen)
@@ -424,13 +439,69 @@ class GuidedDraftPlanner:
                 best_window = max(abs((o['card'].get('points') or 0) - spec.target_points) for o in options)
             if len(best) >= self.OPTION_COUNT:
                 break
+
+        if len(best) < self.OPTION_COUNT and self._has_defense_pace(spec):
+            best = self._defense_top_up(db, spec, best, max_points)
         return best, best_window
 
-    def _pick_options(self, pool: list[dict], spec: _RoundSpec, closest_to: int | None = None) -> list[dict]:
+    def _defense_top_up(self, db, spec: _RoundSpec, best: list[dict], max_points: int) -> list[dict]:
+        """Too few cards keep the group on pace for the challenge's team defense minimum: fill
+        out the round with the best-rated affordable cards instead, so a later, stronger pick can
+        still make up the difference (same fallback as autofill's `_meets_defense_pace`)."""
+        offered = {o['card']['card_id'] for o in best}
+        pool = fetch_stratified_candidates(
+            db, spec.query_filters, self.active_filters, self.card_sources, self.sets_by_source,
+            bands=[(spec.min_points, max_points, self.SAMPLE_FALLBACK)], columns=None, user_id=self.user_id,
+        )
+        pool = [c for c in pool if c['card_id'] not in offered]
+
+        def best_rating(card: dict) -> int:
+            slot = self._slot_for(card, spec, strict_defense=False)
+            return slot_rating(card, slot) if slot else 0
+
+        extra = self._pick_options(
+            pool, spec, strict_defense=False,
+            order_key=lambda c: (-best_rating(c), abs((c.get('points') or 0) - spec.target_points)),
+        )
+        options = best + extra[:self.OPTION_COUNT - len(best)]
+        return sorted(options, key=lambda o: o['card'].get('points') or 0, reverse=True)
+
+    def _defense_pace_for(self, slot: str | None) -> int | None:
+        """Defense a pick at `slot` must bring for its infield/outfield group to stay on pace for
+        the challenge's minimum, or None when the slot is in no group with defense still needed."""
+        parent, _ = PlayerFilterSet.slot_defense(None, slot)
+        needed = self.defense_needed.get(parent, 0)
+        if needed <= 0:
+            return None
+        slots_left = sum(
+            1 for p in OFFENSE_POSITIONS
+            if p not in self.field_filled and PlayerFilterSet.slot_defense(None, p)[0] == parent
+        )
+        return defense_pace(needed, slots_left)
+
+    def _has_defense_pace(self, spec: _RoundSpec) -> bool:
+        if spec.role == 'star':
+            return any(self._defense_pace_for(p) is not None for p in OFFENSE_POSITIONS if p not in self.field_filled)
+        return spec.role == 'field' and self._defense_pace_for(spec.position) is not None
+
+    def _on_defense_pace(self, card: dict, slot: str) -> bool:
+        pace = self._defense_pace_for(slot)
+        return pace is None or slot_rating(card, slot) >= pace
+
+    def _pick_options(
+        self,
+        pool: list[dict],
+        spec: _RoundSpec,
+        closest_to: int | None = None,
+        strict_defense: bool = True,
+        order_key: Callable[[dict], object] | None = None,
+    ) -> list[dict]:
         candidates = []
         seen_players: set[str] = set()
         random.shuffle(pool)
-        if closest_to is not None:
+        if order_key is not None:
+            pool.sort(key=order_key)
+        elif closest_to is not None:
             pool.sort(key=lambda c: abs((c.get('points') or 0) - closest_to))
         elif spec.role != 'bench':
             # Full-sample seasons first (bench is exempt, same as autofill), small samples only as filler.
@@ -438,7 +509,7 @@ class GuidedDraftPlanner:
         for card in pool:
             if card['card_id'] in self.drafted_ids:
                 continue
-            slot = self._slot_for(card, spec)
+            slot = self._slot_for(card, spec, strict_defense)
             if slot is None:
                 continue
             # One card per player per round, so the options are real alternatives.
@@ -451,16 +522,22 @@ class GuidedDraftPlanner:
                 break
         return sorted(candidates, key=lambda o: o['card'].get('points') or 0, reverse=True)
 
-    def _slot_for(self, card: dict, spec: _RoundSpec) -> str | None:
-        """Roster slot an option would be drafted into, or None if it can't fill this round."""
+    def _slot_for(self, card: dict, spec: _RoundSpec, strict_defense: bool = True) -> str | None:
+        """Roster slot an option would be drafted into, or None if it can't fill this round. With
+        `strict_defense`, a slot the card would leave off pace for a challenge's team defense
+        minimum doesn't count (`_on_defense_pace`)."""
         if spec.role == 'star':
-            # The star lands at the first open field position it can play, falling back to DH.
+            # The star lands at the first open field position it can play (and, under a team
+            # defense minimum, keeps on pace), falling back to DH.
             for pos in card.get('positions_list') or []:
                 for slot in (('LF', 'RF') if pos == 'LF/RF' else (pos,)):
-                    if slot in OFFENSE_POSITIONS and slot != 'DH' and slot not in self.field_filled:
+                    if slot in OFFENSE_POSITIONS and slot != 'DH' and slot not in self.field_filled \
+                            and (not strict_defense or self._on_defense_pace(card, slot)):
                         return slot
             return 'DH' if 'DH' not in self.field_filled else None
         if spec.role == 'field' and not _pos_matches(card, spec.position):
+            return None
+        if spec.role == 'field' and strict_defense and not self._on_defense_pace(card, spec.position):
             return None
         return spec.position
 
