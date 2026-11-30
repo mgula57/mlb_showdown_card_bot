@@ -537,7 +537,15 @@ export type AutofillStrategy = {
     /** When true, the server wipes the current roster before filling so autofill drafts a clean
      *  team against the full budget instead of topping up around existing picks. */
     replace_existing?: boolean;
+    /** One-off bounds on the lineup's summed IF (1B/2B/3B/SS) / OF (LF/CF/RF) defense. A
+     *  challenge's own minimums still apply on top; the server keeps whichever is stricter. */
+    team_defense?: TeamDefenseBounds;
 };
+
+export type TeamDefenseBounds = Partial<Record<
+    'min_team_defense_if' | 'max_team_defense_if' | 'min_team_defense_of' | 'max_team_defense_of',
+    number
+>>;
 
 export type AutofillResult = {
     roster: TeamRosterSlot[];
@@ -605,8 +613,11 @@ export async function autofillTeam(
             pts_distribution: strategy.pts_distribution,
             pitching_strategy: strategy.pitching_strategy,
             hitting_strategy: strategy.hitting_strategy,
+            defense_strategy: strategy.defense_strategy,
+            catcher_defense_strategy: strategy.catcher_defense_strategy,
             pts_target: strategy.pts_target,
             replace_existing: strategy.replace_existing ?? false,
+            team_defense: strategy.team_defense ?? {},
             active_filters: activeFilters ?? {},
         }),
     });

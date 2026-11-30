@@ -1140,10 +1140,10 @@ class PostgresDB:
                     filter_values.extend(base_values)
                 continue
 
-            # `required_players` / `min_team_defense_*` are challenge roster-level rules (players a
+            # `required_players` / `{min,max}_team_defense_*` are roster-level rules (players a
             # roster must contain, lineup defense totals), not column filters - see
             # `PlayerFilterSet.ROSTER_RULE_KEYS`.
-            if key in ('required_players', 'min_team_defense_if', 'min_team_defense_of'):
+            if key in ('required_players', 'min_team_defense_if', 'min_team_defense_of', 'max_team_defense_if', 'max_team_defense_of'):
                 continue
 
             # Catchers-only variant of any other filter (e.g. max_fielding_ca_catchers) - anyone not
@@ -12048,6 +12048,28 @@ class PostgresDB:
         row['instance_id'] = str(row['instance_id'])
         row['template_id'] = str(row['template_id'])
         return row
+
+    def get_latest_challenge_player_filters(self, template_id: str) -> dict | None:
+        """`player_filters` of the newest instance of `template_id` (falling back to the template's
+        own when it has no instance yet). A challenge team only carries `origin_template_id`, and
+        its stored `player_filters` deliberately leave out the challenge's roster rules
+        (`required_players`, `min_team_defense_*`), so drafting looks them up here."""
+        if not self.connection or not template_id:
+            return None
+        rows = self.execute_query(
+            """
+            SELECT COALESCE(
+                       (SELECT i.player_filters FROM internal.challenge_instance i
+                         WHERE i.template_id = t.template_id
+                         ORDER BY i.created_at DESC LIMIT 1),
+                       t.player_filters
+                   ) AS player_filters
+              FROM internal.challenge_template t
+             WHERE t.template_id = %(template_id)s
+            """,
+            {'template_id': template_id},
+        )
+        return (rows[0].get('player_filters') or None) if rows else None
 
     def fetch_active_challenges(self, user_id: str | None = None) -> list[dict]:
         """Active (unexpired) challenge instances joined to their template, soonest-expiring
