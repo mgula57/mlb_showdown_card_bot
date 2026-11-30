@@ -61,7 +61,8 @@ export function ChallengeCard({ challenge, token, onNewTeam, onUseExistingTeam, 
     const fits = (team: TeamSummary) =>
         !team.is_drafting &&
         !team.is_archived &&
-        (challenge.pts_limit == null || team.total_points <= challenge.pts_limit) &&
+        // Full price: a team's two-way discount doesn't apply in a challenge
+        (challenge.pts_limit == null || (team.full_price_points ?? team.total_points) <= challenge.pts_limit) &&
         team.roster_count >= challenge.roster_size &&
         (eligibleTeamIds === null || eligibleTeamIds.has(team.team_id));
     const left = challengeDaysLeft(challenge);

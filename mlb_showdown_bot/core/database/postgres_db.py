@@ -5914,19 +5914,26 @@ class PostgresDB:
     # tolerates and sorts last. User-created lineups come from the pre-aggregated `ul` LATERAL:
     # it must stay a LATERAL rather than a plain join, or it would fan out against the
     # one-to-many roster join and corrupt both json_agg(roster) and SUM(total_points).
-    # What a roster slot costs: bench slots at the bench multiplier, a two-way card's two slots each at
-    # their own side's points with the team's two-way discount (a multiplier on both sides, or a flat
-    # amount taken off once, on the hitting side), everything else at the card's points. Mirrors
-    # `Team.slot_cost` and frontend `rosterSlotCost`. Needs the `t`, `r`, `cb` and `cw` aliases.
-    _ROSTER_SLOT_COST_SQL = """
+    # What a roster slot costs at full price: bench slots at the bench multiplier, a two-way card's two
+    # slots each at their own side's points, everything else at the card's points. Challenges check
+    # their points limit against this (`full_price_points`), so a team's two-way discount never helps a
+    # challenge run. Needs the `t`, `r`, `cb` and `cw` aliases.
+    _ROSTER_SLOT_FULL_PRICE_SQL = """
                 CASE
                     WHEN r.roster_position = 'BE'
                         THEN COALESCE(cb.side_points, cb.points, cw.points, 0) * t.bench_pts_multiplier
-                    WHEN cb.is_two_way_card AND t.two_way_discount_mode = 'FLAT'
+                    ELSE COALESCE(cb.side_points, cb.points, cw.points, 0)
+                END"""
+    # What a roster slot costs the team: full price, except a two-way card's slots take the team's
+    # two-way discount (a multiplier on both sides, or a flat amount taken off once, on the hitting
+    # side). Challenge teams never discount. Mirrors `Team.slot_cost` and frontend `rosterSlotCost`.
+    _ROSTER_SLOT_COST_SQL = f"""
+                CASE
+                    WHEN r.roster_position = 'BE' OR cb.is_two_way_card IS NOT TRUE OR t.creation_source = 'challenge'
+                        THEN {_ROSTER_SLOT_FULL_PRICE_SQL}
+                    WHEN t.two_way_discount_mode = 'FLAT'
                         THEN cb.side_points - CASE WHEN cb.two_way_side = 'HITTER' THEN COALESCE(t.two_way_discount_value, 0) ELSE 0 END
-                    WHEN cb.is_two_way_card
-                        THEN cb.side_points * COALESCE(t.two_way_discount_value, 1)
-                    ELSE COALESCE(cb.points, cw.points, 0)
+                    ELSE cb.side_points * COALESCE(t.two_way_discount_value, 1)
                 END"""
 
     _TEAM_BASE_SELECT = f"""
@@ -5967,6 +5974,7 @@ class PostgresDB:
                 '[]'::json
             ) AS roster,
             COALESCE(SUM({_ROSTER_SLOT_COST_SQL}), 0)::int AS total_points,
+            COALESCE(SUM({_ROSTER_SLOT_FULL_PRICE_SQL}), 0)::int AS full_price_points,
             COALESCE(MAX(ul.lineups::text)::json, '[]'::json) AS lineups
         FROM internal.user_teams t
         LEFT JOIN internal.user_team_roster r ON r.team_id = t.team_id
@@ -6025,6 +6033,7 @@ class PostgresDB:
             COUNT(*) FILTER (WHERE r.roster_position IN ('RP','CL'))                                   AS filled_bullpen,
             COUNT(*) FILTER (WHERE r.roster_position = 'BE')                                           AS filled_bench,
             COALESCE(SUM({_ROSTER_SLOT_COST_SQL}), 0)::int AS total_points,
+            COALESCE(SUM({_ROSTER_SLOT_FULL_PRICE_SQL}), 0)::int AS full_price_points,
             COALESCE(tp.refs, '[]'::jsonb) AS top_player_refs
         FROM internal.user_teams t
         LEFT JOIN internal.user_team_roster r ON r.team_id = t.team_id

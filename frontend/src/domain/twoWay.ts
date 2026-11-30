@@ -169,10 +169,20 @@ export const clampTwoWayDiscount = (mode: TwoWayDiscountMode, value: number): nu
     return Math.min(max, Math.max(min, value));
 };
 
-/** e.g. "0.9x", "-10 PT", or "None" when the setting doesn't discount */
-export const twoWayDiscountLabel = (team: { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number }): string => {
+/** A team's two-way discount setting. Challenge teams (`creation_source: 'challenge'`) never discount. */
+export type TwoWayDiscountSetting = { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number; creation_source?: string | null };
+
+/** The discount a team actually applies: challenge teams play by the challenge's rules, where
+ *  two-way cards cost their full total. Mirrors `Team.applies_two_way_discount`. */
+const appliedTwoWayDiscount = (team: TwoWayDiscountSetting): { mode: TwoWayDiscountMode; value: number } => {
     const mode = team.two_way_discount_mode ?? 'MULTIPLIER';
-    const value = team.two_way_discount_value ?? (mode === 'FLAT' ? 0 : 1);
+    if (team.creation_source === 'challenge') return { mode: 'MULTIPLIER', value: 1 };
+    return { mode, value: team.two_way_discount_value ?? (mode === 'FLAT' ? 0 : 1) };
+};
+
+/** e.g. "0.9x", "-10 PT", or "None" when the setting doesn't discount */
+export const twoWayDiscountLabel = (team: TwoWayDiscountSetting): string => {
+    const { mode, value } = appliedTwoWayDiscount(team);
     if (mode === 'FLAT') return value > 0 ? `-${value} PT` : 'None';
     return value < 1 ? `${value}x` : 'None';
 };
@@ -183,11 +193,10 @@ export const twoWayDiscountLabel = (team: { two_way_discount_mode?: TwoWayDiscou
  * a slot's (side) points. Mirrors `Team.slot_cost` / `PostgresDB._ROSTER_SLOT_COST_SQL`.
  */
 export const twoWayDiscountPoints = (
-    team: { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number; roster: { card_id: string }[] },
+    team: TwoWayDiscountSetting & { roster: { card_id: string }[] },
     pointsOf: (cardId: string) => number,
 ): number => {
-    const mode = team.two_way_discount_mode ?? 'MULTIPLIER';
-    const value = team.two_way_discount_value ?? 1;
+    const { mode, value } = appliedTwoWayDiscount(team);
     return team.roster.reduce((discount, slot) => {
         const side = TWO_WAY_CARD_ID.side(slot.card_id);
         if (!side) return discount;
@@ -195,9 +204,6 @@ export const twoWayDiscountPoints = (
         return discount + pointsOf(slot.card_id) * (1 - value);
     }, 0);
 };
-
-/** A team's two-way discount setting */
-export type TwoWayDiscountSetting = { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number };
 
 /**
  * What one roster slot costs a team: a bench slot at the bench multiplier, a two-way side at its own
@@ -212,17 +218,19 @@ export const rosterSlotCost = (
     if (slot.roster_position === 'BE') return points * team.bench_pts_multiplier;
     const side = TWO_WAY_CARD_ID.side(slot.card_id);
     if (!side) return points;
-    if ((team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT') return side === 'hitting' ? points - (team.two_way_discount_value ?? 0) : points;
-    return points * (team.two_way_discount_value ?? 1);
+    const { mode, value } = appliedTwoWayDiscount(team);
+    if (mode === 'FLAT') return side === 'hitting' ? points - value : points;
+    return points * value;
 };
 
 /** What a whole two-way card costs on a team: its total after the team's two-way discount */
 export const twoWayCardCost = (
     team: TwoWayDiscountSetting,
     totalPoints: number,
-): number => (team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT'
-    ? totalPoints - (team.two_way_discount_value ?? 0)
-    : totalPoints * (team.two_way_discount_value ?? 1);
+): number => {
+    const { mode, value } = appliedTwoWayDiscount(team);
+    return mode === 'FLAT' ? totalPoints - value : totalPoints * value;
+};
 
 /** Positions on a team for each side of a two-way search row: the hitting side's lineup spots
  *  (rated positions plus DH, never the bench) and the pitching side's roles (the rotation for a

@@ -1057,7 +1057,9 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                 .reduce((sum, r) => sum + pts(r.card_id), 0);
             // A two-way card's sides are priced at their own points above; its discount comes off once
             const twoWayDiscount = Math.round(twoWayDiscountPoints(draft, pts));
-            return { lineup, bench, rotation, bullpen, twoWayDiscount, total: lineup + bench + rotation + bullpen - twoWayDiscount };
+            const fullPrice = lineup + bench + rotation + bullpen;
+            // `fullPrice` skips the two-way discount: what a challenge checks its points limit against
+            return { lineup, bench, rotation, bullpen, twoWayDiscount, fullPrice, total: fullPrice - twoWayDiscount };
         };
         const actual = breakdown(id => cardMap[id]?.points ?? 0);
         // Cards without an estimate (non-WOTC) fall back to their actual points, so they don't skew the diff.
@@ -1208,8 +1210,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     }), [draft.roster_size, draft.roster.length, draft.min_bench, draft.min_bullpen, rosterProgress.buckets]);
 
     const twoWayDiscountSetting = useMemo(
-        () => ({ two_way_discount_mode: draft.two_way_discount_mode, two_way_discount_value: draft.two_way_discount_value }),
-        [draft.two_way_discount_mode, draft.two_way_discount_value],
+        () => ({ two_way_discount_mode: draft.two_way_discount_mode, two_way_discount_value: draft.two_way_discount_value, creation_source: draft.creation_source }),
+        [draft.two_way_discount_mode, draft.two_way_discount_value, draft.creation_source],
     );
     const rosterData: FieldViewRosterData = useMemo(() => ({
         roster: draft.roster,
@@ -2308,7 +2310,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                     teamId={team.team_id}
                     teamName={draft.name || 'Untitled Team'}
                     showdownSet={draft.allowed_sets?.[0] ?? '2000'}
-                    teamPoints={pointsBreakdown.total}
+                    // Challenges price two-way cards in full, whatever the team's discount
+                    teamPoints={pointsBreakdown.fullPrice}
                     rosterCount={draft.roster.length}
                     hasWotcCards={hasWotcCards}
                     token={token}

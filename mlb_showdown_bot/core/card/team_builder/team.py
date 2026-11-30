@@ -278,18 +278,24 @@ class Team(BaseModel):
     def bullpen(self) -> list[TeamRosterSlot]:
         return [s for s in self.roster if s.roster_position.upper() in BULLPEN_ROLES]
 
+    @property
+    def applies_two_way_discount(self) -> bool:
+        """Challenge teams play by the challenge's rules, where two-way cards cost their full total."""
+        return self.creation_source != 'challenge'
+
     def slot_cost(self, slot: TeamRosterSlot, points: Optional[float]) -> float:
         """What one roster slot costs, given the points of the card (or two-way side) in it.
 
         Bench slots take the bench multiplier. A two-way card fills two slots, each priced at its own
         side's points: a MULTIPLIER discount scales both, a FLAT discount comes off once, on the hitting
-        side. Mirrors `PostgresDB._ROSTER_SLOT_COST_SQL` and frontend `rosterSlotCost`.
+        side. Challenge teams never discount (`applies_two_way_discount`). Mirrors
+        `PostgresDB._ROSTER_SLOT_COST_SQL` and frontend `rosterSlotCost`.
         """
         points = points or 0
         if slot.roster_position.upper() == 'BE':
             return points * self.bench_pts_multiplier
         side = TwoWayCardId.side(slot.card_id) if slot.card_source == CardSource.BOT else None
-        if side is None:
+        if side is None or not self.applies_two_way_discount:
             return points
         if self.two_way_discount_mode == TwoWayDiscountMode.FLAT:
             return points - self.two_way_discount_value if side == PlayerType.HITTER else points

@@ -310,8 +310,9 @@ def start_season_sim():
             if row is None:
                 return jsonify({'error': 'team not found'}), 404
             # CAPTURED REGARDLESS OF WHETHER THIS IS A CHALLENGE RUN - POWERS THE WINS-PER-POINT
-            # LEADERBOARD SORT FOR EVERY PLAYED SEASON.
-            roster_points = row.get('total_points') or 0
+            # LEADERBOARD SORT FOR EVERY PLAYED SEASON. A CHALLENGE PRICES TWO-WAY CARDS AT FULL
+            # PRICE, SO THE TEAM'S OWN TWO-WAY DISCOUNT NEVER HELPS A CHALLENGE RUN.
+            roster_points = (row.get('full_price_points') if challenge is not None else row.get('total_points')) or 0
 
             if challenge is not None and challenge['pts_limit'] is not None and roster_points > challenge['pts_limit']:
                 return jsonify({
@@ -1558,7 +1559,8 @@ def get_eligible_teams(instance_id):
             candidates = [
                 t for t in db.get_user_teams(g.user_id)
                 if not t['is_drafting']
-                and (challenge['pts_limit'] is None or t['total_points'] <= challenge['pts_limit'])
+                # FULL PRICE: A TEAM'S TWO-WAY DISCOUNT DOESN'T APPLY IN A CHALLENGE (SEE start_season_sim)
+                and (challenge['pts_limit'] is None or t['full_price_points'] <= challenge['pts_limit'])
                 and t['roster_count'] >= roster_min
             ]
 

@@ -111,6 +111,9 @@ export type Team = {
     created_at: string | null;
     updated_at: string | null;
     total_points: number;
+    /** `total_points` without the team's two-way discount: what challenges check their points limit
+     *  against. Missing on synthetic (historical / All-Star / era) teams, which never discount. */
+    full_price_points?: number;
 };
 
 /**
@@ -153,6 +156,8 @@ export type TeamSummary = {
     created_at: string | null;
     updated_at: string | null;
     total_points: number;
+    /** `total_points` without the team's two-way discount: what challenges check their points limit against */
+    full_price_points?: number;
     roster_count: number;
     is_drafting: boolean;
     top_players: CardDatabaseRecord[];
