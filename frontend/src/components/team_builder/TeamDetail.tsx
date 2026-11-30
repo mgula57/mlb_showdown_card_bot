@@ -2354,6 +2354,10 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                         bullpen: pointsBreakdown.bullpen,
                     }}
                     existingPickCount={draft.roster.length}
+                    challengeDefenseMins={challenge?.player_filters ? {
+                        if: challenge.player_filters.min_team_defense_if as number | undefined,
+                        of: challenge.player_filters.min_team_defense_of as number | undefined,
+                    } : undefined}
                     onConfirm={generateAutofillPreview}
                     onClose={() => setShowAutofill(false)}
                 />
