@@ -153,7 +153,7 @@ export const singleRoleCardId = (twoWayCardId: string, side: TwoWaySide): string
 /** A card record as a roster slot holds it: a two-way side row is priced at its own side's points,
  *  so a team's per-slot sums add the two sides up to the card's total (before its discount). */
 export const asRosterRecord = (record: CardDatabaseRecord): CardDatabaseRecord =>
-    record.is_two_way_card ? { ...record, points: sidePoints(record) } : record;
+    record.is_two_way_card ? { ...record, points: sidePoints(record), side_points: sidePoints(record) } : record;
 
 export type TwoWayDiscountMode = 'MULTIPLIER' | 'FLAT';
 
@@ -196,9 +196,29 @@ export const twoWayDiscountPoints = (
     }, 0);
 };
 
+/** A team's two-way discount setting */
+export type TwoWayDiscountSetting = { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number };
+
+/**
+ * What one roster slot costs a team: a bench slot at the bench multiplier, a two-way side at its own
+ * points after the team's discount (a multiplier on both sides, or the flat amount off the hitting
+ * side), anything else at its points. Mirrors `Team.slot_cost` / `PostgresDB._ROSTER_SLOT_COST_SQL`.
+ */
+export const rosterSlotCost = (
+    team: TwoWayDiscountSetting & { bench_pts_multiplier: number },
+    slot: { card_id: string; roster_position: string },
+    points: number,
+): number => {
+    if (slot.roster_position === 'BE') return points * team.bench_pts_multiplier;
+    const side = TWO_WAY_CARD_ID.side(slot.card_id);
+    if (!side) return points;
+    if ((team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT') return side === 'hitting' ? points - (team.two_way_discount_value ?? 0) : points;
+    return points * (team.two_way_discount_value ?? 1);
+};
+
 /** What a whole two-way card costs on a team: its total after the team's two-way discount */
 export const twoWayCardCost = (
-    team: { two_way_discount_mode?: TwoWayDiscountMode; two_way_discount_value?: number },
+    team: TwoWayDiscountSetting,
     totalPoints: number,
 ): number => (team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT'
     ? totalPoints - (team.two_way_discount_value ?? 0)

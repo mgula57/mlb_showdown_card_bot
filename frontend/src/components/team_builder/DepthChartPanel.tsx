@@ -7,6 +7,7 @@ import { FaPlus, FaPencil, FaChevronUp, FaChevronDown } from 'react-icons/fa6';
 import { defenseAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, orderedBullpen, withBullpenOrder, withToggledCloser } from '../../domain/roster';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
+import { rosterSlotCost, sidePoints, twoWayCardCost } from '../../domain/twoWay';
 import { Modal } from '../shared/Modal';
 import { SectionHeader } from '../shared/SectionHeader';
 import { CardDetail } from '../cards/CardDetail';
@@ -54,7 +55,7 @@ function PositionRow({
     isPeerHovered,
     onMouseEnter,
     onMouseLeave,
-    ptsMultiplier,
+    ptsCost,
     onMoveUp,
     onMoveDown,
     onLabelClick,
@@ -75,7 +76,8 @@ function PositionRow({
     isPeerHovered?: boolean;
     onMouseEnter?: () => void;
     onMouseLeave?: () => void;
-    ptsMultiplier?: number;
+    /** What the tile's headline points cost the team (see `CardItem`'s `cardPtsCost`) */
+    ptsCost?: number;
     onMoveUp?: () => void;
     onMoveDown?: () => void;
     /** Turns the row's label into a toggle, e.g. a reliever's RP/CL role. */
@@ -122,7 +124,7 @@ function PositionRow({
                         card={card}
                         isSelected={isActive}
                         onClick={onDetailClick}
-                        cardPtsMultiplier={ptsMultiplier}
+                        cardPtsCost={ptsCost}
                         actionButton={!pickDisabled ? {
                             icon: <FaPencil className="w-2.5 h-2.5" />,
                             onClick,
@@ -199,6 +201,13 @@ export function DepthChartPanel({
     // orders it. The placeholder count comes from `benchBullpenSlotCounts` while editing; a
     // read-only view just shows the filled rows.
     const pts = (cardId: string) => cardMap[cardId]?.points ?? 0;
+    // What a slot costs the team (bench multiplier, two-way discount); section totals sum it
+    const slotCost = (cardId: string, rosterPosition: string) =>
+        Math.round(rosterSlotCost(team, { card_id: cardId, roster_position: rosterPosition }, pts(cardId)));
+    // A row's tile headlines a two-way card's total (both its slots), so it shows the whole card's cost
+    const tileCost = (card: CardDatabaseRecord, rosterPosition: string) => card.is_two_way_card
+        ? Math.round(twoWayCardCost(team, sidePoints(card) + (card.two_way?.points ?? 0)))
+        : slotCost(card.card_id, rosterPosition);
     const byPointsDesc = <T extends { card_id: string }>(a: T, b: T) => pts(b.card_id) - pts(a.card_id);
     const { bench: benchTarget, bullpen: bullpenTarget } = effectiveBenchBullpenMinimums(team);
     const benchSlots   = team.roster.filter(s => s.roster_position.toUpperCase() === 'BE').slice().sort(byPointsDesc);
@@ -271,10 +280,10 @@ export function DepthChartPanel({
         .filter((c): c is CardDatabaseRecord => !!c);
 
     // Point totals
-    const lineupPts   = filledLineupCards.reduce((sum, c) => sum + (c.points ?? 0), 0);
-    const benchPts    = filledBenchCards.reduce((sum, c) => sum + Math.round((c.points ?? 0) * (team.bench_pts_multiplier ?? 1)), 0);
-    const rotationPts = filledRotCards.reduce((sum, c) => sum + (c.points ?? 0), 0);
-    const bullpenPts  = filledBullCards.reduce((sum, c) => sum + (c.points ?? 0), 0);
+    const lineupPts   = lineup.slots.reduce((sum, s) => sum + (cardMap[s.card_id] ? slotCost(s.card_id, s.field_position) : 0), 0);
+    const benchPts    = benchSlots.reduce((sum, s) => sum + slotCost(s.card_id, 'BE'), 0);
+    const rotationPts = ACTIVE_ROTATION_ROLES.reduce((sum, role) => { const r = roleByKey[role]; return r ? sum + slotCost(r.card_id, role) : sum; }, 0);
+    const bullpenPts  = bullpenSlots.reduce((sum, r) => sum + slotCost(r.card_id, 'RP'), 0);
 
     // KPI tiles
     const lineupKpis   = buildLineupKpis(filledLineupCards, lineupPts, totalDefIF, totalDefOF);
@@ -296,6 +305,7 @@ export function DepthChartPanel({
                                 key={pos}
                                 label={pos}
                                 card={card}
+                                ptsCost={card ? tileCost(card, pos) : undefined}
                                 isPending={!card && !!slot && isLoadingCards}
                                 isSaving={pendingPositions?.has(pos)}
                                 onClick={() => onSlotClick(pos, slot)}
@@ -329,7 +339,7 @@ export function DepthChartPanel({
                                 isPeerHovered={!!card && card.card_id === hoveredCardId}
                                 onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
                                 onMouseLeave={() => onCardHover?.(null)}
-                                ptsMultiplier={team.bench_pts_multiplier}
+                                ptsCost={card ? tileCost(card, 'BE') : undefined}
                             />
                         );
                     })}
@@ -348,6 +358,7 @@ export function DepthChartPanel({
                                 key={role}
                                 label={role}
                                 card={card}
+                                ptsCost={card ? tileCost(card, role) : undefined}
                                 isPending={!card && !!assignment && isLoadingCards}
                                 isSaving={pendingPositions?.has(role)}
                                 onClick={() => onRoleClick(role, assignment)}
@@ -375,6 +386,7 @@ export function DepthChartPanel({
                                 key={`bullpen-${i}`}
                                 label={isCloser ? 'CL' : 'RP'}
                                 card={card}
+                                ptsCost={card ? tileCost(card, 'RP') : undefined}
                                 isPending={!card && !!assignment && isLoadingCards}
                                 onClick={() => onBullpenClick(assignment)}
                                 onDetailClick={card ? () => openDetail(card, () => onBullpenClick(assignment)) : undefined}

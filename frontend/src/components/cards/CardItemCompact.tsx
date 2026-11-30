@@ -11,6 +11,7 @@ import AdvantageBadge from "./card_elements/AdvantageBadge";
 import ChartVersionBadge from "./card_elements/ChartVersionBadge";
 import { getFirstName, getLastName, getFirstInitial } from "../../functions/names"
 import { useLayoutEffect, useRef, type Ref } from "react";
+import { PointsValue } from './card_elements/PointsBadge';
 import TwoWayBadge from "./card_elements/TwoWayBadge";
 import type { TwoWaySide } from "../../domain/twoWay";
 
@@ -91,6 +92,9 @@ type CardItemCompactProps = {
     hideDetails?: boolean;
     /** Effective points multiplier (e.g. bench multiplier). When set and != 1, shows the original points crossed out next to the effective value. */
     ptsMultiplier?: number;
+    /** What the shown points cost in the card's roster slot (bench multiplier, two-way discount).
+     *  Shows the points crossed out next to it when they differ; wins over `ptsMultiplier`. */
+    ptsCost?: number;
     /** Hide the CardCommand badge — for layouts too tight for it (e.g. on-field markers). Also hides the set icon, which leans on the same badge for context. */
     hideCommand?: boolean;
     /** Hide the team/points row, leaving just the name and (if shown) the detail-stat row */
@@ -180,6 +184,7 @@ export const CardItemCompact = ({
     detailStat1Category,
     hideDetails,
     ptsMultiplier,
+    ptsCost,
     hideCommand,
     hideTeamPoints,
     liveIp,
@@ -224,8 +229,7 @@ export const CardItemCompact = ({
     const commandStatBadge = statBadge && statBadge.placement !== 'corner' ? statBadge : undefined;
     const cornerStatBadge = statBadge?.placement === 'corner' ? statBadge : undefined;
 
-    const hasPtsMultiplier = !!ptsMultiplier && ptsMultiplier !== 1 && shownPoints != null;
-    const effectivePoints = hasPtsMultiplier ? Math.round(shownPoints! * ptsMultiplier!) : shownPoints;
+    const shownCost = ptsCost ?? (ptsMultiplier && shownPoints != null ? shownPoints * ptsMultiplier : undefined);
 
     // Name
     const firstInitial = getFirstInitial(card?.name);
@@ -335,14 +339,7 @@ export const CardItemCompact = ({
                             className={`hidden @[80px]:flex ${STAT_BADGE_CLASS} tabular-nums text-nowrap ${isRedacted ? 'redacted' : ''}`}
                             style={isRedacted ? undefined : pointsBadgeStyle}
                         >
-                            {hasPtsMultiplier ? (
-                                <span className="flex items-center gap-0.5">
-                                    <span className="line-through opacity-60">{shownPoints}</span>
-                                    <span>{effectivePoints} PT</span>
-                                </span>
-                            ) : (
-                                shownPoints != null ? `${shownPoints} PT` : '-- PT'
-                            )}
+                            {shownPoints != null ? <PointsValue points={shownPoints} cost={shownCost} /> : '-- PT'}
                             <span className="hidden @[120px]:block">S</span>
                         </div>
                         {(isTwoWay || isTwoWaySide) && <TwoWayBadge size="xs" iconOnly className="hidden @[90px]:flex" />}
@@ -549,11 +546,12 @@ type CardItemCompactFromCardDatabaseRecordProps = {
     detailStat1Category?: 'defense' | 'hr' | 'outs';
     hideDetails?: boolean;
     ptsMultiplier?: number;
+    ptsCost?: number;
     backgroundSettings?: string;
     statBadge?: CardItemStatBadge;
 };
 
-export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelected, isLoading, onClick, actionButton, fieldPosition, hideDetails, detailStat1Category, ptsMultiplier, backgroundSettings, statBadge }: CardItemCompactFromCardDatabaseRecordProps) => {
+export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelected, isLoading, onClick, actionButton, fieldPosition, hideDetails, detailStat1Category, ptsMultiplier, ptsCost, backgroundSettings, statBadge }: CardItemCompactFromCardDatabaseRecordProps) => {
     const primaryColor = (['NYM', 'SDP', 'JPN'].includes(card?.wbc_team || card?.team || 'N/A')
         ? card?.color_secondary
         : card?.color_primary) || 'rgb(0, 0, 0)';
@@ -597,6 +595,7 @@ export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelec
             hideDetails={hideDetails}
             detailStat1Category={detailStat1Category}
             ptsMultiplier={ptsMultiplier}
+            ptsCost={ptsCost}
             backgroundSettings={backgroundSettings}
             statBadge={statBadge}
             isTwoWaySide={!!card?.is_two_way_card}

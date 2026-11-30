@@ -14,13 +14,14 @@ import type { CardItemActionButton } from './CardItemCompact';
 import { formatYear } from "../../functions/formatters";
 import CardIcon from "./card_elements/CardIcon";
 import PointsEstimateComparison from "./card_elements/PointsEstimateComparison";
+import { PointsValue } from "./card_elements/PointsBadge";
 import ChartVersionBadge from "./card_elements/ChartVersionBadge";
 import type { CardStyleOverrides } from "./cardStyleOverrides";
 import { Plate } from "../shared/Plate";
 import { buttonVariantClass } from '../shared/buttonStyles';
 import TwoWayBadge from "./card_elements/TwoWayBadge";
 import { choiceClass } from "../shared/choiceStyles";
-import { isTwoWayCard, twoWayRecordSide, type TwoWaySide } from "../../domain/twoWay";
+import { isTwoWayCard, sidePoints, twoWayRecordSide, type TwoWaySide } from "../../domain/twoWay";
 import { useSideSwipe } from "./useSideSwipe";
 
 /** One side of a two-way card: everything the tile swaps when it pages between sides */
@@ -84,6 +85,9 @@ type CardItemProps = {
     cardPtsChange?: number | null;
     /** Effective points multiplier (e.g. bench multiplier). When set and != 1, shows the original points crossed out next to the effective value. */
     cardPtsMultiplier?: number;
+    /** What the headline points (a two-way card's total) cost in the card's roster slot, e.g. after a
+     *  two-way discount. Shows the points crossed out next to it when they differ; wins over `cardPtsMultiplier`. */
+    cardPtsCost?: number;
     cardPtsChangeLabel?: string;
 
     // Command and Outs
@@ -176,7 +180,7 @@ type CardItemProps = {
 export const CardItem = ({
     cardId, cardTeam, cardName, cardYear, cardStatsPeriod,
     cardCommand, cardIsPitcher,
-    cardPoints, cardPointsEstimated, cardPointsDiffEstimatedVsActual, cardPtsChange, cardPtsMultiplier, cardPtsChangeLabel,
+    cardPoints, cardPointsEstimated, cardPointsDiffEstimatedVsActual, cardPtsChange, cardPtsMultiplier, cardPtsCost, cardPtsChangeLabel,
     cardSpeed, cardHand, cardIp, cardPositionsAndDefenseString,
     cardIsErrata, cardNotes, cardIsStatsEstimate,
     cardPrimaryColor, cardSecondaryColor, cardEdition,
@@ -232,8 +236,6 @@ export const CardItem = ({
     // Some older seasons had 2 All-Star games, which yields duplicate 'AS' entries
     const awardList = (cardAwardList ?? []).filter((award, index, list) => award !== 'AS' || list.indexOf(award) === index);
 
-    const hasPtsMultiplier = !!cardPtsMultiplier && cardPtsMultiplier !== 1 && cardPoints != null;
-    const effectivePoints = hasPtsMultiplier ? Math.round(cardPoints! * cardPtsMultiplier!) : cardPoints;
     
     // Team-specific color handling for better contrast (NYM, SDP, JPN use secondary first)
     const primaryColor = (['NYM', 'SDP', 'JPN'].includes(cardTeam || 'N/A') 
@@ -268,6 +270,8 @@ export const CardItem = ({
 
     // Two-way: the headline plate is the hitting + pitching total, next to each side's own points
     const totalPoints = cardTwoWay && cardPoints != null ? cardPoints + (cardTwoWay.points ?? 0) : undefined;
+    const headlinePoints = totalPoints ?? cardPoints;
+    const headlineCost = cardPtsCost ?? (cardPtsMultiplier && headlinePoints != null ? headlinePoints * cardPtsMultiplier : undefined);
 
     // The two-way switch is pinned top right, clear of an action button there, and stays put while the
     // sides slide beneath it. Each side's name row ends in an invisible copy of it, so a long name
@@ -380,15 +384,8 @@ export const CardItem = ({
                         <Plate variant="custom" size="sm" textSize="text-[11px]" style={colorStylingSecondary}>
                             {isRedacted ? (
                                 <span className="text-transparent">REDACTED</span>
-                            ) : totalPoints != null ? (
-                                `${totalPoints} PT.`
-                            ) : hasPtsMultiplier ? (
-                                <>
-                                    <span className="line-through opacity-60">{cardPoints}</span>
-                                    <span>{effectivePoints} PT.</span>
-                                </>
                             ) : (
-                                `${cardPoints} PT.`
+                                <PointsValue points={headlinePoints ?? 0} cost={headlineCost} suffix="PT." />
                             )}
                         </Plate>
                         {cardPtsChange != null && cardPtsChange !== 0 && (
@@ -716,6 +713,8 @@ type CardItemFromCardDatabaseRecordProps = {
     actionButton?: CardItemActionButton;
     /** Effective points multiplier (e.g. bench multiplier). When set and != 1, shows the original points crossed out next to the effective value. */
     cardPtsMultiplier?: number;
+    /** What the headline points cost in the card's roster slot (see `CardItem`'s `cardPtsCost`) */
+    cardPtsCost?: number;
     /** Overrides `card.stat_highlights_list` (the card's own real-life highlights) — e.g. a
      * simulated season's line instead of the real one, on the sim result screens. */
     statHighlightsOverride?: string[];
@@ -733,7 +732,7 @@ type CardItemFromCardDatabaseRecordProps = {
     onTwoWaySideChange?: (side: TwoWaySide) => void;
 };
 
-export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSelected, hideYear, ptsChangeField = 'points_change', actionButton, cardPtsMultiplier, statHighlightsOverride, awardListOverride, styleOverrides, initialTwoWaySide, onTwoWaySideChange }: CardItemFromCardDatabaseRecordProps) => {
+export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSelected, hideYear, ptsChangeField = 'points_change', actionButton, cardPtsMultiplier, cardPtsCost, statHighlightsOverride, awardListOverride, styleOverrides, initialTwoWaySide, onTwoWaySideChange }: CardItemFromCardDatabaseRecordProps) => {
     const primaryColor = (['NYM', 'SDP'].includes(card?.wbc_team || card?.team || '') 
                             ? card?.color_secondary
                             : card?.color_primary) || 'rgb(0, 0, 0)';
@@ -747,9 +746,9 @@ export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSel
         ? styleOverrides.setNumber ?? undefined
         : (card?.set_number ? parseInt(card.set_number) : undefined);
 
-    // Two-way rows are priced at the total; the row's own side is worth the total minus the other side
+    // Two-way rows are priced at the total in searches and at their side in rosters: show the row's own side
     const otherSide = twoWayRecordSide(card) ? card?.two_way : undefined;
-    const points = otherSide && card ? card.points - (otherSide.points ?? 0) : card?.points;
+    const points = otherSide && card ? sidePoints(card) : card?.points;
 
     return (
         <CardItem
@@ -787,6 +786,7 @@ export const CardItemFromCardDatabaseRecord = ({ card, onClick, className, isSel
             cardChartRanges={card?.chart_ranges || {}}
             cardChartVersion={card?.card_data?.chart_version}
             cardPtsMultiplier={cardPtsMultiplier}
+            cardPtsCost={cardPtsCost}
             cardStatus={card?.status || undefined}
             onClick={onClick}
             className={className}

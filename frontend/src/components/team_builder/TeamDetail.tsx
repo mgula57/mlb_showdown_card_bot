@@ -53,7 +53,7 @@ import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../do
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
 import { Modal } from '../shared/Modal';
-import { TWO_WAY_CARD_ID, singleRoleCardId, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
+import { TWO_WAY_CARD_ID, rosterSlotCost, singleRoleCardId, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
 import { TwoWayPlacementPicker } from './TwoWayPlacementPicker';
 import { Plate } from '../shared/Plate';
 import { buttonClass } from '../shared/buttonStyles';
@@ -1207,16 +1207,21 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         bullpenMin: draft.min_bullpen,
     }), [draft.roster_size, draft.roster.length, draft.min_bench, draft.min_bullpen, rosterProgress.buckets]);
 
+    const twoWayDiscountSetting = useMemo(
+        () => ({ two_way_discount_mode: draft.two_way_discount_mode, two_way_discount_value: draft.two_way_discount_value }),
+        [draft.two_way_discount_mode, draft.two_way_discount_value],
+    );
     const rosterData: FieldViewRosterData = useMemo(() => ({
         roster: draft.roster,
         rotation: draft.rotation,
         benchPtsMultiplier: draft.bench_pts_multiplier,
+        twoWayDiscount: twoWayDiscountSetting,
         bullpenOrderCustom: draft.bullpen_order_custom,
         minBench: effectiveBucketMins.bench,
         minBullpen: effectiveBucketMins.bullpen,
         maxRotation: draft.num_starters,
         draftSlots: showEditControls ? draftSlotCounts : undefined,
-    }), [draft.roster, draft.rotation, draft.bench_pts_multiplier, draft.bullpen_order_custom, effectiveBucketMins, draft.num_starters, showEditControls, draftSlotCounts]);
+    }), [draft.roster, draft.rotation, draft.bench_pts_multiplier, twoWayDiscountSetting, draft.bullpen_order_custom, effectiveBucketMins, draft.num_starters, showEditControls, draftSlotCounts]);
 
     const previewRosterData: FieldViewRosterData | null = useMemo(() => {
         if (!autofillPreview) return null;
@@ -1224,11 +1229,12 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             roster: autofillPreview.result.roster,
             rotation: autofillPreview.result.rotation,
             benchPtsMultiplier: draft.bench_pts_multiplier,
+            twoWayDiscount: twoWayDiscountSetting,
             minBench: effectiveBucketMins.bench,
             minBullpen: effectiveBucketMins.bullpen,
             maxRotation: draft.num_starters,
         };
-    }, [autofillPreview, draft.bench_pts_multiplier, effectiveBucketMins, draft.num_starters]);
+    }, [autofillPreview, draft.bench_pts_multiplier, twoWayDiscountSetting, effectiveBucketMins, draft.num_starters]);
     const previewLineup = autofillPreview?.result.lineups[0] ?? { name: 'Default', index: 0, slots: [] };
 
     const draftedCardIds = useMemo(() => {
@@ -2481,7 +2487,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             card={cardMap[dropCandidate.card_id] ?? undefined}
                             isLoading={!(dropCandidate.card_id in cardMap)}
                             fieldPosition={dropCandidate.roster_position}
-                            ptsMultiplier={dropCandidate.roster_position === 'BE' ? draft.bench_pts_multiplier : undefined}
+                            ptsCost={cardMap[dropCandidate.card_id] ? rosterSlotCost(draft, dropCandidate, cardMap[dropCandidate.card_id]!.points) : undefined}
                         />
                         <div className="flex items-center justify-between text-[12px] px-3 py-2 ">
                             <span className="font-semibold text-(--text-secondary)">Team PTS</span>
