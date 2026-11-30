@@ -136,6 +136,20 @@ export const sidePoints = (record: CardDatabaseRecord): number =>
         ? record.side_points ?? record.points - (record.two_way?.points ?? 0)
         : record.points;
 
+/** One side's points on a two-way search row (either side's row) */
+export const twoWayRecordSidePoints = (record: CardDatabaseRecord, side: TwoWaySide): number =>
+    twoWayRecordSide(record) === side ? sidePoints(record) : record.two_way?.points ?? 0;
+
+/** The player's own single-role card for one side of a two-way card id: the regular hitter or
+ *  pitcher card of that player season and set, which a one-way pick drafts instead. */
+export const singleRoleCardId = (twoWayCardId: string, side: TwoWaySide): string | null => {
+    const key = TWO_WAY_CARD_ID.playerSeasonKey(twoWayCardId);
+    const set = twoWayCardId.split('-').pop();
+    if (!key || !set) return null;
+    const [hitterId, pitcherId] = TWO_WAY_CARD_ID.playerSeasonIds(key, set).single;
+    return side === 'pitching' ? pitcherId : hitterId;
+};
+
 /** A card record as a roster slot holds it: a two-way side row is priced at its own side's points,
  *  so a team's per-slot sums add the two sides up to the card's total (before its discount). */
 export const asRosterRecord = (record: CardDatabaseRecord): CardDatabaseRecord =>
@@ -208,3 +222,19 @@ export const twoWayPlacements = (
         pitching: pitchingPositions.includes('STARTER') ? rotationRoles : ['RP'],
     };
 };
+
+// ----------------------------------
+// Two-way picks (Team Builder)
+// ----------------------------------
+
+/** A side's choice that leaves it off the team: the pick drafts the player's regular card for the other side */
+export const SKIP_SIDE = 'SKIP';
+/** A two-way pick's slots: the hitting side's lineup position and the pitching side's role ('RP' =
+ *  bullpen). Either can be `SKIP_SIDE`; null means not chosen yet. */
+export type TwoWayPlacement = { hitting: string | null; pitching: string | null };
+/** A placement ready to draft: both sides chosen, at most one skipped */
+export type CompleteTwoWayPlacement = { hitting: string; pitching: string };
+
+/** The side a one-way placement drafts, or null when it drafts both */
+export const oneWaySide = (placement: CompleteTwoWayPlacement): TwoWaySide | null =>
+    placement.pitching === SKIP_SIDE ? 'hitting' : placement.hitting === SKIP_SIDE ? 'pitching' : null;

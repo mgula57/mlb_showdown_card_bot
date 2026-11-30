@@ -14,7 +14,7 @@ import { ModeBannerButton } from '../shared/ModeBanner';
 import type { DraftMode, DraftStartChoice } from './DraftModeChooser';
 import { useGuidedDraft } from '../../hooks/useGuidedDraft';
 import { TeamLogo } from './TeamLogo';
-import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
+import { fetchCardData, type CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import type { CardSource as CardSourceType } from '../../types/cardSource';
 import { CardSource } from '../../types/cardSource';
 import { useCardMap } from '../../hooks/useCardMap';
@@ -53,8 +53,8 @@ import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../do
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
 import { Modal } from '../shared/Modal';
-import { TWO_WAY_CARD_ID, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements } from '../../domain/twoWay';
-import { TwoWayPlacementPicker, type TwoWayPlacement } from './TwoWayPlacementPicker';
+import { TWO_WAY_CARD_ID, singleRoleCardId, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
+import { TwoWayPlacementPicker } from './TwoWayPlacementPicker';
 import { Plate } from '../shared/Plate';
 import { buttonClass } from '../shared/buttonStyles';
 
@@ -356,6 +356,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const [confirmCard, setConfirmCard] = useState<CardDatabaseRecord | null>(null);
     // A two-way pick's two slots, chosen in the confirm modal
     const [twoWayPlacement, setTwoWayPlacement] = useState<TwoWayPlacement>({ hitting: null, pitching: null });
+    // A one-way pick of a two-way card loading the player's regular card, or why it couldn't
+    const [oneWayPick, setOneWayPick] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
     // Roster slot the user is about to drop from the draft history — drives the confirm modal.
     const [dropCandidate, setDropCandidate] = useState<TeamRosterSlot | null>(null);
     // Bumped after each successful draft pick to clear the mobile search's leftover text/filters.
@@ -689,9 +691,11 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         // A two-way card always picks both its slots, starting from the one being filled
         if (card.is_two_way_card) {
             setTwoWayPlacement({
-                hitting: pendingSlot?.kind === 'field' ? pendingSlot.position : null,
-                pitching: pendingSlot?.kind === 'rotation' ? pendingSlot.role : pendingSlot?.kind === 'bullpen' ? 'RP' : null,
+                hitting: pendingSlot?.kind === 'field' ? pendingSlot.position : pendingSlot?.kind === 'bench' ? 'BE' : null,
+                // A bench slot takes him as a hitter only
+                pitching: pendingSlot?.kind === 'rotation' ? pendingSlot.role : pendingSlot?.kind === 'bullpen' ? 'RP' : pendingSlot?.kind === 'bench' ? SKIP_SIDE : null,
             });
+            setOneWayPick({ loading: false, error: null });
             setConfirmCard(card);
             return;
         }
@@ -792,6 +796,33 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         setPendingPickPositions(prev => new Set([...prev, ...replacedPositions]));
         setDraftToast({ name: card.name, position: `${hittingPosition} + ${isBullpen ? 'Bullpen' : pitchingPosition}` });
         finishPick('MANUAL');
+    }
+
+    /** Confirms the two-way picker. Both sides draft the two-way card; skipping one drafts the player
+     *  one way, as his regular hitter or pitcher card (same player season and set) at the other side's
+     *  slot, so the roster holds an ordinary single-role card. */
+    async function handleConfirmTwoWayPlacement(placement: CompleteTwoWayPlacement) {
+        const card = confirmCard;
+        if (!card) return;
+        const side = oneWaySide(placement);
+        if (!side) {
+            handleConfirmTwoWay(placement.hitting, placement.pitching, card);
+            return;
+        }
+        const cardId = singleRoleCardId(slotRefForCard(card).card_id, side);
+        const label = side === 'hitting' ? 'hitter' : 'pitcher';
+        setOneWayPick({ loading: true, error: null });
+        try {
+            const [regularCard] = cardId ? await fetchCardData(CardSource.BOT, { card_id: [cardId], limit: 1 }, token) : [];
+            if (!regularCard) {
+                setOneWayPick({ loading: false, error: `His regular ${label} card isn't available.` });
+                return;
+            }
+            setOneWayPick({ loading: false, error: null });
+            handleConfirmPosition(side === 'hitting' ? placement.hitting : placement.pitching, regularCard);
+        } catch {
+            setOneWayPick({ loading: false, error: `Couldn't load his regular ${label} card. Try again.` });
+        }
     }
 
     function handleConfirmPosition(position: string, card: CardDatabaseRecord = confirmCard!, pickSource: PickSource = 'MANUAL') {
@@ -1507,21 +1538,26 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     /** Team total PTS if `confirmCard` were dropped into `position` — mirrors the roster
      *  mutation in handleConfirmPosition: 'BE' / 'RP' append (bench is multiplied); every
      *  other slot replaces whatever currently holds that roster_position. */
-    const projectedTotalForPosition = (position: string): number => {
-        if (!confirmCard) return pointsBreakdown.total;
+    const projectedTotalForPosition = (position: string, cardPoints: number | undefined = confirmCard?.points): number => {
+        if (cardPoints == null) return pointsBreakdown.total;
         const appends = position === 'BE' || position === 'RP';
         const addedPts = position === 'BE'
-            ? Math.round(confirmCard.points * draft.bench_pts_multiplier)
-            : confirmCard.points;
+            ? Math.round(cardPoints * draft.bench_pts_multiplier)
+            : cardPoints;
         const removedPts = appends
             ? 0
             : costOfRemoving(draft.roster.filter(s => s.roster_position === position).map(s => s.card_id));
         return pointsBreakdown.total + addedPts - removedPts;
     };
 
-    /** Team total PTS if the two-way `confirmCard` were drafted into its two chosen slots */
-    const projectedTotalForTwoWay = (placement: { hitting: string; pitching: string }): number => {
+    /** Team total PTS if the two-way `confirmCard` were drafted into its two chosen slots, or one way
+     *  (its regular card for that side, which costs that side's points) */
+    const projectedTotalForTwoWay = (placement: CompleteTwoWayPlacement): number => {
         if (!confirmCard) return pointsBreakdown.total;
+        const side = oneWaySide(placement);
+        if (side) {
+            return projectedTotalForPosition(side === 'hitting' ? placement.hitting : placement.pitching, twoWayRecordSidePoints(confirmCard, side));
+        }
         const replaced = draft.roster
             .filter(s => s.roster_position === placement.hitting || (placement.pitching !== 'RP' && s.roster_position === placement.pitching))
             .map(s => s.card_id);
@@ -2189,7 +2225,9 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             currentPts={pointsBreakdown.total}
                             projectedPts={projectedTotalForTwoWay}
                             ptsLimit={draft.pts_limit}
-                            onConfirm={({ hitting, pitching }) => handleConfirmTwoWay(hitting, pitching)}
+                            onConfirm={handleConfirmTwoWayPlacement}
+                            isConfirming={oneWayPick.loading}
+                            error={oneWayPick.error}
                         />
                     ) : (
                     <div className="px-4 py-3 flex flex-col gap-2">
