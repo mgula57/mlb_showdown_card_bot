@@ -68,25 +68,41 @@ class PlayerFilterSet(BaseModel):
         ]
 
     @staticmethod
+    def slot_defense(positions_and_defense: dict | None, roster_position: str | None) -> tuple[PositionSlotParent | None, int]:
+        """(infield/outfield group, in-game defense) a card with `positions_and_defense` adds to
+        the team totals when it plays `roster_position` - read at that position, falling back to
+        IF/OF group ratings, as the sim does via `PositionSlot.valid_positions`. The group is None
+        for slots that don't count toward a team defense total (C, DH, bench, pitchers)."""
+        position_slot = next((ps for ps in PositionSlot if ps.value == roster_position), None)
+        if position_slot is None or position_slot.parent not in _TEAM_DEFENSE_LABELS:
+            return None, 0
+        positions = positions_and_defense or {}
+        rating = next((positions[p.value] for p in position_slot.valid_positions if p.value in positions), 0)
+        return position_slot.parent, int(rating) if _FIELDING_VALUE_RE.match(str(rating)) else 0
+
+    @staticmethod
     def team_defense_totals(roster: list[dict]) -> dict[PositionSlotParent, int]:
         """Summed in-game defense of the lineup's infield and outfield, each player read at his
-        assigned `roster_position` (falling back to IF/OF group ratings, as the sim does via
-        `PositionSlot.valid_positions`). Slots without defense (C, DH, bench, pitchers) are skipped."""
+        assigned `roster_position` (see `slot_defense`)."""
         totals = {parent: 0 for parent in _TEAM_DEFENSE_LABELS}
         for slot in roster:
-            position_slot = next((ps for ps in PositionSlot if ps.value == slot.get('roster_position')), None)
-            if position_slot is None or position_slot.parent not in totals:
-                continue
-            positions = slot.get('positions_and_defense') or {}
-            rating = next((positions[p.value] for p in position_slot.valid_positions if p.value in positions), 0)
-            if _FIELDING_VALUE_RE.match(str(rating)):
-                totals[position_slot.parent] += int(rating)
+            parent, rating = PlayerFilterSet.slot_defense(slot.get('positions_and_defense'), slot.get('roster_position'))
+            if parent is not None:
+                totals[parent] += rating
         return totals
+
+    def team_defense_minimums(self) -> dict[PositionSlotParent, int]:
+        """Every `min_team_defense_*` rule that's set, keyed by infield/outfield group."""
+        return {parent: self.filters[key] for key, parent in TEAM_DEFENSE_KEYS.items() if self.filters.get(key) is not None}
+
+    @staticmethod
+    def team_defense_label(parent: PositionSlotParent) -> str:
+        return _TEAM_DEFENSE_LABELS[parent]
 
     def team_defense_shortfalls(self, roster: list[dict]) -> list[str]:
         """Human-readable reasons `roster` misses a `min_team_defense_*` rule, e.g. "infield defense
         of 8, under the minimum of 10" - empty when every rule is met (or none are set)."""
-        rules = {parent: self.filters[key] for key, parent in TEAM_DEFENSE_KEYS.items() if self.filters.get(key) is not None}
+        rules = self.team_defense_minimums()
         if not rules:
             return []
         totals = self.team_defense_totals(roster)

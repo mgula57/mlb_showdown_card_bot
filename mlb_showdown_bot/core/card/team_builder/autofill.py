@@ -1,7 +1,10 @@
+import math
 import random
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ...shared.player_position import PositionSlotParent
+from .player_filters import PlayerFilterSet
 from .team import Team, TeamRosterSlot, CardSource, PickSource, derive_lineups_rotation
 
 # ---------------------------------------------------------------------------
@@ -528,6 +531,22 @@ def _card_source(card: dict) -> CardSource:
         return CardSource.BOT
 
 
+def _slot_rating(card: dict, position: str) -> int:
+    return PlayerFilterSet.slot_defense(card.get('positions_and_defense'), position)[1]
+
+
+def _meets_defense_pace(candidates: list[dict], position: str, needed: int, slots_left: int) -> list[dict]:
+    """Narrow to cards whose defense at `position` keeps the group on pace for `needed` across
+    the `slots_left` open slots in it (this one included) - an even share, rounded up. If no card
+    clears that bar, keep the best-rated ones so a later, stronger pick can still make it up."""
+    pace = math.ceil(needed / max(1, slots_left))
+    on_pace = [c for c in candidates if _slot_rating(c, position) >= pace]
+    if on_pace:
+        return on_pace
+    best = max(_slot_rating(c, position) for c in candidates)
+    return [c for c in candidates if _slot_rating(c, position) == best]
+
+
 def _fill_offense(
     candidates: list[dict],
     filled_positions: set[str],
@@ -535,11 +554,18 @@ def _fill_offense(
     pts_tolerance: int,
     source_counts: dict[str, int] | None = None,
     rank_scores: dict[str, float] | None = None,
+    defense_needed: dict[PositionSlotParent, int] | None = None,
 ) -> tuple[_BucketResult | None, set[str]]:
-    """Returns (result, picked_ids). picked_ids so bench can exclude them."""
+    """Returns (result, picked_ids). picked_ids so bench can exclude them.
+
+    defense_needed: infield/outfield defense the open lineup slots still have to add up to (a
+        challenge's `min_team_defense_*` minus what filled slots already supply). Each open slot
+        in that group is held to its share of what's still needed (`_meets_defense_pace`), so the
+        lineup reaches the minimum instead of only being judged against it after the fact."""
     open_positions = [p for p in OFFENSE_POSITIONS if p not in filled_positions]
     if not open_positions:
         return _BucketResult(), set()
+    defense_needed = dict(defense_needed or {})
 
     result = _BucketResult()
     used_ids: set[str] = set()
@@ -561,6 +587,11 @@ def _fill_offense(
         if not affordable:
             return None, set()
 
+        parent, _ = PlayerFilterSet.slot_defense(None, position)
+        if defense_needed.get(parent, 0) > 0:
+            slots_left = sum(1 for p in open_positions[i:] if PlayerFilterSet.slot_defense(None, p)[0] == parent)
+            affordable = _meets_defense_pace(affordable, position, defense_needed[parent], slots_left)
+
         picked = _pick_balanced(
             _prefer_strategy_fit(_prefer_full_sample(affordable), rank_scores),
             lambda c: abs((c.get('points') or 0) - target_per_slot),
@@ -573,6 +604,8 @@ def _fill_offense(
         used_ids.add(card_id)
         pts_remaining -= pts
         result.pts_used += pts
+        if parent in defense_needed:
+            defense_needed[parent] -= _slot_rating(picked, position)
 
         result.roster_slots.append(TeamRosterSlot(
             card_id=card_id, card_source=src, roster_position=position,
@@ -580,6 +613,8 @@ def _fill_offense(
         ))
 
     if abs(result.pts_used - pts_target) > pts_tolerance:
+        return None, set()
+    if any(need > 0 for need in defense_needed.values()):
         return None, set()
 
     return result, used_ids
@@ -847,6 +882,8 @@ def autofill_team(
     max_attempts: int = 8,
     pts_target: int | None = None,
     existing_card_points: dict[str, int] | None = None,
+    defense_minimums: dict[PositionSlotParent, int] | None = None,
+    existing_defense: dict[PositionSlotParent, int] | None = None,
 ) -> dict | tuple[None, str]:
     """
     Fill remaining roster slots using a randomized greedy algorithm.
@@ -858,6 +895,10 @@ def autofill_team(
     existing_card_points: card_id -> points for cards already on `team`'s roster/rotation, so
         buckets that are partially filled get their remaining target reduced by what's already
         spent (see `_existing_pts_by_bucket`). Omit for a team with no existing roster.
+    defense_minimums: a challenge's `min_team_defense_*` rules (`PlayerFilterSet.team_defense_minimums`)
+        the drafted lineup has to reach.
+    existing_defense: infield/outfield defense `team`'s already-filled lineup slots supply
+        (`PlayerFilterSet.team_defense_totals` of its roster), counted toward those minimums.
     """
     pts_limit = team.pts_limit or pts_target or 0
     existing_ids = _existing_card_ids(team)
@@ -892,6 +933,12 @@ def autofill_team(
     bullpen_target  = max(0, round(pts_limit * pts_distribution.get('bullpen',  0.18)) - existing_pts['bullpen'])
     bench_target    = max(0, round(pts_limit * pts_distribution.get('bench',    0.05)) - existing_pts['bench'])
 
+    existing_defense = existing_defense or {}
+    defense_needed = {
+        parent: minimum - existing_defense.get(parent, 0)
+        for parent, minimum in (defense_minimums or {}).items()
+    }
+
     # Only worth balancing across sources if candidates were actually pulled from more than
     # one — a single-source pool (or team) just falls through to plain greedy picking.
     all_sources = {(c.get('_card_source') or 'BOT').upper() for c in cardmap.values()}
@@ -919,9 +966,16 @@ def autofill_team(
             sorted_candidates['offense'], filled_lineup_pos,
             offense_target, pts_tolerance, source_counts,
             rank_scores=rank_scores['offense'],
+            defense_needed=defense_needed,
         )
         if offense_result is None:
             last_failure = _diagnose_bucket_failure('lineup', sorted_candidates['offense'], set(), offense_target)
+            if any(need > 0 for need in defense_needed.values()):
+                minimums = ', '.join(
+                    f"{PlayerFilterSet.team_defense_label(parent)} defense of {defense_minimums[parent]}"
+                    for parent, need in defense_needed.items() if need > 0
+                )
+                last_failure = f"Unable to draft a lineup that reaches the challenge's {minimums} within budget"
             continue
 
         bench_result = _fill_bench(

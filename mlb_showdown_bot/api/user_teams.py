@@ -7,6 +7,7 @@ from ..core.database.postgres_db import PostgresDB
 from ..core.card.team_builder.team import Team, DEFAULT_LINEUP_NAME
 from ..core.card.team_builder.autofill import BUCKET_QUERY_FILTERS, autofill_team, fetch_stratified_candidates
 from ..core.card.team_builder.guided import GuidedDraftPlanner
+from ..core.card.team_builder.player_filters import PlayerFilterSet
 from ..core.supabase import SupabaseClientManager, upload_to_supabase
 from .user_settings import require_auth, optional_user_id
 from .utils.file_upload import process_uploaded_file, cleanup_uploaded_file
@@ -303,12 +304,13 @@ def delete_team_logo(team_id: str):
         return jsonify({'error': str(exc)}), 500
 
 
-def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int]] | None:
+def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int], list[dict]] | None:
     """The caller's team plus card_id -> points for every card already on its roster, or None
     if the team isn't theirs. Points come straight off the raw DB row: `TeamRosterSlot`
     deliberately drops card metadata like `points` (it's transient, refetched wherever it's
     needed), so this is the only place that data is available to compute how many points a
-    partially-filled team has already spent."""
+    partially-filled team has already spent. The raw roster rows are returned too, for the same
+    reason (e.g. their `positions_and_defense`, to total a challenge's team defense)."""
     team_row = db.get_team(team_id, g.user_id)
     if team_row is None:
         return None
@@ -317,7 +319,8 @@ def _load_team_for_draft(db, team_id: str) -> tuple[Team, dict[str, int]] | None
         for s in (team_row.get('roster') or [])
     } if isinstance(team_row, dict) else {}
     team = Team.from_db_row(team_row) if isinstance(team_row, dict) else team_row
-    return team, existing_card_points
+    roster_rows = (team_row.get('roster') or []) if isinstance(team_row, dict) else []
+    return team, existing_card_points, roster_rows
 
 
 def _team_draft_scope(team: Team, payload_filters: dict) -> tuple[dict, list[str], dict[str, list[str]]]:
@@ -359,7 +362,7 @@ def autofill_team_route(team_id: str):
             loaded = _load_team_for_draft(db, team_id)
             if loaded is None:
                 return jsonify({'error': 'Team not found or access denied'}), 404
-            team, existing_card_points = loaded
+            team, existing_card_points, roster_rows = loaded
 
             # "Replace existing" wipes the current roster before filling, so autofill drafts a
             # clean team against the full budget instead of topping up around manual picks. Only
@@ -370,11 +373,13 @@ def autofill_team_route(team_id: str):
                 team.rotation = []
                 team.lineups = []
                 existing_card_points = {}
+                roster_rows = []
 
             if not team.pts_limit and not pts_target:
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use autofill'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, active_filters)
+            defense_minimums = PlayerFilterSet(filters=active_filters).team_defense_minimums()
 
             # Fetch candidate pools for each bucket via stratified sampling across price bands.
             # Cheap tier (10-100 pts) gets the most cards to ensure bench fill has affordable
@@ -396,6 +401,8 @@ def autofill_team_route(team_id: str):
             catcher_defense_strategy=catcher_defense_strategy,
             pts_target=pts_target,
             existing_card_points=existing_card_points,
+            defense_minimums=defense_minimums,
+            existing_defense=PlayerFilterSet.team_defense_totals(roster_rows),
         )
 
         if isinstance(result, tuple):
@@ -431,7 +438,7 @@ def guided_round_route(team_id: str):
             loaded = _load_team_for_draft(db, team_id)
             if loaded is None:
                 return jsonify({'error': 'Team not found or access denied'}), 404
-            team, existing_card_points = loaded
+            team, existing_card_points, _ = loaded
 
             if not team.pts_limit and not pts_target:
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use Guided Draft'}), 400
