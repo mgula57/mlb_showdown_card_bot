@@ -75,13 +75,13 @@ class PlayerFilterSet(BaseModel):
     @staticmethod
     def slot_defense(positions_and_defense: dict | None, roster_position: str | None) -> tuple[PositionSlotParent | None, int]:
         """(infield/outfield group, in-game defense) a card with `positions_and_defense` adds to
-        the team totals when it plays `roster_position` - read at that position, falling back to
-        IF/OF group ratings, as the sim does via `PositionSlot.valid_positions`. The group is None
+        the team totals when it plays `roster_position` - read at that position (including combined
+        keys like '2B/SS'), falling back to IF/OF group ratings, as the sim does via `PositionSlot.valid_positions`. The group is None
         for slots that don't count toward a team defense total (C, DH, bench, pitchers)."""
         position_slot = next((ps for ps in PositionSlot if ps.value == roster_position), None)
         if position_slot is None or position_slot.parent not in _TEAM_DEFENSE_LABELS:
             return None, 0
-        positions = positions_and_defense or {}
+        positions = Position.expand_combined_keys(positions_and_defense)
         rating = next((positions[p.value] for p in position_slot.valid_positions if p.value in positions), 0)
         return position_slot.parent, int(rating) if _FIELDING_VALUE_RE.match(str(rating)) else 0
 
@@ -160,7 +160,7 @@ class PlayerFilterSet(BaseModel):
                 position_keys = Position.fielding_group_values(group) if group is not None else None
                 if group is not None and position_keys is None:
                     continue  # unrecognized group suffix - not a real filter, ignore rather than error
-                positions = card.get('positions_and_defense') or {}
+                positions = Position.expand_combined_keys(card.get('positions_and_defense'))
                 if position_keys is not None:
                     positions = {pos: val for pos, val in positions.items() if pos in position_keys}
                 ratings = [int(v) for v in positions.values() if _FIELDING_VALUE_RE.match(str(v))]
