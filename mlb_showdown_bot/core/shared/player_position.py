@@ -310,6 +310,19 @@ class Position(Enum):
             case _: return None
         return [value for position in members for value in position.all_values]
 
+    @staticmethod
+    def expand_combined_keys(positions_and_defense: dict | None) -> dict:
+        """Copy of a stored `positions_and_defense` map with each combined key (e.g. '2B/SS',
+        built by `ShowdownPlayerCard.calc_positions_and_defense_for_visuals` when two positions
+        share a rating) also listed under each of its parts, so a lookup at '2B' or 'SS' finds it.
+        Existing keys (including 'LF/RF' itself) are kept and never overwritten."""
+        expanded = dict(positions_and_defense or {})
+        for key, value in (positions_and_defense or {}).items():
+            if '/' in str(key):
+                for part in str(key).split('/'):
+                    expanded.setdefault(part, value)
+        return expanded
+
     @property
     def is_pitcher(self) -> bool:
         return self.name in ['SP','RP','CL']

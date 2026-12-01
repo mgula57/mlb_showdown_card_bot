@@ -1252,8 +1252,10 @@ class PostgresDB:
                     position_values = Position.fielding_group_values(group)
                     if position_values is None:
                         continue  # unrecognized group suffix - not a real filter, ignore rather than error
-                    position_filter_sql = sql.SQL("pd.pos = ANY(%s) AND ")
-                    filter_values.append(position_values)
+                    # Also match combined keys (e.g. '2B/SS') by their parts - mirrors
+                    # Position.expand_combined_keys in the Python re-check.
+                    position_filter_sql = sql.SQL("(pd.pos = ANY(%s) OR string_to_array(pd.pos, '/') && %s::text[]) AND ")
+                    filter_values.extend([position_values, position_values])
                 filter_clauses.append(sql.SQL("""
                     EXISTS (
                         SELECT 1 FROM jsonb_each_text(coalesce(positions_and_defense, '{{}}'::jsonb)) AS pd(pos, val)
