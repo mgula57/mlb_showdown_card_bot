@@ -1372,6 +1372,12 @@ class PostgresDB:
                             filter_clauses.append(sql.SQL("is_hof = TRUE"))
                         elif value == ['false']:
                             filter_clauses.append(sql.SQL("is_hof IS NOT TRUE"))
+                    case 'is_two_way_card':
+                        # "No" also keeps rows where the column is empty; both selected filters nothing
+                        if value == ['true']:
+                            filter_clauses.append(sql.SQL("is_two_way_card IS TRUE"))
+                        elif value == ['false']:
+                            filter_clauses.append(sql.SQL(self.SINGLE_ROLE_CARDS_CLAUSE))
                     case 'pro_league':
                         # Use the 'league' field for filtering since 'pro_league_list' is only used for WBC and would be empty for other sources
                         placeholders = sql.SQL(", ").join([sql.Placeholder()] * len(value))

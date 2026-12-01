@@ -286,6 +286,8 @@ export interface FilterSelections {
     positions?: string[];
     /** Batting/throwing handedness (e.g., ["R", "L", "S"]) */
     hand?: string[];
+    /** Two-way cards only (["true"]) or left out (["false"]) */
+    is_two_way_card?: string[];
 
     // Data quality filters
     /** Cards with unusual statistical profiles */
@@ -421,6 +423,7 @@ const FILTER_AVAILABILITY: FilterAvailability = {
     is_multi_team: [CardSource.BOT, CardSource.RELEASE],
     include_small_sample_size: [CardSource.BOT, CardSource.RELEASE],
     image_match_type: [CardSource.BOT],
+    is_two_way_card: [CardSource.BOT],
     
     // Real stats filters - only available for BOT since WOTC cards don't have real stats
     min_pa: [CardSource.BOT, CardSource.RELEASE],
@@ -708,7 +711,7 @@ const FILTER_SECTION_KEYS = {
     sorting: ['sort_by', 'sort_direction'],
     expansion: ['expansion', 'edition'],
     seasons: [...YEAR_FILTER_KEYS, 'organization', 'league', 'team', 'is_multi_team', 'wbc_team', 'pro_league'],
-    positions: ['player_type', 'positions', 'hand'],
+    positions: ['player_type', 'is_two_way_card', 'positions', 'hand'],
     realStats: [...rangeKeys(REAL_RANGE_FILTERS), 'include_small_sample_size', 'awards', 'is_hof'],
     attributes: [...rangeKeys(SHOWDOWN_METADATA_RANGE_FILTERS), ...rangeKeys(SHOWDOWN_FIELDING_RANGE_FILTERS), 'icons'],
     chart: ['is_errata', ...rangeKeys(SHOWDOWN_CHART_RANGE_FILTERS), ...rangeKeys(SHOWDOWN_CHART_VALUES_RANGE_FILTERS), 'is_chart_outlier'],
@@ -1614,10 +1617,10 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         // Shown by the speed toggle next to the sort instead of as a chip
         if (key === 'variable_speed') return undefined;
 
-        if (key === 'is_hof') {
+        if (key === 'is_hof' || key === 'is_two_way_card') {
             const finalValues = value.length === 2 ? ['Yes', 'No'] : value[0] === 'true' ? ['Yes'] : ['No'];
             const finalValue = finalValues.join(',');
-            return { label: 'HOF?', value: finalValue };
+            return { label: key === 'is_hof' ? 'HOF?' : 'Two-Way?', value: finalValue };
         }
 
         // Shown by the edition picker in the search bar instead of as a chip
@@ -2341,6 +2344,20 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                                     disabled={isFilterLocked('player_type')}
                                     isChanged={isChanged('player_type')}
                                 />
+
+                                {includeTwoWayCards && isFilterAvailable('is_two_way_card', source) && (
+                                    <MultiSelect
+                                        label="Two-Way?"
+                                        options={[
+                                            { value: 'true', label: 'Yes' },
+                                            { value: 'false', label: 'No' },
+                                        ]}
+                                        selections={filtersForEditing.is_two_way_card || []}
+                                        onChange={(values) => setFiltersForEditing({ ...filtersForEditing, is_two_way_card: values.length > 0 ? values : undefined })}
+                                        disabled={isFilterLocked('is_two_way_card')}
+                                        isChanged={isChanged('is_two_way_card')}
+                                    />
+                                )}
 
                                 {renderPositionsFilter()}
 
