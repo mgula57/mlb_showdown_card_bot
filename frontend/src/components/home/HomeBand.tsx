@@ -22,12 +22,12 @@ export function HomeBand({ title, icon, meta, link, children }: HomeBandProps) {
     return (
         <div className="rounded-card border border-(--divider) overflow-hidden max-w-7xl mx-auto bg-(--background-secondary)">
             <div className="flex items-center justify-between gap-4 px-4 md:px-6 py-2.5 bg-(--showdown-blue-fill) border-b-2 border-(--showdown-red)">
-                <p className="flex items-center gap-2 text-white min-w-0">
+                <div className="flex items-center gap-2 text-white min-w-0">
                     {icon}
                     <Heading level="section" as="h2" className="whitespace-nowrap" style={{ color: 'white' }}>{title}</Heading>
                     {/* Meta gives way on a phone so the title and the link stay on one line */}
                     {meta && <span className="hidden sm:inline text-xs text-white/70 truncate">{meta}</span>}
-                </p>
+                </div>
                 <Link to={link.to} className="text-xs font-semibold text-white/80 hover:text-white flex items-center gap-1 shrink-0">
                     {link.label} <FaChevronRight className="text-[10px]" />
                 </Link>

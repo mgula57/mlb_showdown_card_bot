@@ -13,6 +13,7 @@ import { CardSource, isValidCardSource } from '../../types/cardSource';
 import { FaRobot, FaHatWizard } from "react-icons/fa6";
 import { FaLayerGroup } from "react-icons/fa";
 import { radixTabTriggerClass } from "../shared/tabStyles";
+import { WhatsNewBanner } from "../shared/WhatsNewBanner";
 
 const TAB_TRIGGER_CLASS = radixTabTriggerClass();
 
@@ -47,6 +48,7 @@ export default function CardExplorer() {
     // CardExplorer Component Layout
     return (
         <Tabs.Root value={tab} onValueChange={handleTabChange}>
+            <WhatsNewBanner screen="cards" />
             {/* Tab Selection */}
             <Tabs.List className="flex px-3 border-b border-(--divider) gap-x-1 py-1 overflow-x-auto scrollbar-hide">
                 <Tabs.Trigger value={CardSource.BOT} className={TAB_TRIGGER_CLASS}>

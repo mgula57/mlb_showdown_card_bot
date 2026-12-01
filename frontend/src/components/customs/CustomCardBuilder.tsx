@@ -39,6 +39,7 @@ import { useSiteSettings, showdownSets } from '../shared/SiteSettingsContext';
 import { hasVariableSpeedSet } from '../../functions/showdownSets';
 import { setSelectOption } from '../shared/SetBadge';
 import { InfoTooltip } from '../shared/InfoTooltip';
+import { WhatsNewBanner } from '../shared/WhatsNewBanner';
 
 // Popovers
 import { ToastMessage, type ToastStatus } from '../shared/ToastMessage';
@@ -1097,6 +1098,8 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         // In larger screens, it will be split into two sections
         <div className='@container'>
 
+            {!embed && <WhatsNewBanner screen="customs" />}
+
             {/* Mobile tab bar — fixed below the app header, hidden on @2xl. Embedded builders have no Gallery tab. */}
             {!embed && (
                 <div className="flex @2xl:hidden fixed top-10 inset-x-0 z-30 px-2 bg-(--background-secondary)">
@@ -1415,7 +1418,6 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                         <FormSection 
                                             title='Image' 
                                             icon={<FaImage />} 
-                                            isNew={true}
                                             isOpenByDefault={sectionStates['Image']}
                                             onToggle={() => toggleSection('Image')}
                                             childrenWhenClosed={sectionWhenClosed('Image')}

@@ -1527,7 +1527,7 @@ class BlockLayout03(SideBySideLayout):
 
 class BlockLayoutClassicExpanded(SideBySideLayout):
     """Classic/Expanded, laid out like 2004/2005: side-by-side photos, then the native translucent box holding a
-    name row (name left, two-way total right) and a self-contained block per side: its command on the left, and
+    name row (name, then the two-way total, with the team logo on the right) and a self-contained block per side: its command on the left, and
     its metadata row (with the side's icons at the right end) over its chart on the right. The charts are scaled
     to fit beside the command. The native footer (style, stats, set/year, bot logo) closes the box.
     Each block is cut from its side's own composed box, so templates, chart colors and dark mode carry over."""
@@ -1542,15 +1542,17 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
     FOOTER_Y = 2040                            # NATIVE FOOTER TOP (STYLE, STATS, SET/YEAR, BOT LOGO)
     # TWO-WAY LAYOUT
     CONTENT_X = 360                            # EACH SIDE'S METADATA AND CHART START HERE, RIGHT OF ITS COMMAND
-    COMMAND_CENTER_X = 245
+    BOX_LEFT_X = 113                           # THE BOX'S VISIBLE LEFT EDGE (PAST ITS SHADOW)
+    ON_BASE_SCALE, CONTROL_SCALE = 1.15, 1.05  # EACH SIDE'S COMMAND, A BIT LARGER THAN NATIVE
     META_CHART_GAP = 14
     BLOCK_GAP = 34                             # BETWEEN THE HITTER'S BLOCK AND THE PITCHER'S
     FOOTER_GAP = 6                             # BETWEEN THE PITCHER'S CHART AND THE FOOTER
     NAME_ROW_HEIGHT = 120
     NAME_ROW_TOP_GAP = 40                      # BETWEEN THE BOX'S TOP EDGE AND THE NAME ROW
-    LOGO_GAP = 20                              # KEPT BETWEEN THE LOGOS AND THE NAME / TOTAL UNDER THEM
+    NAME_ROW_RAISE = 10                        # THE NAME AND TOTAL SIT THIS FAR ABOVE THE ROW'S MIDDLE, EVENING THE SPACE ABOVE AND BELOW
+    LOGO_GAP = 20                              # KEPT BETWEEN THE TOTAL PLATE AND THE LOGOS RIGHT OF IT
     ICON_SIZE, ICON_SPACING = 75, 12           # EACH SIDE'S ICONS, RIGHT ALIGNED ON ITS METADATA ROW
-    # TWO-WAY TOTAL PLATE (THE NATIVE PTS BOX'S HEIGHT AND CORNER), RIGHT ALIGNED WITH THE CHARTS
+    # TWO-WAY TOTAL PLATE (THE NATIVE PTS BOX'S HEIGHT AND CORNER), RIGHT AFTER THE NAME
     TOTAL_GAP = 30                             # KEPT BETWEEN THE NAME AND THE TOTAL PLATE
     TOTAL_PLATE_HEIGHT, TOTAL_PLATE_RADIUS, TOTAL_PLATE_PADDING = 83, 16, 22
     TOTAL_LABEL_SIZE, TOTAL_POINTS_SIZE, TOTAL_LABEL_GAP = 40, 57, 12
@@ -1559,9 +1561,9 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
     def render(self) -> Image.Image:
         card_image = self._photos()
         card_image.alpha_composite(self._box())
-        name_row = self._name_row()
-        card_image.alpha_composite(name_row)
-        card_image.alpha_composite(self._logos(clear_of=name_row))  # OVER THE BOX, LIKE A REGULAR CARD
+        logos = self._logos()
+        card_image.alpha_composite(self._name_row(right_x=self._name_row_right_x(logos)))
+        card_image.alpha_composite(logos)  # OVER THE BOX, LIKE A REGULAR CARD
         card_image.alpha_composite(self._footer())
         return card_image
 
@@ -1629,8 +1631,8 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
             canvas.paste(side_box.crop(self.META), (self.META[0], top))
             canvas.paste(self.scaled(side_box.crop(self.CHART), self.chart_scale), (self.CONTENT_X, top + meta_height + self.META_CHART_GAP))
             command = card._command_image()
-            command = command.crop(command.getbbox())
-            canvas.alpha_composite(command, (self.COMMAND_CENTER_X - command.width // 2, round(top + (self.block_height - command.height) / 2)))
+            command = self.scaled(command.crop(command.getbbox()), self.ON_BASE_SCALE if card is self.hitter else self.CONTROL_SCALE)
+            canvas.alpha_composite(command, (round((self.BOX_LEFT_X + self.CONTENT_X - command.width) / 2), round(top + (self.block_height - command.height) / 2)))
             canvas.alpha_composite(self._icons(card, top + meta_height / 2))
         return canvas
 
@@ -1647,9 +1649,17 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
 
     # ---------- NAME ROW ----------
 
-    def _name_row(self) -> Image.Image:
-        """The hitter's name (its icons moved to the side blocks) at the charts' left edge, and the two-way total
-        on a black plate (white in dark mode) right aligned with the charts. A long name shrinks to end before it."""
+    def _name_row_right_x(self, logos: Image.Image) -> int:
+        """Where the name row has to end: before the logos when they reach down into it, else the charts' right edge."""
+        logos_bbox = logos.getbbox()
+        if logos_bbox is None or logos_bbox[3] <= self.name_row_top:
+            return self.CHART[2]
+        return logos_bbox[0] - self.LOGO_GAP
+
+    def _name_row(self, right_x: int) -> Image.Image:
+        """The hitter's name (its icons moved to the side blocks) at the charts' left edge, followed by the two-way
+        total on a black plate (white in dark mode), leaving the right side to the team logo. A long name shrinks
+        so the plate still ends by `right_x`."""
         original_icons = self.hitter.icons
         self.hitter.icons = []
         try:
@@ -1659,25 +1669,37 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
         name_xy = self.bordered_xy(self.hitter, self.hitter.set.template_component_paste_coordinates(TemplateImageComponent.PLAYER_NAME))
         name = self.layer(name_text, name_xy, name_color)
         name_bbox = name.getbbox()
-        middle_y = self.name_row_top + self.NAME_ROW_HEIGHT / 2
+        middle_y = self.name_row_top + self.NAME_ROW_HEIGHT / 2 - self.NAME_ROW_RAISE
+        canvas = self.blank()
         if name_bbox is None:
-            return self._total_plate(self.blank(), middle_y)
+            self._total_plate(canvas, self.CHART[0], middle_y)
+            return canvas
         name = self.shifted(name, self.CHART[0] - name_bbox[0], round(middle_y - (name_bbox[1] + name_bbox[3]) / 2))
-        canvas = self._total_plate(self.blank(), middle_y)
         name_bbox = name.getbbox()
-        max_right_x = canvas.getbbox()[0] - self.TOTAL_GAP
+        max_right_x = right_x - self.total_plate_width - self.TOTAL_GAP
         if name_bbox[2] > max_right_x:
             name = self.scaled_about(name, (name_bbox[0], middle_y), (max_right_x - name_bbox[0]) / (name_bbox[2] - name_bbox[0]))
+            name_bbox = name.getbbox()
         canvas.alpha_composite(name)
+        self._total_plate(canvas, name_bbox[2] + self.TOTAL_GAP, middle_y)
         return canvas
 
-    def _total_plate(self, canvas: Image.Image, middle_y: float) -> Image.Image:
-        """'TWO-WAY <total> PT.' on a plate the native PTS box's height, ending at the charts' right edge."""
-        label, points = 'TWO-WAY', f'{self.total_points_text} PT.'
-        label_font, points_font = self.font(self.META_FONT, self.TOTAL_LABEL_SIZE), self.font(self.META_FONT, self.TOTAL_POINTS_SIZE)
-        width = 2 * self.TOTAL_PLATE_PADDING + label_font.getlength(label) + self.TOTAL_LABEL_GAP + points_font.getlength(points)
-        x1 = self.CHART[2]
-        x0, top_y = x1 - width, middle_y - self.TOTAL_PLATE_HEIGHT / 2
+    def _total_fonts(self) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
+        return self.font(self.META_FONT, self.TOTAL_LABEL_SIZE), self.font(self.META_FONT, self.TOTAL_POINTS_SIZE)
+
+    @property
+    def total_plate_labels(self) -> tuple[str, str]:
+        return 'TWO-WAY', f'{self.total_points_text} PT.'
+
+    @property
+    def total_plate_width(self) -> int:
+        (label, points), (label_font, points_font) = self.total_plate_labels, self._total_fonts()
+        return round(2 * self.TOTAL_PLATE_PADDING + label_font.getlength(label) + self.TOTAL_LABEL_GAP + points_font.getlength(points))
+
+    def _total_plate(self, canvas: Image.Image, x0: float, middle_y: float) -> None:
+        """'TWO-WAY <total> PT.' on a plate the native PTS box's height, starting at `x0`."""
+        (label, points), (label_font, points_font) = self.total_plate_labels, self._total_fonts()
+        x1, top_y = x0 + self.total_plate_width, middle_y - self.TOTAL_PLATE_HEIGHT / 2
         is_dark_mode = self.hitter.image.is_dark_mode
         plate_color, text_color = (colors.WHITE, colors.BLACK) if is_dark_mode else (colors.BLACK, colors.WHITE)
         label_color = (90, 90, 90) if is_dark_mode else self.SILVER
@@ -1687,7 +1709,6 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
         text_x = x0 + self.TOTAL_PLATE_PADDING
         draw.text((text_x, baseline_y), label, font=label_font, fill=label_color, anchor='ls')
         draw.text((text_x + label_font.getlength(label) + self.TOTAL_LABEL_GAP, baseline_y), points, font=points_font, fill=text_color, anchor='ls')
-        return canvas
 
     @staticmethod
     def cap_height(font: ImageFont.FreeTypeFont) -> int:
@@ -1695,9 +1716,9 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
 
     # ---------- LOGOS ----------
 
-    def _logos(self, clear_of: Image.Image) -> Image.Image:
+    def _logos(self) -> Image.Image:
         """The team logo and edition logo (Super Season, Rookie Season, ...) from their native spots, raised with
-        the box's top edge, and further when they'd sit on the name or total (`clear_of`) under them."""
+        the box's top edge. The name row ends before them."""
         canvas = self.blank()
         if not self.hitter.image.hide_team_logo:
             logo, logo_xy = self.hitter._team_logo_image()
@@ -1705,12 +1726,7 @@ class BlockLayoutClassicExpanded(SideBySideLayout):
         canvas = self.hitter._add_additional_logo(image=canvas)
         if canvas.getbbox() is None:
             return canvas
-        canvas = self.shifted(canvas, 0, self.box_edge_y - (self.CAP[0] + self.CAP_EDGE_DY))
-        logos_bbox = canvas.getbbox()
-        under = clear_of.crop((logos_bbox[0], 0, logos_bbox[2], self.height)).getbbox()
-        if under is None:
-            return canvas
-        return self.shifted(canvas, 0, min(0, under[1] - self.LOGO_GAP - logos_bbox[3]))
+        return self.shifted(canvas, 0, self.box_edge_y - (self.CAP[0] + self.CAP_EDGE_DY))
 
     # ---------- FOOTER ----------
 

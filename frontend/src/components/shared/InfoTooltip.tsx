@@ -81,7 +81,8 @@ export function InfoTooltip({ text, className = '', iconSize = 'text-[11px]', op
             <button
                 ref={buttonRef}
                 type="button"
-                onClick={() => setOpen(o => !o)}
+                // Don't also trigger a clickable parent (e.g. the FormEnabler it labels)
+                onClick={(e) => { e.stopPropagation(); setOpen(o => !o); }}
                 aria-label="More info"
                 aria-expanded={open}
                 className="cursor-pointer flex items-center text-(--text-tertiary) hover:text-(--text-primary) transition-colors"

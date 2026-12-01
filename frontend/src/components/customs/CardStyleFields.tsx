@@ -22,14 +22,6 @@ import {
 } from './cardStyle';
 
 import { Eyebrow } from '../shared/Eyebrow';
-import { NewBadge } from '../shared/NewBadge';
-
-/** Parallels added recently enough to flag in the dropdown menu */
-const NEW_PARALLELS = new Set(['BREAKOUT', 'BOOSTER']);
-
-const parallelOptionsWithBadges = imageParallelOptions.map(option =>
-    NEW_PARALLELS.has(option.value) ? { ...option, trailing: <NewBadge /> } : option
-);
 
 // ----------------------------------
 // MARK: - Fields
@@ -109,7 +101,7 @@ export function SetStyleFields({ values, onChange, defaults, afterEdition, showS
             <FormEnabler
                 label={
                     <span className="inline-flex items-center gap-1.5">
-                        Hide Date Text <NewBadge />
+                        Hide Date Text
                         <InfoTooltip text="Removes the banner that normally shows the split or date range used for this card's stats (e.g. 'First Half' or '2023-05-01 to 2023-10-01'). Only available with a Trading Deadline/Pennant Run expansion or an All-Star Game/Postseason edition, since those already communicate the card's context without it." />
                     </span>
                 }
@@ -130,10 +122,10 @@ export function ParallelDropdown({ value, onChange, className = '', isChanged, e
     /** Parallel values to leave out of the menu (e.g. ones a two-way card can't use) */
     excluded?: string[];
 }) {
-    const options = excluded.length ? parallelOptionsWithBadges.filter(option => !excluded.includes(option.value)) : parallelOptionsWithBadges;
+    const options = excluded.length ? imageParallelOptions.filter(option => !excluded.includes(option.value)) : imageParallelOptions;
     return (
         <FormDropdown
-            label={<span className="inline-flex items-center gap-1.5">Image Parallel <NewBadge /></span>}
+            label="Image Parallel"
             className={className}
             options={options}
             selectedOption={value}

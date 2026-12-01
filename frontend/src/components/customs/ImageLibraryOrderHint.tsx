@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaGoogleDrive, FaRobot } from 'react-icons/fa';
 import { IMAGE_LIBRARIES_PATH, useImageLibraries } from '../account/useImageLibraries';
-import { NewBadge } from '../shared/NewBadge';
 import ImageLibraryName from '../account/ImageLibraryName';
 import { LoginModal } from '../auth/LoginModal';
 
@@ -27,7 +26,6 @@ export const ImageLibraryOrderHint: React.FC<{ className?: string }> = ({ classN
                 >
                     <FaGoogleDrive className="shrink-0" />
                     Sign in to link your Google Drive
-                    <NewBadge />
                 </button>
                 {isLoginOpen && <LoginModal onClose={() => setIsLoginOpen(false)} />}
             </>
@@ -49,7 +47,6 @@ export const ImageLibraryOrderHint: React.FC<{ className?: string }> = ({ classN
             <Link to={IMAGE_LIBRARIES_PATH} className={`flex items-center gap-1.5 text-xs ${linkClass} ${className}`}>
                 <FaGoogleDrive className="shrink-0" />
                 Use your own images from Google Drive
-                <NewBadge />
             </Link>
         );
     }
@@ -57,7 +54,7 @@ export const ImageLibraryOrderHint: React.FC<{ className?: string }> = ({ classN
     return (
         <div className={`text-xs ${className}`}>
             <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="flex items-center gap-1.5 text-(--text-tertiary)">Image search order <NewBadge /></span>
+                <span className="text-(--text-tertiary)">Image search order</span>
                 <Link to={IMAGE_LIBRARIES_PATH} className={linkClass}>Manage</Link>
             </div>
             <ol className="space-y-0.5">
