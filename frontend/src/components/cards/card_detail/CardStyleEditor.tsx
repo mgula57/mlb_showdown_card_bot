@@ -183,7 +183,7 @@ export function CardStyleEditor({ style: initialStyle, defaults, onSave, revertT
                         {error}
                     </div>
                 )}
-                <CardStyleSections values={style} onChange={updateStyle} defaults={defaults} isOpenByDefault={isDesktop} showSetYear={showSetYear} />
+                <CardStyleSections values={style} onChange={updateStyle} defaults={defaults} showdownSets={[card?.set]} isOpenByDefault={isDesktop} showSetYear={showSetYear} />
                 {showChart && card && (
                     <FormSection
                         title='Chart'

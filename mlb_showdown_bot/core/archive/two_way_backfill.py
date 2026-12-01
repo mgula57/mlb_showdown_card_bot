@@ -1,0 +1,383 @@
+import json
+import shlex
+from dataclasses import dataclass, field
+from enum import Enum
+from time import sleep
+from typing import Optional
+
+from ..database.postgres_db import PostgresDB
+from ..card.showdown_player_card import PlayerType
+from .player_stats import PlayerStats
+from .two_way_seasons import TwoWaySeasons
+
+
+class TwoWayBackfillAction(Enum):
+    """What a two-way season needs before its archive rows can be paired into a two-way card."""
+
+    ADD_PITCHER = "add_pitcher"  # HITTER ROW ONLY: SCRAPE + INSERT THE `-(pitcher)` ROW
+    SPLIT = "split"              # PITCHER ROW ONLY (UNSUFFIXED ID): MOVE IT TO `-(pitcher)`, SCRAPE + WRITE A HITTER ROW
+    FIX_STATS = "fix_stats"      # BOTH ROWS EXIST, BUT ONE HOLDS THE OTHER SIDE'S STATS: RESCRAPE THAT SIDE
+    FLAG = "flag"                # BOTH ROWS EXIST: SET is_two_way ON BOTH
+    DONE = "done"                # BOTH ROWS EXIST AND ARE FLAGGED
+    SKIP = "skip"                # NOTHING TO PAIR (EX: NO ARCHIVE ROW, OR NO GAMES IN THE OTHER ROLE)
+
+    @property
+    def is_pending(self) -> bool:
+        return self not in (TwoWayBackfillAction.DONE, TwoWayBackfillAction.SKIP)
+
+
+@dataclass
+class TwoWaySeasonPlan:
+    """One `TwoWaySeasons` entry and what the backfill will do to it."""
+    bref_id: str
+    year: int
+    name: Optional[str]
+    action: TwoWayBackfillAction
+    reason: str = ""
+    # A ROW SCRAPED WITHOUT A TYPE OVERRIDE HOLDS WHICHEVER SIDE BREF GUESSED FROM GAMES PLAYED, NOT ITS OWN
+    rescrape_hitter: bool = False   # THE HITTER ROW HOLDS PITCHING STATS
+    rescrape_pitcher: bool = False  # THE PITCHER ROW (OR THE ROW A SPLIT MOVES THERE) HOLDS HITTING STATS
+
+    @property
+    def hitter_id(self) -> str:
+        return f"{self.year}-{self.bref_id}"
+
+    @property
+    def pitcher_id(self) -> str:
+        return f"{self.hitter_id}-(pitcher)"
+
+    @property
+    def label(self) -> str:
+        return f"{self.name or self.bref_id} {self.year}"
+
+    @property
+    def scrape_count(self) -> int:
+        return int(self.action in (TwoWayBackfillAction.ADD_PITCHER, TwoWayBackfillAction.SPLIT)) + int(self.rescrape_hitter) + int(self.rescrape_pitcher)
+
+    @property
+    def fix_label(self) -> str:
+        fixes = [side for side, needed in (('hitter', self.rescrape_hitter), ('pitcher', self.rescrape_pitcher)) if needed]
+        return f" (rescrape {' + '.join(fixes)})" if fixes else ""
+
+
+@dataclass
+class TwoWayBackfillResult:
+    """Running tally for a backfill run."""
+    plans: list[TwoWaySeasonPlan] = field(default_factory=list)
+    pitcher_rows_added: int = 0
+    seasons_split: int = 0
+    hitter_rows_fixed: int = 0
+    pitcher_rows_fixed: int = 0
+    seasons_flagged: int = 0
+    failed: int = 0
+    requests: int = 0
+    aborted_reason: Optional[str] = None
+    failed_ids: list[str] = field(default_factory=list)
+
+    @property
+    def rebuild_plans(self) -> list[TwoWaySeasonPlan]:
+        """Every season that now has both rows. Includes seasons that were already done, since some never got
+        two-way cards (ex: the old pitcher-card skip for Mercer, Sudhoff, Dunn and Howell)."""
+        return [plan for plan in self.plans if plan.action != TwoWayBackfillAction.SKIP and plan.hitter_id not in self.failed_ids]
+
+    def count(self, action: TwoWayBackfillAction) -> int:
+        return sum(1 for plan in self.plans if plan.action == action)
+
+
+class TwoWaySeasonBackfill:
+    """Gives every `TwoWaySeasons` entry its two archive rows: a hitter row (`{year}-{bref_id}`) and a pitcher row
+    (`{year}-{bref_id}-(pitcher)`), both with `is_two_way` set. Card builds then pair them into a two-way card.
+
+    A season archived before it was tagged has only one row, because the player list keeps a player as a hitter
+    or a pitcher, not both. And a row scraped without a type override holds whichever side Baseball Reference
+    guessed from games played: a hitter row holds pitching stats when the player pitched more games than he
+    fielded (ex: Win Mercer), and a pitcher row holds hitting stats the other way around (ex: Leon Day 1943).
+    Those sides are rescraped with the override.
+
+      - Hitter row only: the pitching side is scraped from Baseball Reference and inserted.
+      - Pitcher row only (ex: Bullet Rogan 1924): that row holds the unsuffixed id the hitter row needs. Its stats
+        are kept and moved to the `-(pitcher)` id, and the hitting side is scraped into the unsuffixed id.
+        Its old single-role cards share that id, so the next card build overwrites them with the hitter cards.
+
+    Each season is written in one statement only after its scrape succeeds, so a stopped run leaves no half-built
+    seasons. Rerun the same command to pick up where it left off.
+
+    Notes:
+      - 2026+ seasons come from the MLB API and aren't in `TwoWaySeasons`.
+      - Rows aren't removed for seasons that are no longer tagged.
+    """
+
+    MAX_RATE_LIMIT_RETRIES = 3
+    RATE_LIMIT_BACKOFF_SECONDS = 90.0
+    MAX_CONSECUTIVE_FAILURES = 5
+
+    # COLUMNS A NEW SIDE COPIES FROM THE SEASON'S EXISTING ROW (SAME PLAYER, SAME SEASON)
+    SHARED_COLUMNS = [
+        'year', 'bref_id', 'historical_date', 'name', 'mlb_id',
+        'lg_id', 'team_id', 'team_id_list', 'team_games_played_dict', 'team_override',
+    ]
+
+    def __init__(self, db: PostgresDB, delay: float = 10.0) -> None:
+        self.db = db
+        self.delay = delay
+
+# ------------------------------------------------------------------------
+# PLAN
+# ------------------------------------------------------------------------
+
+    def plan(self, player_ids: list[str] = None) -> list[TwoWaySeasonPlan]:
+        """What each tagged season needs, read from the archive."""
+        seasons = [(bref_id, year) for bref_id, year in TwoWaySeasons.all() if not player_ids or bref_id in player_ids]
+        ids = [f"{year}-{bref_id}" for bref_id, year in seasons]
+        rows = self.db.execute_query(
+            query="""
+                SELECT id, name, player_type, is_two_way, stats->'positions' AS positions, stats->>'type' AS stats_type
+                FROM player_season_stats
+                WHERE historical_date IS NULL AND (id = ANY(%s) OR id = ANY(%s))
+            """,
+            filter_values=(ids, [f"{row_id}-(pitcher)" for row_id in ids]),
+        )
+        rows_by_id = {row['id']: row for row in rows}
+        plans = [self._plan_season(bref_id, year, rows_by_id) for bref_id, year in seasons]
+        return sorted(plans, key=lambda plan: (plan.year, plan.bref_id))
+
+    @staticmethod
+    def _plan_season(bref_id: str, year: int, rows_by_id: dict[str, dict]) -> TwoWaySeasonPlan:
+        plan = TwoWaySeasonPlan(bref_id=bref_id, year=year, name=None, action=TwoWayBackfillAction.SKIP)
+        base_row, pitcher_row = rows_by_id.get(plan.hitter_id), rows_by_id.get(plan.pitcher_id)
+        plan.name = (base_row or pitcher_row or {}).get('name')
+
+        if base_row is None:
+            plan.reason = "no archive row"
+            return plan
+
+        positions: dict = base_row.get('positions') or {}
+        pitching_games = (positions.get('P') or {}).get('g') or 0
+        fielding_games = sum((data or {}).get('g') or 0 for position, data in positions.items() if position not in ('P', 'OF'))
+        is_hitter_row = base_row['player_type'] == PlayerType.HITTER.name
+        holds = lambda row, player_type: str((row or {}).get('stats_type') or '').upper() == player_type.name
+        plan.rescrape_hitter = is_hitter_row and not holds(base_row, PlayerType.HITTER)
+        pitching_row = pitcher_row if pitcher_row is not None else (None if is_hitter_row else base_row)
+        plan.rescrape_pitcher = pitching_row is not None and not holds(pitching_row, PlayerType.PITCHER)
+
+        if pitcher_row is not None:
+            if not is_hitter_row:
+                plan.reason = "unsuffixed row is a pitcher's, but a (pitcher) row exists too"
+            elif plan.rescrape_hitter or plan.rescrape_pitcher:
+                plan.action = TwoWayBackfillAction.FIX_STATS
+            elif base_row['is_two_way'] and pitcher_row['is_two_way']:
+                plan.action = TwoWayBackfillAction.DONE
+            else:
+                plan.action = TwoWayBackfillAction.FLAG
+            return plan
+
+        if is_hitter_row:
+            plan.action, plan.reason = (TwoWayBackfillAction.ADD_PITCHER, "") if pitching_games > 0 else (TwoWayBackfillAction.SKIP, "no pitching games")
+            plan.rescrape_hitter = plan.rescrape_hitter and plan.action == TwoWayBackfillAction.ADD_PITCHER
+        else:
+            plan.action, plan.reason = (TwoWayBackfillAction.SPLIT, "") if fielding_games > 0 else (TwoWayBackfillAction.SKIP, "no games in the field")
+            plan.rescrape_pitcher = plan.rescrape_pitcher and plan.action == TwoWayBackfillAction.SPLIT
+        return plan
+
+# ------------------------------------------------------------------------
+# RUN
+# ------------------------------------------------------------------------
+
+    def run(self, player_ids: list[str] = None, limit: Optional[int] = None, dry_run: bool = False) -> TwoWayBackfillResult:
+        """Backfill every tagged season that still needs it.
+
+        Args:
+            player_ids: Restrict to these bref ids.
+            limit: Max seasons to write (scraped or flagged).
+            dry_run: Plan only, without scraping or writing.
+        """
+        result = TwoWayBackfillResult(plans=self.plan(player_ids))
+        todo = [plan for plan in result.plans if plan.action.is_pending]
+        if limit:
+            todo = todo[:limit]
+            result.plans = [plan for plan in result.plans if not plan.action.is_pending or plan in todo]
+        if dry_run or not todo:
+            return result
+
+        scrapes_left = sum(plan.scrape_count for plan in todo)
+        consecutive_failures = 0
+        for index, plan in enumerate(todo, start=1):
+            print(f"  {index}/{len(todo)}: {plan.label:<30} {(plan.action.value + plan.fix_label):<36} ({self._remaining_label(scrapes_left)})")
+            scrapes_left -= plan.scrape_count
+            try:
+                # SCRAPE EVERYTHING FIRST SO A FAILED SCRAPE WRITES NOTHING
+                needs_hitter = plan.rescrape_hitter or plan.action == TwoWayBackfillAction.SPLIT
+                needs_pitcher = plan.rescrape_pitcher or plan.action == TwoWayBackfillAction.ADD_PITCHER
+                hitter_stats = self._scrape_side(plan, PlayerType.HITTER, result) if needs_hitter else None
+                pitcher_stats = self._scrape_side(plan, PlayerType.PITCHER, result) if needs_pitcher else None
+                match plan.action:
+                    case TwoWayBackfillAction.FLAG | TwoWayBackfillAction.FIX_STATS:
+                        self._flag(plan, hitter_stats, pitcher_stats)
+                        result.seasons_flagged += 1
+                    case TwoWayBackfillAction.ADD_PITCHER:
+                        self._add_pitcher(plan, pitcher_stats, hitter_stats)
+                        result.pitcher_rows_added += 1
+                    case TwoWayBackfillAction.SPLIT:
+                        self._split(plan, hitter_stats)
+                        if pitcher_stats:
+                            # A SEPARATE STATEMENT: IF IT FAILS, A RERUN PLANS THIS SEASON AS fix_stats
+                            self._flag(plan, pitcher_stats=pitcher_stats)
+                        result.seasons_split += 1
+                result.hitter_rows_fixed += int(plan.rescrape_hitter)
+                result.pitcher_rows_fixed += int(plan.rescrape_pitcher)
+            except Exception as error:
+                print(f"    ✗ {type(error).__name__}: {error}")
+                result.failed += 1
+                result.failed_ids.append(plan.hitter_id)
+                consecutive_failures = consecutive_failures + 1 if isinstance(error, TimeoutError) else 0
+                if consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES:
+                    result.aborted_reason = f"{consecutive_failures} consecutive rate-limit/gateway failures. Rerun later; finished seasons are saved."
+                    break
+                continue
+            consecutive_failures = 0
+
+        return result
+
+    def _scrape_side(self, plan: TwoWaySeasonPlan, player_type: PlayerType, result: TwoWayBackfillResult) -> dict:
+        """Full Baseball Reference stats for one side of the season, checked to be that side."""
+        side = PlayerStats(year=plan.year, type=player_type, data={'bref_id': plan.bref_id, 'name': plan.name})
+        for attempt in range(self.MAX_RATE_LIMIT_RETRIES + 1):
+            try:
+                result.requests += 1
+                side.scrape_stats_data()
+                sleep(self.delay)
+                break
+            except TimeoutError as error:
+                if attempt >= self.MAX_RATE_LIMIT_RETRIES or '429' not in str(error):
+                    raise
+                wait = self.RATE_LIMIT_BACKOFF_SECONDS * (attempt + 1)
+                print(f"    rate limited, waiting {wait:.0f}s (retry {attempt + 1}/{self.MAX_RATE_LIMIT_RETRIES})")
+                sleep(wait)
+
+        stats = side.stats or {}
+        scraped_type = str(stats.get('type') or '').upper()
+        if scraped_type != player_type.name:
+            raise ValueError(f"expected {player_type.value} stats, got '{stats.get('type')}'")
+        return stats
+
+# ------------------------------------------------------------------------
+# DB
+# ------------------------------------------------------------------------
+
+    @classmethod
+    def _side_columns(cls, player_type: PlayerType, stats: dict) -> dict:
+        """Filter columns for a freshly scraped side, matching what the player list stores for that type."""
+        positions: dict = stats.get('positions') or {}
+        is_pitcher = player_type == PlayerType.PITCHER
+        fielding_positions = sorted(
+            [position for position, data in positions.items() if position not in ('P', 'OF') and ((data or {}).get('g') or 0) > 0],
+            key=lambda position: -((positions[position] or {}).get('g') or 0),
+        )
+        return {
+            'player_type': player_type.name,
+            'player_type_override': '(pitcher)' if is_pitcher else None,
+            'primary_positions': ['P'] if is_pitcher else fielding_positions,
+            'secondary_positions': [],
+            'g': cls._number(stats.get('G'), int),
+            'gs': cls._number(stats.get('GS'), int) if is_pitcher else 0,
+            'pa': None if is_pitcher else cls._number(stats.get('PA'), int),
+            'ip': cls._number(stats.get('IP'), float) if is_pitcher else None,
+            'war': cls._number(stats.get('bWAR'), float),
+            'stats': json.dumps(stats),
+        }
+
+    # FLAGS THE HITTER ROW, AND REPLACES ITS STATS WHEN A RESCRAPE WAS NEEDED
+    HITTER_ROW_UPDATE = """
+        UPDATE player_season_stats
+        SET is_two_way = TRUE, modified_date = NOW(),
+            stats = COALESCE(%(hitter_stats)s::jsonb, stats),
+            stats_modified_date = CASE WHEN %(hitter_stats)s IS NULL THEN stats_modified_date ELSE NOW() END
+        WHERE id = %(hitter_id)s AND historical_date IS NULL
+    """
+
+    def _flag(self, plan: TwoWaySeasonPlan, hitter_stats: Optional[dict] = None, pitcher_stats: Optional[dict] = None) -> None:
+        """Flag both rows, rewriting either row's stats if they were rescraped."""
+        with self.db.connection.cursor() as cursor:
+            cursor.execute(f"""
+                WITH hitter AS ({self.HITTER_ROW_UPDATE} RETURNING 1)
+                UPDATE player_season_stats
+                SET is_two_way = TRUE, modified_date = NOW(),
+                    stats = COALESCE(%(pitcher_stats)s::jsonb, stats),
+                    stats_modified_date = CASE WHEN %(pitcher_stats)s IS NULL THEN stats_modified_date ELSE NOW() END
+                WHERE id = %(pitcher_id)s AND historical_date IS NULL
+            """, {**self._hitter_params(plan, hitter_stats), 'pitcher_stats': json.dumps(pitcher_stats) if pitcher_stats else None})
+
+    def _add_pitcher(self, plan: TwoWaySeasonPlan, stats: dict, hitter_stats: Optional[dict] = None) -> None:
+        """Insert the pitcher row (copying the hitter row's season fields) and flag the hitter row, in one statement."""
+        new_columns = self._side_columns(PlayerType.PITCHER, stats)
+        shared = ', '.join(self.SHARED_COLUMNS)
+        new_names = ', '.join(new_columns)
+        new_values = ', '.join(f'%({name})s' for name in new_columns)
+        with self.db.connection.cursor() as cursor:
+            cursor.execute(f"""
+                WITH inserted AS (
+                    INSERT INTO player_season_stats (id, {shared}, {new_names}, is_two_way, created_date, modified_date, stats_modified_date)
+                    SELECT %(pitcher_id)s, {shared}, {new_values}, TRUE, NOW(), NOW(), NOW()
+                    FROM player_season_stats
+                    WHERE id = %(hitter_id)s AND historical_date IS NULL
+                    RETURNING 1
+                )
+                {self.HITTER_ROW_UPDATE} AND EXISTS (SELECT 1 FROM inserted)
+            """, {**new_columns, **self._hitter_params(plan, hitter_stats)})
+            if cursor.rowcount != 1:
+                raise RuntimeError(f"{plan.pitcher_id} was not inserted")
+
+    def _split(self, plan: TwoWaySeasonPlan, hitter_stats: dict) -> None:
+        """Copy the pitcher row to the `-(pitcher)` id, then turn the unsuffixed row into the hitter row, in one statement."""
+        new_columns = self._side_columns(PlayerType.HITTER, hitter_stats)
+        shared = ', '.join(self.SHARED_COLUMNS)
+        moved = ', '.join(['player_type', 'primary_positions', 'secondary_positions', 'g', 'gs', 'pa', 'ip', 'war', 'stats', 'created_date', 'stats_modified_date'])
+        assignments = ', '.join(f'{name} = %({name})s' for name in new_columns)
+        with self.db.connection.cursor() as cursor:
+            cursor.execute(f"""
+                WITH moved AS (
+                    INSERT INTO player_season_stats (id, {shared}, {moved}, player_type_override, is_two_way, modified_date)
+                    SELECT %(pitcher_id)s, {shared}, {moved}, '(pitcher)', TRUE, NOW()
+                    FROM player_season_stats
+                    WHERE id = %(hitter_id)s AND historical_date IS NULL AND player_type = 'PITCHER'
+                    RETURNING 1
+                )
+                UPDATE player_season_stats
+                SET {assignments}, is_two_way = TRUE, modified_date = NOW(), stats_modified_date = NOW()
+                WHERE id = %(hitter_id)s AND historical_date IS NULL AND EXISTS (SELECT 1 FROM moved)
+            """, {**new_columns, 'hitter_id': plan.hitter_id, 'pitcher_id': plan.pitcher_id})
+            if cursor.rowcount != 1:
+                raise RuntimeError(f"{plan.hitter_id} was not split")
+
+# ------------------------------------------------------------------------
+# HELPERS
+# ------------------------------------------------------------------------
+
+    @staticmethod
+    def _hitter_params(plan: TwoWaySeasonPlan, hitter_stats: Optional[dict]) -> dict:
+        return {
+            'hitter_id': plan.hitter_id,
+            'pitcher_id': plan.pitcher_id,
+            'hitter_stats': json.dumps(hitter_stats) if hitter_stats else None,
+        }
+
+    @staticmethod
+    def _number(value, cast: type):
+        """BREF stats are sometimes strings (ex: bWAR '2.6'); blanks become None."""
+        try:
+            return cast(float(value)) if value not in (None, '') else None
+        except (TypeError, ValueError):
+            return None
+
+    def _remaining_label(self, scrapes_left: int) -> str:
+        minutes = round(scrapes_left * (self.delay + 3.0) / 60.0, 1)
+        return f"~{minutes} MINS LEFT" if minutes < 120 else f"~{round(minutes / 60.0, 1)} HOURS LEFT"
+
+    @staticmethod
+    def card_rebuild_command(plans: list[TwoWaySeasonPlan], env: str) -> Optional[str]:
+        """The `database run` command that rebuilds cards for the given seasons' players."""
+        if not plans:
+            return None
+        years = '+'.join(str(year) for year in sorted({plan.year for plan in plans}))
+        ids = ','.join(sorted({plan.bref_id for plan in plans}))
+        return f"showdown_bot database run -e {env} -y {shlex.quote(years)} -pil {shlex.quote(ids)} -cards -pg -exp"

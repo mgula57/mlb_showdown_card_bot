@@ -26,6 +26,7 @@ from typing import Any, ClassVar, Optional, Union
 
 # INTERNAL
 from ..shared.team import Team
+from ..shared.color import TEMPLATE_COLOR_FALLBACKS_04_05
 from ..shared.icon import Icon
 from ..shared.player_position import PositionSlot, PositionSlotParent
 from ..shared.nationality import Nationality, WBCTeam
@@ -4046,9 +4047,10 @@ class ShowdownPlayerCard(BaseModel):
             # 04/05 HAS MORE TEMPLATE OPTIONS
             edition_extension = ''
             default_template_color = self.player_type.template_color_04_05
-            team_color_name = self.team.color_name(year=self.median_year, is_secondary=self.image.parallel_uses_secondary_color, is_showdown_bot_set=self.set.is_showdown_bot)
-            if self.image.special_edition == SpecialEdition.WBC and self.wbc_team:
-                team_color_name = self.wbc_team.color_name(is_secondary=self.image.parallel_uses_secondary_color)
+            parallel_team_color = self._team_template_color_04_05(is_secondary=self.image.parallel_uses_secondary_color)
+            chart_team_color = None
+            if self.image.is_team_colored_chart and not self.image.hide_team_logo:
+                chart_team_color = self._team_template_color_04_05(is_secondary=self.image.use_secondary_color)
 
             if self.image.edition.template_color_0405:
                 edition_extension = f'-{self.image.edition.template_color_0405}'
@@ -4071,10 +4073,12 @@ class ShowdownPlayerCard(BaseModel):
                         edition_extension = '-DARK_BLUE'
                     case _:
                         edition_extension = f'-{default_template_color}'
-            elif self.image.parallel.has_team_color_template_04_05 and team_color_name:
-                edition_extension = f'-{team_color_name}'
+            elif self.image.parallel.has_team_color_template_04_05 and parallel_team_color:
+                edition_extension = f'-{parallel_team_color}'
             elif self.image.parallel.template_color_04_05:
                 edition_extension = f'-{self.image.parallel.template_color_04_05}'
+            elif chart_team_color:
+                edition_extension = f'-{chart_team_color}'
             elif self.image.is_dark_mode:
                 edition_extension = '-BLACK'
             else:
@@ -4175,6 +4179,23 @@ class ShowdownPlayerCard(BaseModel):
         template_image = self._crop_template_image(template_image)
 
         return template_image
+
+    def _team_template_color_04_05(self, is_secondary:bool) -> Optional[str]:
+        """Name of the 04/05 template color matching one of the team's colors.
+
+        Args:
+          is_secondary: Match the team's secondary color instead of the primary.
+
+        Returns:
+          Template color name, or its stand-in if that color's art is missing. None if nothing matches.
+        """
+
+        color = self.team.color_name(year=self.median_year, is_secondary=is_secondary, is_showdown_bot_set=self.set.is_showdown_bot)
+        has_art = all(
+            os.path.exists(self._template_img_path(f'2004-{component}-{color}'))
+            for component in ['Hitter', 'Pitcher', 'STAT-HIGHLIGHTS', 'STAT-PERIOD-HOLDER']
+        )
+        return color if has_art else TEMPLATE_COLOR_FALLBACKS_04_05.get(color)
 
     def _bot_logo_img(self) -> Image.Image:
         """ Load bot's logo to display on the bottom of the card. 
@@ -8076,6 +8097,7 @@ class ShowdownPlayerCard(BaseModel):
             - Set Year Plus 1 Enabled
             - Custom set year
             - Hide Team Logo Enabled
+            - Team Colored Chart Enabled (04/05)
 
         Args:
           None
@@ -8090,7 +8112,8 @@ class ShowdownPlayerCard(BaseModel):
         has_expansion = self.image.expansion != Expansion.BS
         has_variable_spd_diff = self.is_variable_speed_00_01 and self.set.is_00_01
         set_yr_plus_one_enabled = self.image.add_one_to_set_year and self.set.is_04_05
-        return has_user_uploaded_img or has_expansion or is_not_v1 or has_special_edition or has_variable_spd_diff or self.image.set_number or self.image.set_year or set_yr_plus_one_enabled or self.image.hide_team_logo
+        has_team_colored_chart = self.image.is_team_colored_chart and self.set.is_04_05
+        return has_user_uploaded_img or has_expansion or is_not_v1 or has_special_edition or has_variable_spd_diff or self.image.set_number or self.image.set_year or set_yr_plus_one_enabled or self.image.hide_team_logo or has_team_colored_chart
 
 
 # ------------------------------------------------------------------------

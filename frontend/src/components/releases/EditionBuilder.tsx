@@ -2087,6 +2087,7 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
                     releaseId={releaseId}
                     edition={edition}
                     cards={displayCards}
+                    showdownSets={[...allShowdownSets(scope), ...displayCards.map(c => c.card_snapshot.showdown_set)]}
                     token={token}
                     onClose={() => setShowStyleModal(false)}
                     onEditionUpdated={onEditionUpdated}

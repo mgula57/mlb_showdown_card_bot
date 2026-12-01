@@ -39,6 +39,11 @@ export type TwoWaySide = 'hitting' | 'pitching';
 export const twoWaySide = (card: ShowdownBotCard, side: TwoWaySide): ShowdownBotCard =>
     side === 'pitching' && card.two_way ? card.two_way : card;
 
+/** One side of a two-way card as its own single-role card: no nested side or total, so it renders
+ *  with the set's regular layout. The side's image still points at the two-way render. */
+export const singleSideCard = (card: ShowdownBotCard, side: TwoWaySide): ShowdownBotCard =>
+    ({ ...twoWaySide(card, side), two_way: null, total_points: null });
+
 /** The side a two-way card's search row describes, or null for any other row */
 export const twoWayRecordSide = (record: { is_two_way_card?: boolean; two_way_side?: string | null } | null | undefined): TwoWaySide | null =>
     record?.is_two_way_card ? (record.two_way_side === 'PITCHER' ? 'pitching' : 'hitting') : null;

@@ -209,6 +209,56 @@ def backfill_variable_speed(
         if refresh_explore and updated_count > 0:
             db.build_card_bot_view()
 
+@app.command("backfill_two_way")
+def backfill_two_way(
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+    player_id_list: Optional[str] = typer.Option(None, "--player_id_list", "-pil", help="Comma-separated bref ids (e.g. 'ruthba01,roganbu99')"),
+    limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Limit how many seasons are written"),
+    delay: float = typer.Option(10.0, "--delay", "-d", help="Seconds to sleep after each Baseball Reference scrape"),
+    dry_run: bool = typer.Option(False, "--dry_run", help="Show what each two-way season needs, without scraping or writing"),
+):
+    """Give every season in TwoWaySeasons both archive rows (hitter + pitcher) flagged as two-way.
+
+    Resumable: finished seasons are skipped, so rerun the same command after an interruption.
+    Cards aren't rebuilt here; the command to rebuild them is printed at the end.
+    """
+    from ...core.archive.two_way_backfill import TwoWaySeasonBackfill, TwoWayBackfillAction
+
+    start_time = time.time()
+    parsed_ids = [pid.strip() for pid in player_id_list.split(',') if pid.strip()] if player_id_list else None
+    with PostgresDB(is_archive=env.lower() == "prod") as db:
+        result = TwoWaySeasonBackfill(db=db, delay=delay).run(player_ids=parsed_ids, limit=limit, dry_run=dry_run)
+
+    table = PrettyTable()
+    table.field_names = ["Action", "Seasons"]
+    for action in TwoWayBackfillAction:
+        table.add_row([action.value, result.count(action)])
+    print(table)
+
+    skipped = [plan for plan in result.plans if plan.action == TwoWayBackfillAction.SKIP]
+    if skipped:
+        print("Skipped: " + "; ".join(f"{plan.label} ({plan.reason})" for plan in skipped))
+    if dry_run:
+        for action in (TwoWayBackfillAction.SPLIT, TwoWayBackfillAction.FIX_STATS, TwoWayBackfillAction.FLAG):
+            plans = [plan for plan in result.plans if plan.action == action]
+            if plans:
+                print(f"{action.value}: " + ", ".join(plan.label for plan in plans))
+        print(f"Hitter rows holding pitching stats: {sum(plan.rescrape_hitter for plan in result.plans)}")
+        print(f"Pitcher rows holding hitting stats: {sum(plan.rescrape_pitcher for plan in result.plans)}")
+        print(f"Baseball Reference scrapes: {sum(plan.scrape_count for plan in result.plans if plan.action.is_pending)}")
+        return
+
+    print(f"\npitcher_rows_added={result.pitcher_rows_added} split={result.seasons_split} hitter_rows_fixed={result.hitter_rows_fixed} pitcher_rows_fixed={result.pitcher_rows_fixed} flagged={result.seasons_flagged} failed={result.failed} requests={result.requests} ({round((time.time() - start_time) / 60, 1)} min)")
+    if result.failed_ids:
+        print(f"Failed ids (rerun to retry): {', '.join(result.failed_ids)}")
+    rebuild_command = TwoWaySeasonBackfill.card_rebuild_command(result.rebuild_plans, env=env)
+    if rebuild_command:
+        print(f"\nRebuild these players' cards with:\n  {rebuild_command}")
+    if result.aborted_reason:
+        print(f"⚠️  Stopped early: {result.aborted_reason}")
+        raise typer.Exit(code=1)
+    print("✅ Done.")
+
 # -------------------------------
 # MARK: - Game Logs
 # -------------------------------

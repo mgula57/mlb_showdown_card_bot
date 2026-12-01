@@ -64,7 +64,15 @@ import { Heading } from '../shared/Heading';
 import { SLANT_ROOM_CLASS } from '../shared/headingStyles';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { Tabs } from '../shared/Tabs';
-import { isTwoWayCard, twoWaySide, displayPoints, type TwoWaySide } from '../../domain/twoWay';
+import { isTwoWayCard, twoWaySide, singleSideCard, displayPoints, type TwoWaySide } from '../../domain/twoWay';
+import { choiceClass } from '../shared/choiceStyles';
+
+/** What a two-way card's image shows: the two-way card, or the chosen side as its own single card */
+type TwoWayImageMode = 'two_way' | 'single';
+const TWO_WAY_IMAGE_MODES: { mode: TwoWayImageMode; label: string; title: string }[] = [
+    { mode: 'two_way', label: 'Two-Way', title: 'Show the two-way card' },
+    { mode: 'single', label: 'Single', title: "Show this side as its own card" },
+];
 /**
  * Props for the CardDetail component
  */
@@ -77,6 +85,10 @@ type CardDetailProps = {
     variableSpeed?: boolean;
     /** Two-way cards: the side the Hitting/Pitching switch starts on, e.g. a search's pitching row */
     initialTwoWaySide?: TwoWaySide;
+    /** Two-way cards: adds a Two-Way / Single choice beside the Hitting/Pitching tabs, rendering the image
+     * as the two-way card or the chosen side's own card. Off where the screen already picks the version
+     * (the Card Builder). */
+    enableTwoWayImageToggle?: boolean;
     /** Whether to hide trend graphs (optional for mobile/compact views) */
     hideTrendGraphs?: boolean;
     /** Loading state for the main card data */
@@ -175,7 +187,7 @@ const SectionPanel = ({ title, subtitle, isLoading, children }: { title: string;
  * />
  * ```
  */
-export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, initialTwoWaySide = 'hitting', isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
+export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, initialTwoWaySide = 'hitting', enableTwoWayImageToggle = false, isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
     // Unsaved restyling (`localStyleDefaults`): Customize snapshots the card's own style as the base,
     // and edits render through the same overrides path as a caller's `styleOverrides`
     const [localStyleBase, setLocalStyleBase] = useState<CardStyleSettings | null>(null);
@@ -402,6 +414,11 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     const hasStyleEditor = !!styleEditor || !!localStyleDefaults;
     // Two-way cards: which side's chart the analysis panels show
     const [twoWaySideChoice, setTwoWaySideChoice] = useState<TwoWaySide>(initialTwoWaySide);
+    // Two-way cards (`enableTwoWayImageToggle`): what the image shows, and the single-side renders made so
+    // far. Renders are keyed to the card and its style, so a new card or a restyle drops them.
+    const [twoWayImageMode, setTwoWayImageMode] = useState<TwoWayImageMode>('two_way');
+    const [singleSideImages, setSingleSideImages] = useState<{ key: string; paths: Partial<Record<TwoWaySide, string>>; failed: TwoWaySide[] }>({ key: '', paths: {}, failed: [] });
+    const [singleSideLoading, setSingleSideLoading] = useState<TwoWaySide | null>(null);
     useEffect(() => {
         setIsStyleEditorOpen(false);
         setLocalStyleBase(null);
@@ -411,6 +428,9 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     useEffect(() => {
         setTwoWaySideChoice(initialTwoWaySide);
     }, [styleEditorCardKey, initialTwoWaySide]);
+    useEffect(() => {
+        setTwoWayImageMode('two_way');
+    }, [styleEditorCardKey]);
     const localStyleEditor = useMemo<CardStyleEditorConfig | undefined>(() => localStyleBase ? {
         style: localStyle ?? localStyleBase,
         defaults: localStyleBase,
@@ -422,7 +442,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     const isStyleCustomized = !!activeStyleEditor && isCardStyleDifferent(activeStyleEditor.style, activeStyleEditor.defaults);
 
     // Mark if isLoading or isGeneratingImage
-    const isLoadingOverall = isLoading || isGeneratingImage || isLoadingFromId || isSwitchingSet;
+    const isLoadingOverall = isLoading || isGeneratingImage || isLoadingFromId || isSwitchingSet || singleSideLoading != null;
     // Panels only blur while chart data itself is loading — not when just the image is generating
     const isLoadingPanels = isLoading || isLoadingFromId || isSwitchingSet || (isGeneratingImage && !activeCardData?.card?.chart);
 
@@ -451,8 +471,43 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     // MARK: - EFFECTS
     // --------------------------------
 
+    // Two-way single-side image (`enableTwoWayImageToggle`). While it renders, the two-way image stands in.
+    const showsSingleSide = enableTwoWayImageToggle && twoWayImageMode === 'single' && isTwoWayCard(activeCardData?.card);
+    const singleSideImageKey = `${activeCardData?.card?.bref_id ?? activeCardData?.card?.mlb_id}|${activeCardData?.card?.year}|${activeCardData?.card?.set}|${styleOverridesKey}`;
+    const singleSideImageKeyRef = useRef(singleSideImageKey);
+    singleSideImageKeyRef.current = singleSideImageKey;
+    const currentSingleSideImages = singleSideImages.key === singleSideImageKey ? singleSideImages : { key: singleSideImageKey, paths: {}, failed: [] };
+    const singleSideImagePath = showsSingleSide ? currentSingleSideImages.paths[twoWaySideChoice] ?? null : null;
+    useEffect(() => {
+        const card = activeCardData?.card;
+        const side = twoWaySideChoice;
+        if (!showsSingleSide || !card || singleSideImagePath || singleSideLoading || currentSingleSideImages.failed.includes(side)) return;
+        const key = singleSideImageKey;
+        // The side keeps the shown style (a release edition's or a local restyle), rendered fresh
+        const single = applyCardStyleOverrides(singleSideCard(card, side), { ...styleOverrides, storagePath: undefined });
+        const record = (update: (images: typeof currentSingleSideImages) => typeof currentSingleSideImages) => {
+            if (key !== singleSideImageKeyRef.current) return;
+            setSingleSideImages(images => update(images.key === key ? images : { key, paths: {}, failed: [] }));
+        };
+        setSingleSideLoading(side);
+        generateCardImage({ card: single, error: null, error_for_user: null } as ShowdownBotCardAPIResponse, session?.access_token)
+            .then((response) => {
+                const path = imagePathFor(response?.card);
+                record(images => path
+                    ? { ...images, paths: { ...images.paths, [side]: path } }
+                    : { ...images, failed: [...images.failed, side] });
+            })
+            .catch((error) => {
+                console.error("Error generating single-side card image:", error);
+                record(images => ({ ...images, failed: [...images.failed, side] }));
+            })
+            .finally(() => setSingleSideLoading(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showsSingleSide, twoWaySideChoice, singleSideImageKey, singleSideImagePath, singleSideLoading]);
+
     // Card Calcs
-    const cardImagePath: string | null = imagePathFor(activeCardData?.card)
+    const cardImagePath: string | null = singleSideImagePath
+        ?? imagePathFor(activeCardData?.card)
         ?? (isGeneratingImage ? restyleFromImagePathRef.current : null);
     const cardAttributes: Record<string, string | number | null> = activeCardData?.card ? {
         points: `${displayPoints(activeCardData.card)} PTS`,
@@ -874,17 +929,36 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 </div>
             )}
 
-            {/* Two-way cards: which side the analysis panels describe */}
+            {/* Two-way cards: which side the analysis panels describe, and (`enableTwoWayImageToggle`) whether
+                the image shows the two-way card or that side's own card */}
             {isTwoWay && activeCardData?.card?.two_way && (
-                <Tabs
-                    tabs={[
-                        { id: 'hitting', label: `Hitting · ${activeCardData.card.points} PT` },
-                        { id: 'pitching', label: `Pitching · ${activeCardData.card.two_way.points} PT` },
-                    ]}
-                    value={twoWaySideChoice}
-                    onChange={handleTwoWaySideChange}
-                    size="sm"
-                />
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <Tabs
+                        tabs={[
+                            { id: 'hitting', label: `Hitting · ${activeCardData.card.points} PT` },
+                            { id: 'pitching', label: `Pitching · ${activeCardData.card.two_way.points} PT` },
+                        ]}
+                        value={twoWaySideChoice}
+                        onChange={handleTwoWaySideChange}
+                        size="sm"
+                    />
+                    {enableTwoWayImageToggle && (
+                        <div role="group" aria-label="Card image" className="flex items-center gap-1.5">
+                            {TWO_WAY_IMAGE_MODES.map(({ mode, label, title }) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    title={title}
+                                    aria-pressed={twoWayImageMode === mode}
+                                    onClick={() => setTwoWayImageMode(mode)}
+                                    className={choiceClass(twoWayImageMode === mode, 'xs')}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
             )}
 
             {/* Image and Breakdown Tables. While customizing, the style editor takes the image's spot
@@ -978,7 +1052,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                                     ">
                                         <div className="card-processing-spinner" />
                                         <p className="text-xs font-semibold tracking-wide">
-                                            {isSwitchingSet ? 'Switching Set' : `Generating ${isGeneratingImage ? 'Image' : 'Card'}`}
+                                            {isSwitchingSet ? 'Switching Set' : `Generating ${isGeneratingImage || singleSideLoading ? 'Image' : 'Card'}`}
                                         </p>
                                     </div>
                                 </div>

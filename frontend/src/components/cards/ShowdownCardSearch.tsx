@@ -2038,6 +2038,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                                 styleOverrides={sidebarStyleOverrides}
                                 variableSpeed={!!selectedCardForSidebar?.is_variable_speed_00_01}
                                 initialTwoWaySide={detailTwoWaySide(selectedCardForSidebar)}
+                                enableTwoWayImageToggle
                                 hideTrendGraphs={true}
                                 context='explore'
                                 parent="sidebar"
@@ -2080,6 +2081,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                         styleOverrides={modalStyleOverrides}
                         variableSpeed={!!selectedCardForModal?.is_variable_speed_00_01}
                         initialTwoWaySide={detailTwoWaySide(selectedCardForModal)}
+                        enableTwoWayImageToggle
                         hideTrendGraphs={true}
                         context='explore'
                         parent="modal"

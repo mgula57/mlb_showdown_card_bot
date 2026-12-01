@@ -279,7 +279,7 @@ export const CardItem = ({
     const hasRightActionButton = !!actionButton && actionButton.placement !== 'left';
     const renderSideSwitch = (isPlaceholder: boolean) => (
         <div className={`flex flex-row items-center gap-1 ${isPlaceholder ? 'invisible' : ''}`} aria-hidden={isPlaceholder || undefined}>
-            <TwoWayBadge size="xs" iconOnly />
+            <TwoWayBadge iconOnly />
             <div
                 className="flex flex-row gap-0.5"
                 role={isPlaceholder ? undefined : 'group'}
@@ -302,6 +302,21 @@ export const CardItem = ({
             </div>
         </div>
     );
+
+    // The total (both sides, after any two-way discount) is pinned under the switch the same way, and
+    // each side's points row ends in an invisible copy so its metadata scrolls out from under it.
+    const renderTotalPlate = (isPlaceholder: boolean) => (
+        <Plate
+            variant="outline"
+            size="sm"
+            title="Total points for both sides"
+            className={isPlaceholder ? 'invisible' : ''}
+        >
+            <span className="text-secondary">TOTAL</span>
+            <PointsValue points={headlinePoints ?? 0} cost={headlineCost} suffix="PT." />
+        </Plate>
+    );
+    const hasTotalPlate = !!cardTwoWay && totalPoints != null;
 
     /** One side's face: header (command, name, points, metadata), chart and highlights ribbon */
     const renderFace = (side: CardItemTwoWaySide, sideName: TwoWaySide) => (
@@ -380,32 +395,46 @@ export const CardItem = ({
                     })()}
                     
                     {/* Point value and player-specific metadata */}
-                    <div className="flex flex-row gap-1.5 text-[11px] text-secondary tracking-tight items-center">
-                        <Plate variant="custom" size="sm" textSize="text-[11px]" style={colorStylingSecondary}>
-                            {isRedacted ? (
-                                <span className="text-transparent">REDACTED</span>
-                            ) : (
-                                <PointsValue points={headlinePoints ?? 0} cost={headlineCost} suffix="PT." />
-                            )}
-                        </Plate>
-                        {cardPtsChange != null && cardPtsChange !== 0 && (
-                            <span
-                                className={`text-[9px] font-bold leading-none ${cardPtsChange > 0 ? 'text-(--green)' : 'text-(--red)'}`}
-                                title={cardPtsChangeLabel ? `${cardPtsChangeLabel} points change` : undefined}
-                            >
-                                {cardPtsChange > 0 ? '▲' : '▼'}{Math.abs(cardPtsChange)}
-                            </span>
-                        )}
-                        {cardPointsEstimated && cardPoints && !cardTwoWay && (
-                            <PointsEstimateComparison estimated={cardPointsEstimated} diff={cardPointsDiffEstimatedVsActual || 0} />
-                        )}
-                        {cardTwoWay && (
-                            <Plate variant="outline" size="xs" title={side.isPitcher ? 'Pitching points' : 'Hitting points'}>{side.points}</Plate>
-                        )}
-                        {sideMetadata({ isPitcher: side.isPitcher, speed: side.speed, hand: side.hand, ip: side.ip, positions: side.positionsAndDefenseString }).map((meta, index) => (
-                            <div key={index} className={`${isRedacted ? 'redacted' : ''}`}>{meta}</div>
-                        ))}
-                    </div>
+                    {(() => {
+                        const pointsRowItems = (
+                            <>
+                                {/* Two-way: this side's own points (the total is pinned top right) */}
+                                <Plate variant="custom" size="sm" textSize="text-[11px]" style={colorStylingSecondary} title={cardTwoWay ? (side.isPitcher ? 'Pitching points' : 'Hitting points') : undefined}>
+                                    {isRedacted ? (
+                                        <span className="text-transparent">REDACTED</span>
+                                    ) : cardTwoWay ? (
+                                        <PointsValue points={side.points ?? 0} suffix="PT." />
+                                    ) : (
+                                        <PointsValue points={headlinePoints ?? 0} cost={headlineCost} suffix="PT." />
+                                    )}
+                                </Plate>
+                                {cardPtsChange != null && cardPtsChange !== 0 && (
+                                    <span
+                                        className={`text-[9px] font-bold leading-none ${cardPtsChange > 0 ? 'text-(--green)' : 'text-(--red)'}`}
+                                        title={cardPtsChangeLabel ? `${cardPtsChangeLabel} points change` : undefined}
+                                    >
+                                        {cardPtsChange > 0 ? '▲' : '▼'}{Math.abs(cardPtsChange)}
+                                    </span>
+                                )}
+                                {cardPointsEstimated && cardPoints && !cardTwoWay && (
+                                    <PointsEstimateComparison estimated={cardPointsEstimated} diff={cardPointsDiffEstimatedVsActual || 0} />
+                                )}
+                                {sideMetadata({ isPitcher: side.isPitcher, speed: side.speed, hand: side.hand, ip: side.ip, positions: side.positionsAndDefenseString }).map((meta, index) => (
+                                    <div key={index} className={`${isRedacted ? 'redacted' : ''}`}>{meta}</div>
+                                ))}
+                            </>
+                        );
+                        const rowClass = 'flex flex-row gap-1.5 text-[11px] text-secondary tracking-tight items-center';
+                        return hasTotalPlate ? (
+                            <div className="flex flex-row items-center">
+                                <div className={`${rowClass} min-w-0 flex-1 overflow-x-auto scrollbar-hide`}>{pointsRowItems}</div>
+                                {/* flex, not block: an inline plate in a block div gets a 24px line box that stretches the row */}
+                                <div aria-hidden className={`flex shrink-0 ml-1 ${hasRightActionButton ? 'mr-8 md:mr-6' : 'mr-1.5'}`}>{renderTotalPlate(true)}</div>
+                            </div>
+                        ) : (
+                            <div className={rowClass}>{pointsRowItems}</div>
+                        );
+                    })()}
                 </div>
             </div>
 
@@ -550,8 +579,10 @@ export const CardItem = ({
                     </div>
                 ) : renderFace(own, ownSideName)}
                 {cardTwoWay && (
-                    <div className={`absolute top-2.5 ${hasRightActionButton ? 'right-8 md:right-6' : 'right-1.5'} z-4`}>
-                        {renderSideSwitch(false)}
+                    // Aligned to the name row (switch) and the points row beneath it (total)
+                    <div className={`absolute top-2 ${hasRightActionButton ? 'right-8 md:right-6' : 'right-1.5'} z-4 flex flex-col items-end`}>
+                        <div className="h-6 flex items-center">{renderSideSwitch(false)}</div>
+                        {hasTotalPlate && <div className="flex mt-1">{renderTotalPlate(false)}</div>}
                     </div>
                 )}
 

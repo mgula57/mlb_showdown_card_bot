@@ -603,6 +603,12 @@ export type ShowdownBotCardImage = {
     /** Coloring for a team colored parallel's art. "DEFAULT" matches the card's coloring. */
     parallel_coloring?: string | null;
 
+    /** Which team color the card uses: "PRIMARY", "SECONDARY" or "MULTI" */
+    coloring?: string | null;
+
+    /** 04/05 only: the chart background uses the team color picked by `coloring` */
+    is_team_colored_chart?: boolean | null;
+
     /** Generated filename for saved image */
     output_file_name?: string | null;
     

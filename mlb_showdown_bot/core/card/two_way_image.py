@@ -925,8 +925,10 @@ class BlockLayout0405(SideBySideLayout):
 
     def _bands(self) -> Image.Image:
         canvas = self.blank()
-        hitter_template = self.hitter._template_image().convert('RGBA')
-        pitcher_template = self.pitcher._template_image().convert('RGBA')
+        with self.side_colored(self.hitter):
+            hitter_template = self.hitter._template_image().convert('RGBA')
+        with self.side_colored(self.pitcher):
+            pitcher_template = self.pitcher._template_image().convert('RGBA')
 
         # NAME BAND WITHOUT THE BAKED BADGE: REPAINT THE BADGE COLUMNS WITH THE BAND COLOR NEXT TO THEM
         name_band = hitter_template.crop((0, 1655, self.width, self.NATIVE_META_Y))

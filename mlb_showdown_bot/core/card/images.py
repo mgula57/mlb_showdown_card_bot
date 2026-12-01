@@ -894,6 +894,7 @@ class ShowdownImage(BaseModel):
     color_secondary: str = "#ffffff"
     coloring: ImageColoring = ImageColoring.PRIMARY
     parallel_coloring: ParallelColoring = ParallelColoring.DEFAULT
+    is_team_colored_chart: bool = False # 04/05 ONLY: CHART BACKGROUND IN THE TEAM COLOR PICKED BY `coloring`
 
     # STATS
     stat_highlights_type: StatHighlightsType = StatHighlightsType.NONE

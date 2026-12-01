@@ -36,7 +36,7 @@ import { fetchIsTwoWayPlayer } from './playerSearch';
 import CustomSelect from '../shared/CustomSelect';
 import type { SelectOption } from '../shared/CustomSelect';
 import { useSiteSettings, showdownSets } from '../shared/SiteSettingsContext';
-import { hasVariableSpeedSet } from '../../functions/showdownSets';
+import { hasTeamColorChartSet, hasVariableSpeedSet } from '../../functions/showdownSets';
 import { setSelectOption } from '../shared/SetBadge';
 import { InfoTooltip } from '../shared/InfoTooltip';
 import { WhatsNewBanner } from '../shared/WhatsNewBanner';
@@ -119,6 +119,7 @@ export interface CustomCardFormState {
     is_bordered: boolean; // Whether to add a border to the image
     is_dark_mode: boolean; // Whether the card is in dark mode
     hide_team_logo: boolean; // Whether to remove team branding from the image
+    is_team_colored_chart: boolean; // Whether the 04/05 chart background uses the team color picked by `image_coloring`
     stat_highlights_type?: string; // e.g. "ALL", "OLD", "MODERN"
     nickname_index?: string; // e.g. "NICKNAME 1",
 
@@ -166,6 +167,7 @@ export const FORM_DEFAULTS: CustomCardFormState = {
     is_bordered: false, 
     is_dark_mode: false, 
     hide_team_logo: false,
+    is_team_colored_chart: false,
     stat_highlights_type: "NONE", 
     nickname_index: "NONE", 
     
@@ -184,7 +186,7 @@ const FORM_SECTION_FIELDS: Record<FormSectionName, (keyof CustomCardFormState)[]
     Set: ['expansion', 'set_number', 'edition', 'add_one_to_set_year', 'set_year', 'show_year_text', 'disable_display_text_on_card'],
     Image: [
         'image_source', 'image_parallel', 'image_parallel_coloring', 'image_coloring', 'image_glow_multiplier', 'image_url', 'image_upload',
-        'is_bordered', 'is_dark_mode', 'hide_team_logo', 'stat_highlights_type', 'nickname_index',
+        'is_bordered', 'is_dark_mode', 'hide_team_logo', 'is_team_colored_chart', 'stat_highlights_type', 'nickname_index',
     ],
     Chart: ['chart_version', 'era', 'is_variable_speed_00_01', 'stat_normalizer'],
 };
@@ -494,7 +496,12 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                 if (form.image_source !== FORM_DEFAULTS.image_source) {
                     summaries.push(optionSummaryItem(imageSourceOptions, form.image_source, 'Source'));
                 }
-                summaries.push(...imageStyleSummary(form, FORM_DEFAULTS, form.image_source === FORM_DEFAULTS.image_source));
+                summaries.push(...imageStyleSummary(
+                    // The saved toggle does nothing on other sets, so it isn't summarized there
+                    { ...form, is_team_colored_chart: hasTeamColorChartSet([effectiveShowdownSet]) && form.is_team_colored_chart },
+                    FORM_DEFAULTS,
+                    form.image_source === FORM_DEFAULTS.image_source,
+                ));
                 break;
 
             case 'chart':
@@ -1493,6 +1500,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                 onChange={(patch) => setForm({ ...form, ...patch })}
                                                 hideParallel={form.image_source !== 'AUTO'}
                                                 excludedParallels={excludedParallels}
+                                                showdownSets={[effectiveShowdownSet]}
                                             />
 
                                         </FormSection>

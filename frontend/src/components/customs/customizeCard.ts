@@ -47,6 +47,8 @@ export const formInputsFromCard = (card: ShowdownBotCard): Partial<CustomCardFor
         edition: card.image?.edition ?? undefined,
         image_parallel: card.image?.parallel ?? undefined,
         image_parallel_coloring: card.image?.parallel_coloring ?? undefined,
+        image_coloring: card.image?.coloring ?? undefined,
+        is_team_colored_chart: card.image?.is_team_colored_chart ?? undefined,
         chart_version: card.chart_version ? String(card.chart_version) : undefined,
     };
 
