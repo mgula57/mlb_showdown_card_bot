@@ -558,7 +558,8 @@ class PostgresDB:
           year: Year input by the user. Showdown archive does not support multi-year.
           bref_id: Unique ID for the player defined by bref.
           team_override: User override for filtering to a specific team. (ex: Max Scherzer (TEX))
-          type_override: User override for specifing player type (ex: Shohei Ohtani (Pitcher))
+          type_override: User override for specifing player type (ex: Shohei Ohtani (Pitcher)). Only pitcher rows
+            carry it in their ID. A hitter override reads the unsuffixed row, and only if that row is a hitter's.
           split: Split name (if applicable)
 
         Returns:
@@ -582,9 +583,8 @@ class PostgresDB:
         
         if team_override:
             team_override = f"({team_override.value})"
-        if type_override:
-            type_override = f"({type_override.value})"
-        id_components = [str(year), bref_id, team_override, type_override, historical_date]
+        type_suffix = f"({type_override.value})" if type_override == PlayerType.PITCHER else None
+        id_components = [str(year), bref_id, team_override, type_suffix, historical_date]
         concat_str_list = [component for component in id_components if component is not None]
         player_stats_id: str = "-".join(concat_str_list).lower()
 
@@ -603,6 +603,12 @@ class PostgresDB:
         first_player_archive = PlayerArchive(**first_result_dict)
         if len(first_player_archive.stats) == 0:
             return default_return_tuple
+
+        # A PITCHER'S ONLY ROW IS UNSUFFIXED TOO, SO DON'T HAND ITS STATS TO A HITTER REQUEST
+        if type_override == PlayerType.HITTER:
+            row_types = [first_player_archive.player_type, first_player_archive.stats.get('type') or PlayerType.HITTER.value]
+            if any(str(row_type).upper() != PlayerType.HITTER.name for row_type in row_types):
+                return default_return_tuple
         
         end_time = datetime.now()
         load_time = round((end_time - start_time).total_seconds(),2)

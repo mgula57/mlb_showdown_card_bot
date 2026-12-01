@@ -147,7 +147,7 @@ def fetch_completed_mlb_api_season_from_archive(stats_period: StatsPeriod, **kwa
             player_archive, _ = db.fetch_player_stats_from_archive(
                 year=str(stats_period.year_int),
                 bref_id=str(mlb_id),
-                type_override=PlayerType.PITCHER if stats_period.is_pitcher_override else None, # HITTER ROWS HAVE NO SUFFIX
+                type_override=stats_period.player_type_override,
             )
         return player_archive
     except Exception as e:
