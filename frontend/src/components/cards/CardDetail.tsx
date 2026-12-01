@@ -204,8 +204,12 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const styleOverrides = useMemo(() => styleOverridesInput, [styleOverridesKey]);
-    const withStyleOverrides = (data: ShowdownBotCardAPIResponse | null | undefined) => (
-        styleOverrides && data?.card ? { ...data, card: applyCardStyleOverrides(data.card, styleOverrides) } : data
+    /** `data` with the style overrides applied. `isSetSwitched`: the card is the same player in another set
+     * (the set switcher), so a stored override image (`storagePath`, a render of the original set) doesn't fit. */
+    const withStyleOverrides = <T extends ShowdownBotCardAPIResponse | null | undefined>(data: T, isSetSwitched = false): T => (
+        styleOverrides && data?.card
+            ? { ...data, card: applyCardStyleOverrides(data.card, isSetSwitched ? { ...styleOverrides, storagePath: undefined } : styleOverrides) }
+            : data
     );
     const showdownBotCardData = useMemo(
         () => withStyleOverrides(showdownBotCardDataProp),
@@ -215,7 +219,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     /** True when a card has no image to show yet. A stored override image counts as one — the card
      * already looks the way the overrides describe, so there's nothing to generate. */
     const isMissingImage = (card: ShowdownBotCard | null | undefined) =>
-        !!card && !card.image.output_file_name && !styleOverrides?.storagePath;
+        !!card && !card.image.output_file_name && !(styleOverrides?.storagePath && card.image.storage_path);
     /** URL of a card's rendered image, if it has one */
     const imagePathFor = (card: ShowdownBotCard | null | undefined): string | null => {
         const image = card?.image;
@@ -247,10 +251,14 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     // Keyed with the speed mode too, so toggling variable speed refetches the same card
     const cardFetchKey = cardId ? `${cardId}${variableSpeed ? ':variable-speed' : ''}` : undefined;
     const handledCardIdPropRef = useRef<string | undefined>(showdownBotCardDataProp?.card ? cardFetchKey : undefined);
-    // The style overrides last rendered, and the unstyled card last fetched by id — so new
-    // overrides re-render (and regenerate the image) without refetching.
+    // The style overrides last rendered, and the unstyled card on screen (from the prop, fetched by id,
+    // or picked in the set switcher) — so new overrides restyle that card (and regenerate its image)
+    // without refetching or reverting a switched set.
     const appliedStyleOverridesRef = useRef<CardStyleOverrides | undefined>(undefined);
-    const fetchedCardRef = useRef<ShowdownBotCardAPIResponse | null>(null);
+    const baseCardRef = useRef<ShowdownBotCardAPIResponse | null>(showdownBotCardDataProp?.card ? showdownBotCardDataProp : null);
+    const isBaseSetSwitchedRef = useRef(false);
+    /** The unstyled card on screen with the current overrides applied */
+    const styledBaseCard = () => withStyleOverrides(baseCardRef.current, isBaseSetSwitchedRef.current);
     // Whether the shown card came from `showdownBotCardData` (vs fetched by `cardId`)
     const isShowingPropDataRef = useRef(false);
     // While a restyled card's new image generates, keep showing the image it's replacing
@@ -323,14 +331,19 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 restyleFromImagePathRef.current = isSamePlayer
                     ? (imagePathFor(internalCardData?.card) ?? restyleFromImagePathRef.current)
                     : null;
-                setInternalCardData(showdownBotCardData);
-                setSetSwitchError(null);
+                // A new card replaces the base; a restyle of the same card keeps it (incl. a switched set)
+                if (!isSameCard || !baseCardRef.current) {
+                    baseCardRef.current = showdownBotCardDataProp ?? null;
+                    isBaseSetSwitchedRef.current = false;
+                    setSetSwitchError(null);
+                }
+                const cardResponse = styledBaseCard() ?? showdownBotCardData;
+                setInternalCardData(cardResponse);
 
                 // Load image if necessary. A restyle supersedes any render already in flight.
-                console.log("Image Output Filename:", showdownBotCardData.card);
-                if (isMissingImage(showdownBotCardData.card) && (styleOverridesChanged || !isGeneratingImage)) {
+                if (isMissingImage(cardResponse.card) && (styleOverridesChanged || !isGeneratingImage)) {
                     console.log("Generating image for new prop data...");
-                    handleGenerateImage(showdownBotCardData);
+                    handleGenerateImage(cardResponse);
                 }
             }
 
@@ -353,10 +366,10 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
         }
         const styleOverridesChanged = styleOverrides !== appliedStyleOverridesRef.current;
         appliedStyleOverridesRef.current = styleOverrides;
-        if (cardId && cardFetchKey === handledCardIdPropRef.current && styleOverridesChanged && fetchedCardRef.current) {
-            // Same card, new styling: restyle the already-fetched card and regenerate its image
+        if (cardId && cardFetchKey === handledCardIdPropRef.current && styleOverridesChanged && baseCardRef.current) {
+            // Same card, new styling: restyle the card on screen (the fetched one, or the switched set's) and regenerate its image
             restyleFromImagePathRef.current = imagePathFor(internalCardData?.card) ?? restyleFromImagePathRef.current;
-            const cardResponse = withStyleOverrides(fetchedCardRef.current);
+            const cardResponse = styledBaseCard();
             setInternalCardData(cardResponse);
             if (isMissingImage(cardResponse?.card) && cardResponse) handleGenerateImage(cardResponse);
             return;
@@ -368,8 +381,9 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 .then((data) => {
                     console.log("Fetched single card data by ID:", data);
                     if (data) {
-                        fetchedCardRef.current = data as ShowdownBotCardAPIResponse;
-                        const cardResponse = withStyleOverrides(fetchedCardRef.current) as ShowdownBotCardAPIResponse;
+                        baseCardRef.current = data as ShowdownBotCardAPIResponse;
+                        isBaseSetSwitchedRef.current = false;
+                        const cardResponse = styledBaseCard() as ShowdownBotCardAPIResponse;
                         setSetSwitchError(null);
 
                         // Show chart data immediately; the image (if missing) fills in afterwards
@@ -564,12 +578,16 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
 
         try {
             const source = currentCard.is_wotc ? CardSource.WOTC : CardSource.BOT;
+            // A two-way card switches to the same player's two-way card (searches leave those out unless
+            // asked); either side's row loads the whole card, so the role isn't filtered
             const matches = await fetchCardData(source, {
                 bref_id: currentCard.bref_id,
                 year: currentCard.year,
-                is_pitcher: currentCard.chart?.is_pitcher,
                 showdown_set: [newSet],
                 limit: 1,
+                ...(isTwoWayCard(currentCard)
+                    ? { two_way_cards: true, is_two_way_card: ['true'] }
+                    : { is_pitcher: currentCard.chart?.is_pitcher }),
             });
 
             const match = matches?.[0];
@@ -583,13 +601,17 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 ? ({ card: match.card_data, error: null, error_for_user: null } as ShowdownBotCardAPIResponse)
                 : await fetchCardById(match.card_id, 'card-detail-set-switch', variableSpeed);
 
-            setInternalCardData(cardResponse);
+            // The switched card becomes the base, so it keeps the current styling and later restyles keep its set
+            baseCardRef.current = cardResponse;
+            isBaseSetSwitchedRef.current = true;
+            const styledResponse = styledBaseCard() as ShowdownBotCardAPIResponse;
+            setInternalCardData(styledResponse);
 
-            // This particular set's image may not be pre-rendered yet — generate it on demand,
-            // same as the initial-load path does.
-            const isDataWithoutImage = !cardResponse.card?.image.output_file_name && !cardResponse.card?.image.storage_path && cardResponse.card;
+            // This particular set's image may not be pre-rendered yet (and a restyled one never is) —
+            // generate it on demand, same as the initial-load path does.
+            const isDataWithoutImage = !styledResponse.card?.image.output_file_name && !styledResponse.card?.image.storage_path && styledResponse.card;
             if (isDataWithoutImage) {
-                handleGenerateImage(cardResponse);
+                handleGenerateImage(styledResponse);
             }
         } catch (error) {
             console.error("Error switching showdown set:", error);

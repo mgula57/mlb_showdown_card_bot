@@ -3457,6 +3457,12 @@ class ShowdownPlayerCard(BaseModel):
             self.save_image(image=card_image, start_time=start_time, show=show, img_name_prefix=img_name_prefix, img_name_suffix=img_name_suffix)
             return
 
+        # TWO-WAY CARDS: THE HITTING SIDE OWNS THE IMAGE, SO THE PITCHING SIDE TAKES ITS STYLE (EX: A CLIENT
+        # RESTYLING ONLY THE TOP-LEVEL CARD WOULD OTHERWISE LEAVE THE PITCHER'S HALF IN ITS OLD PARALLEL)
+        if self.has_two_way_layout:
+            self.two_way.image.copy_style_from(self.image)
+            self.two_way.stats_period.disable_display_text_on_card = self.stats_period.disable_display_text_on_card
+
         # CHECK FOR SPECIAL EDITION
         self._update_special_edition()
 

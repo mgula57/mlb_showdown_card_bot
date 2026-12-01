@@ -909,6 +909,19 @@ class ShowdownImage(BaseModel):
     storage_path: Optional[str] = None
     thumbnail_storage_path: Optional[str] = None
 
+    # USER-CHOSEN STYLE: ONE CARD IMAGE'S LOOK, AS OPPOSED TO WHAT'S SPECIFIC TO A SIDE'S PLAYER (PHOTO SOURCE,
+    # TEAM COLORS, STAT HIGHLIGHTS, AWARDS) OR TO A RENDER (OUTPUT PATHS)
+    STYLE_FIELDS: ClassVar[tuple[str, ...]] = (
+        'edition', 'expansion', 'parallel', 'special_edition', 'set_name', 'set_year', 'set_number', 'add_one_to_set_year',
+        'show_year_text', 'is_bordered', 'hide_team_logo', 'nickname_index', 'glow_multiplier', 'is_dark_mode',
+        'coloring', 'parallel_coloring', 'is_team_colored_chart', 'stat_highlights_type', 'disable_showing_stat_highlights',
+    )
+
+    def copy_style_from(self, other: 'ShowdownImage') -> None:
+        """Take `other`'s style (`STYLE_FIELDS`), ex: a two-way card's pitching side follows the hitting side, which owns the image."""
+        for field in self.STYLE_FIELDS:
+            setattr(self, field, getattr(other, field))
+
     def update_special_edition(self, has_nationality: bool = False, has_wbc_info: bool = False, enable_cooperstown_special_edition: bool = False, year:str = None, is_04_05: bool = False) -> None:
         if self.special_edition == SpecialEdition.NONE:
 
