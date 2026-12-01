@@ -359,7 +359,7 @@ class SplitLayout0001(TwoWayLayout):
     SHOWS_PHOTO_BACKGROUND = False          # the scaled photo background can't reach the card's edges, so the team background shows instead
     UP = 150                                # hitter block rises into the removed header space
     SEAM_START, SEAM_END_Y = 1330, 820      # divider y at the left / right card edges
-    CONTROL_BANNER_TOP_Y, CONTROL_L_X = 278, 1282   # 2001-Pitcher template: CONTROL banner top and the L's middle
+    CONTROL_BANNER_TOP_Y = 278              # 2001-Pitcher template: CONTROL banner top
     PITCHER_BLOCK_Y = 850                   # pitcher command block drops this far below its native spot (clears the divider)
     CHART_SCALE = 0.84
     BAR_EDGE, BAR_CENTER = 16, 90           # divider: brushed silver edge thickness (each side) and black center, from the 2000 name container
@@ -475,20 +475,20 @@ class SplitLayout0001(TwoWayLayout):
 
     def _pitcher_half_logo(self) -> Image.Image:
         """2001's background logo sits upper-left, crossing the hitter's ON-BASE banner, so the pitcher half
-        gets its own, tilted the other way, crossing the CONTROL banner the same way: its tip rises the same
-        distance above the banner, through the L of CONTROL. (2000's centered logo already shows in both halves.)"""
-        def tip(logo: Image.Image) -> tuple[float, int]:
-            alpha = np.asarray(logo.split()[-1]) > 60
-            rows = np.nonzero(alpha.any(axis=1))[0]
-            top_row = rows.min() if len(rows) else 0
-            return float(np.nonzero(alpha[top_row])[0].mean()) if len(rows) else logo.width / 2, int(top_row)
+        gets its own, tilted the other way and mirrored: it sits as far in from the right edge as the hitter's
+        logo does from the left, and its top rises the same distance above the CONTROL banner as the hitter's
+        does above ON-BASE. (2000's centered logo already shows in both halves.)"""
+        def visible(logo: Image.Image) -> tuple[int, int, int, int]:
+            return Image.eval(logo.split()[-1], lambda a: 255 if a > 60 else 0).getbbox() or (0, 0, logo.width, logo.height)
 
-        hitter_logo, (_, hitter_logo_y) = self.hitter.team_logo_for_background(team_override=self.hitter.team_override_for_images)
-        rise = self.HITTERBOX_Y + self.HITTERBOX_TOP_Y - (hitter_logo_y + tip(hitter_logo)[1])  # TIP HEIGHT ABOVE ON-BASE
+        hitter_logo, (hitter_logo_x, hitter_logo_y) = self.hitter.team_logo_for_background(team_override=self.hitter.team_override_for_images)
+        hitter_left, hitter_top, _, _ = visible(hitter_logo)
+        rise = self.HITTERBOX_Y + self.HITTERBOX_TOP_Y - (hitter_logo_y + hitter_top)  # TOP HEIGHT ABOVE ON-BASE
         logo, _ = self.pitcher.team_logo_for_background(team_override=self.pitcher.team_override_for_images, is_rotation_mirrored=True)
-        tip_x, tip_y = tip(logo)
-        target_x, target_y = self.CONTROL_L_X, self.CONTROL_BANNER_TOP_Y + self.PITCHER_BLOCK_Y - rise
-        return self.shifted(logo, int(target_x - tip_x), int(target_y - tip_y))
+        _, top, right, _ = visible(logo)
+        target_right = self.width - (hitter_logo_x + hitter_left)
+        target_top = self.CONTROL_BANNER_TOP_Y + self.PITCHER_BLOCK_Y - rise
+        return self.shifted(logo, target_right - right, target_top - top)
 
     @cached_property
     def hitter_layers(self) -> PlayerImageGroups:
