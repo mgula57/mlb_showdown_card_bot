@@ -123,6 +123,7 @@ class ShowdownPlayerCard(BaseModel):
     _includes_cutout: bool = False # SET WHILE RENDERING A TWO-WAY 04/05 CARD, LOADS THE PLAIN CUTOUT ALONGSIDE THE BACKGROUND
     _photo_framing_set: Optional[Set] = None # SET WHILE RENDERING SOME TWO-WAY LAYOUTS, CROPS THE PLAYER PHOTO LIKE THIS SET'S CARDS
     _shows_photo_background: bool = True # FALSE WHILE RENDERING A TWO-WAY 00/01 CARD, WHICH DROPS THE PHOTO'S BACKGROUND FOR THE TEAM BACKGROUND
+    _player_photo_files: tuple[str, ...] = () # LIBRARY FILES THE LAST PLAYER IMAGE LOAD MATCHED (TWO-WAY LAYOUTS DRAW A PHOTO SHARED BY BOTH SIDES ONCE)
     chart: Chart = None
     positions_list: list[Position] = []
     positions_and_defense: dict[Position, int] = {}
@@ -5852,6 +5853,7 @@ class ShowdownPlayerCard(BaseModel):
         # ---- IMAGE FROM IMAGE LIBRARIES (SHOWDOWN BOT + USER'S GOOGLE DRIVE FOLDERS) -----
         self.image.source.library_name = None # RESET, RE-RENDERS START FROM A PREVIOUS BUILD'S CARD JSON
         self._has_breakout_frame = False
+        self._player_photo_files = ()
         gdrive_file_versions: dict[str, str] = {}
         drive_client: type[GoogleDriveClient] = GoogleDriveClient
         if player_img_user_uploaded is None:
@@ -5866,6 +5868,7 @@ class ShowdownPlayerCard(BaseModel):
 
             # ADD SILHOUETTE IF NECESSARY
             non_empty_components = self._downloaded_components(img_components_dict)
+            self._player_photo_files = tuple(sorted(str(img_components_dict[component]) for component in non_empty_components))
             if len(non_empty_components) == 0:
                 img_components_dict[PlayerImageComponent.SILHOUETTE] = self._template_img_path(f'SIL-{self.player_classification}')
 
@@ -6484,9 +6487,11 @@ class ShowdownPlayerCard(BaseModel):
             if self.player_type_override.override_string.upper() in img_name_upper:
                 match_score += 1
 
-        # IMAGE TAGGED FOR A DIFFERENT TYPE (EX: OHTANI "(PITCHER)" IMAGE ON A HITTER OR NON-OVERRIDE CARD), REDUCE ACCURACY
+        # IMAGE TAGGED FOR A DIFFERENT TYPE (EX: OHTANI "(PITCHER)" IMAGE ON A HITTER CARD), REDUCE ACCURACY
         # WITHOUT THIS, AN UNTAGGED AND A MISMATCHED IMAGE TIE AND THE NAME SORT CAN PICK THE WRONG ONE
-        if any(player_type.override_string.upper() in img_name_upper for player_type in PlayerType if player_type != self.player_type_override):
+        # COMPARES TO THE CARD'S ACTUAL TYPE, NOT THE OVERRIDE, SO A TWO-WAY SIDE (NO OVERRIDE) KEEPS ITS OWN "(HITTER)"/"(PITCHER)" IMAGES
+        card_player_type = self.player_type_override or self.player_type
+        if any(player_type.override_string.upper() in img_name_upper for player_type in PlayerType if player_type != card_player_type):
             match_score -= 2
 
         # IF POSTSEASON IMAGE BUT NOT POSTSEASON CARD, REDUCE ACCURACY

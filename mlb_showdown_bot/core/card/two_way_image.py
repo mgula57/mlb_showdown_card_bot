@@ -169,6 +169,20 @@ class TwoWayLayout:
     def font(self, name: str, size: int, extension: str = 'ttf') -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(self.hitter._font_path(name, extension=extension), size=size)
 
+    # ---------- PHOTOS ----------
+
+    @property
+    def is_photo_shared(self) -> bool:
+        """True when both sides matched the same library photo (ex: a player with only one image), so it's drawn
+        once instead of twice. Only known once both sides' player image layers have loaded."""
+        return bool(self.hitter._player_photo_files) and self.hitter._player_photo_files == self.pitcher._player_photo_files
+
+    @property
+    def shared_photo_side(self) -> ShowdownPlayerCard:
+        """The side that keeps a shared photo in layouts that give each side its own spot: the side worth more
+        points, the player's main role (the hitter on a tie)."""
+        return self.pitcher if self.pitcher.points > self.hitter.points else self.hitter
+
     # ---------- CANVAS ----------
 
     def blank(self) -> Image.Image:
@@ -388,12 +402,18 @@ class SplitLayout0001(TwoWayLayout):
         self.angle = math.degrees(math.atan2(self.SEAM_END_Y - self.SEAM_START, self.width))
         card_image = self._backgrounds()
         card_image.alpha_composite(self._card_art(self.hitter_layers.art_under, self.pitcher_layers.art_under))
-        card_image.alpha_composite(self._hitter_photo())
+        # A PHOTO BOTH SIDES SHARE IS DRAWN ONCE, IN THE MAIN SIDE'S HALF. THE OTHER HALF KEEPS ITS TEAM BACKGROUND
+        is_hitter_photo_shown, is_pitcher_photo_shown = (
+            (self.shared_photo_side is self.hitter, self.shared_photo_side is self.pitcher) if self.is_photo_shared else (True, True)
+        )
+        if is_hitter_photo_shown:
+            card_image.alpha_composite(self._hitter_photo())
         # ART OVER THE PLAYER GOES UNDER THE DIVIDER, SO THE PITCHER'S HALF CAN'T COVER IT
         card_image.alpha_composite(self._card_art(self.hitter_layers.art_over, self.pitcher_layers.art_over))
         divider_bar = self._divider_bar()
         card_image.alpha_composite(divider_bar)
-        card_image.alpha_composite(self._pitcher_photo())
+        if is_pitcher_photo_shown:
+            card_image.alpha_composite(self._pitcher_photo())
         holiday_frame = self.holiday_frame()
         if holiday_frame:
             # OVER BOTH PHOTOS LIKE A REGULAR CARD, BUT UNDER THE DIVIDER BAR (PART OF THE CARD'S FRAME)
@@ -862,10 +882,15 @@ class SideBySideLayout(TwoWayLayout):
         (stacked so neither covers the other's face), so neither player is cut by the seam. Each side's photo slides toward its own half, while its card art
         (parallels, edition art) stays put so both halves line up into one finish."""
         side_size = self.hitter.set.card_size_bordered
+        side_images = [self._side_images(card) for card in (self.hitter, self.pitcher)]
+
+        # A PHOTO BOTH SIDES SHARE STAYS IN PLACE (FRAMED LIKE A REGULAR CARD) WITH ONE CUTOUT, INSTEAD OF THE SAME PLAYER TWICE.
+        # EACH SIDE'S CARD ART STILL SPLITS ALONG THE SEAM
+        is_photo_shared = self.is_photo_shared
+        xys = [(0, self.HITTER_PHOTO_XY[1])] * 2 if is_photo_shared else [self.HITTER_PHOTO_XY, self.PITCHER_PHOTO_XY]
 
         halves, cutouts, art_overs = [], [], []
-        for card, xy in ((self.hitter, self.HITTER_PHOTO_XY), (self.pitcher, self.PITCHER_PHOTO_XY)):
-            background, groups = self._side_images(card)
+        for (background, groups), xy in zip(side_images, xys):
             side = Image.new('RGBA', (self.width, self.height), (0, 0, 0, 255))
             side.alpha_composite(self.slid(background, *xy))
             side.alpha_composite(self.slid(self.composite(groups.photo_background, side_size), *xy))
@@ -878,7 +903,7 @@ class SideBySideLayout(TwoWayLayout):
         canvas = Image.composite(halves[0], halves[1], hitter_mask)
 
         # BOTH CUTOUTS SIT WHOLE OVER THE BLENDED BACKGROUNDS, UNDER EACH SIDE'S CARD ART
-        for layer in self._stacked(*cutouts):
+        for layer in cutouts[:1] if is_photo_shared else self._stacked(*cutouts):
             canvas.alpha_composite(layer)
         for art_over, mask in zip(art_overs, (hitter_mask, ImageOps.invert(hitter_mask))):
             canvas.alpha_composite(self.clipped(art_over, mask))
