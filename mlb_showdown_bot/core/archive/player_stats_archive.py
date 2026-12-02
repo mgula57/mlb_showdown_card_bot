@@ -24,7 +24,6 @@ class PlayerStatsArchive:
         self.years = years
         self.is_snapshot = is_snapshot
         self.historical_date = date.today().strftime('%Y-%m-%d') if is_snapshot else None # FORMAT WILL BE YYYY-MM-DD (EX: "2023-09-01")
-        self.two_way_bref_ids = ['ohtansh01','sudhowi01','mercewi01','dunnja01','howelha01','hickmch01',]
         self.player_list: list[PlayerStats] = []
         self.player_ids = player_ids
 
@@ -210,7 +209,7 @@ class PlayerStatsArchive:
             initial_player_dict[stat_category.lower()]= stat
 
         # CREATE PLAYER STATS OBJECT
-        player_stats = PlayerStats(year=year, type=player_type, data=initial_player_dict, two_way_players_list=self.two_way_bref_ids, historical_date=self.historical_date)
+        player_stats = PlayerStats(year=year, type=player_type, data=initial_player_dict, historical_date=self.historical_date)
 
         return player_stats
 
@@ -324,7 +323,7 @@ class PlayerStatsArchive:
         )
         for player_archive in player_archive_list:
             player_archive_data = player_archive.__dict__
-            player_stats = PlayerStats(year=player_archive.year, type=PlayerType(player_archive.player_type), data=player_archive_data, two_way_players_list=[], historical_date=self.historical_date)
+            player_stats = PlayerStats(year=player_archive.year, type=PlayerType(player_archive.player_type), data=player_archive_data, historical_date=self.historical_date)
             for key, value in player_archive_data.items():
                 if key == 'player_type':
                     continue
@@ -379,9 +378,6 @@ class PlayerStatsArchive:
                 stats_period = StatsPeriod(type=StatsPeriodType.REGULAR_SEASON, year=year)
                 image = ShowdownImage(stat_highlights_type=StatHighlightsType.ALL)
 
-                if player.bref_id in ['howelha01', 'dunnja01','sudhowi01','mercewi01'] and type_override_raw == '(pitcher)':
-                    continue
-                
                 # SKIP PLAYERS WITH 0 PA
                 if stats.get('PA', 0) == 0:
                     continue
@@ -402,7 +398,14 @@ class PlayerStatsArchive:
         if len(showdown_cards) == 0:
             print("NO SHOWDOWN CARDS GENERATED.")
             return
-        
+
+        # TWO-WAY CARDS FOR PLAYERS WHOSE HITTER AND PITCHER ROWS WERE BOTH BUILT IN THIS RUN
+        two_way_player_ids = {player.bref_id for player in self.player_list if player.is_two_way and player.bref_id}
+        two_way_cards = ShowdownPlayerCard.two_way_cards_from_sides(cards=showdown_cards, two_way_player_ids=two_way_player_ids)
+        if two_way_cards:
+            print(f"\nBUILT {len(two_way_cards)} TWO-WAY CARDS")
+            showdown_cards += two_way_cards
+
         db.upload_to_card_data(showdown_cards=showdown_cards, batch_size=1000)
 
         # TARGETED REBUILD: REPLACE THE PLAYERS' EXISTING CARDS RATHER THAN ADDING A NEW VERSION ALONGSIDE THEM

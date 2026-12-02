@@ -4,7 +4,6 @@ const POSITION_GROUPS: Record<string, string[]> = {
     OF: ['LF', 'CF', 'RF'],
     C: ['C', 'CA'],
     CA: ['C', 'CA'],
-    'LF/RF': ['LF', 'RF'],
 };
 
 export const OF_POSITIONS = ['LF', 'CF', 'RF'] as const;
@@ -12,7 +11,8 @@ export const IF_POSITIONS = ['1B', '2B', '3B', 'SS'] as const;
 
 /**
  * Returns the defensive rating for a position from a positions_and_defense map.
- * Strips "PH-" prefixes, skips DH, and falls back to group keys (IF, OF, LF/RF).
+ * Strips "PH-" prefixes, skips DH, and falls back to combined keys (e.g. "2B/SS", "LF/RF")
+ * and group keys (IF, OF).
  */
 export function defenseAtPosition(
     positionsAndDefense: Record<string, number> | null | undefined,
@@ -24,6 +24,11 @@ export function defenseAtPosition(
 
     const exact = positionsAndDefense[pos];
     if (exact !== undefined) return exact;
+
+    // Combined multi-position keys (e.g. WOTC "2B/SS", "1B/3B", "LF/RF")
+    for (const [key, val] of Object.entries(positionsAndDefense)) {
+        if (key.includes('/') && key.split('/').includes(pos)) return val;
+    }
 
     for (const [group, members] of Object.entries(POSITION_GROUPS)) {
         if (members.includes(pos)) {

@@ -161,6 +161,20 @@ export function benchBullpenSlotCounts(args: {
 /** Move `cardId` into the open `toPosition`, or swap it with `swapWithCardId` (taking its spot). */
 export type RosterMove = { cardId: string; toPosition: string; swapWithCardId: string | null };
 
+/** A card's showdown positions as roster/lineup slot keys */
+export function expandCardPositions(positions: string[]): string[] {
+    return positions.flatMap(pos => {
+        if (pos === 'CA') return ['C'];  // showdown notation → roster/lineup slot key
+        if (pos === 'LF/RF') return ['LF', 'RF'];
+        if (pos === 'IF') return ['1B', '2B', '3B', 'SS'];
+        if (pos === 'OF') return ['LF', 'CF', 'RF'];
+        return [pos];
+    });
+}
+
+/** The rotation roles a team with `numStarters` starters fills (SP1..SPn) */
+export const activeRotationRoles = (numStarters: number): string[] => ROTATION_ROLES.slice(0, Math.min(numStarters, MAX_STARTERS));
+
 /**
  * Every roster position `card` could be drafted into, in roster-slot notation (C, not CA):
  * the field spots its positions cover plus DH and bench for hitters; the rotation roles for a
@@ -168,17 +182,9 @@ export type RosterMove = { cardId: string; toPosition: string; swapWithCardId: s
  */
 export function getEligiblePositions(card: CardDatabaseRecord, numStarters: number): string[] {
     if (card.is_pitcher) {
-        if ('STARTER' in card.positions_and_defense) return ROTATION_ROLES.slice(0, Math.min(numStarters, MAX_STARTERS));
+        if ('STARTER' in card.positions_and_defense) return activeRotationRoles(numStarters);
         // The bullpen is free-form — every reliever is a generic 'RP', no closer slot.
         return ['RP'];
     }
-    const positions = Object.keys(card.positions_and_defense);
-    const expanded = positions.flatMap(pos => {
-        if (pos === 'CA') return ['C'];  // showdown notation → roster/lineup slot key
-        if (pos === 'LF/RF') return ['LF', 'RF'];
-        if (pos === 'IF') return ['1B', '2B', '3B', 'SS'];
-        if (pos === 'OF') return ['LF', 'CF', 'RF'];
-        return [pos];
-    });
-    return [...new Set([...expanded, 'DH', 'BE'])];
+    return [...new Set([...expandCardPositions(Object.keys(card.positions_and_defense)), 'DH', 'BE'])];
 }

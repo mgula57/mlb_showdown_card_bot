@@ -13,6 +13,15 @@ const ANON_ID_KEY = 'showdown.anonId';
 const SESSION_ID_KEY = 'showdown.sessionId';
 
 const memoryIds: Record<string, string> = {};
+
+/** Read at module load, before any request creates the anon id, so it reflects earlier visits only.
+ *  Blocked storage counts as returning. Browsers that disable tracking never store one, so they read as new. */
+const hadAnonIdAtLoad = (() => {
+    try { return localStorage.getItem(ANON_ID_KEY) !== null; } catch { return true; }
+})();
+
+/** True when this browser had visited before this page load. */
+export const isReturningVisitor = (): boolean => hadAnonIdAtLoad;
 let sessionIsNew = false;
 
 function readOrCreate(storage: () => Storage, key: string, onCreate?: () => void): string {

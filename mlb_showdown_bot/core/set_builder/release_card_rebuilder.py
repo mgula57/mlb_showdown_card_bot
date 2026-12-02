@@ -55,7 +55,7 @@ class ReleaseCardRebuilder:
     def _rebuilt_card(self, snapshot: dict, card_id: str, chart_version: int, is_variable_speed: bool) -> ShowdownPlayerCard:
         card_data = snapshot.get('card_data')
         if not card_data:
-            archived_card = self.db.fetch_cards_for_roster_slots([{'card_id': card_id, 'card_source': 'BOT'}]).get(str(card_id))
+            archived_card = self.db.fetch_cards_for_roster_slots([{'card_id': card_id, 'card_source': 'BOT'}], split_two_way_sides=False).get(str(card_id))
             if archived_card is None:
                 raise ReleaseCardRebuildError('Card not found in the archive.')
             card_data = archived_card.as_json()

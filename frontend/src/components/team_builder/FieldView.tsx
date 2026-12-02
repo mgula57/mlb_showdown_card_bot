@@ -5,7 +5,8 @@ import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { CardItemCompactFromCardDatabaseRecord, type CardItemStatBadge } from '../cards/CardItemCompact';
 import { FaPlus, FaPencil, FaArrowsUpDownLeftRight } from 'react-icons/fa6';
 import { defenseAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
-import { orderedBullpen } from '../../domain/roster';
+import { orderedBullpen, twoWayPtsMultipliers } from '../../domain/roster';
+import { rosterSlotCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
 import { SectionHeader } from '../shared/SectionHeader';
 import { Modal } from '../shared/Modal';
@@ -13,7 +14,6 @@ import { CardDetail } from '../cards/CardDetail';
 import { SlotSavingOverlay } from './SlotSavingOverlay';
 import { CardNotFoundOverlay } from '../shared/CardNotFoundOverlay';
 import { type RosterMoveControls, type RosterMoveSlotState, moveSlotClass } from '../../hooks/useRosterMove';
-import { twoWayPtsMultipliers } from '../../domain/roster';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { smoothScrollBehavior } from '../../hooks/usePrefersReducedMotion';
 import { FieldArt, FIELD_ART_HEADROOM_PADDING } from '../games/GameField';
@@ -53,6 +53,8 @@ export type FieldViewRosterData<Slot extends RosterSlotRef = TeamRosterSlot> = {
     benchPtsMultiplier: number;
     /** Discount for a two-way player's pitching card (`teamTwoWayPtsMultiplier`); unset = none. */
     twoWayPtsMultiplier?: number;
+    /** The team's two-way discount, so a two-way side's tile and section totals show what it costs */
+    twoWayDiscount?: TwoWayDiscountSetting;
     bullpenOrderCustom?: boolean;
     minBench: number;
     minBullpen: number;
@@ -185,9 +187,12 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     const colorArmC = armC ? (armC > 7 ? 'text-(--green)' : armC > 3 ? 'text-(--warning)' : 'text-(--red)') : 'text-primary';
 
     const pts = (cardId: string) => cardMap[cardId]?.points ?? 0;
+    // League rule: a two-way player's pitching card at a discount while his hitting card is also rostered
     const twoWayMultiplier = twoWayPtsMultipliers((rosterData?.roster ?? []).map(slot => slot.card_id), cardMap, rosterData?.twoWayPtsMultiplier);
-    const pitcherPts = (cardId: string) => Math.round(pts(cardId) * twoWayMultiplier(cardId));
-
+    // What a slot costs the team (bench multiplier, two-way discount): tiles show it, section totals sum it
+    const costRules = { bench_pts_multiplier: rosterData?.benchPtsMultiplier ?? 1, ...rosterData?.twoWayDiscount };
+    const slotCost = (cardId: string, rosterPosition: string) =>
+        Math.round(rosterSlotCost(costRules, { card_id: cardId, roster_position: rosterPosition }, pts(cardId)) * twoWayMultiplier(cardId));
     const moveStateFor = (position: string, occupantId: string | null): RosterMoveSlotState =>
         move?.slotState(position, occupantId) ?? { isMoving: false, isTarget: false, isDimmed: false };
     /** A filled card's corner button: Replace while slots can be refilled, else Move (when moves are on). */
@@ -218,10 +223,10 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     // (field_position: 'SP') for the starting pitcher himself. He's already counted under
     // Rotation, so exclude that slot here to avoid double-counting his points/slot-count.
     const positionPlayerSlots = lineup.slots.filter(s => s.field_position !== 'SP');
-    const lineupPts = positionPlayerSlots.reduce((sum, slot) => sum + (cardMap[slot.card_id]?.points ?? 0), 0);
-    const benchPts    = benchSlots.reduce((sum, s) => sum + Math.round(pts(s.card_id) * (rosterData?.benchPtsMultiplier ?? 1)), 0);
-    const rotationPts = (ROTATION_ROLES as readonly string[]).reduce((sum, role) => { const r = rotByRole[role]; return r ? sum + pitcherPts(r.card_id) : sum; }, 0);
-    const bullpenPts  = bullpenSlots.reduce((sum, r) => sum + pitcherPts(r.card_id), 0);
+    const lineupPts = positionPlayerSlots.reduce((sum, slot) => sum + slotCost(slot.card_id, slot.field_position), 0);
+    const benchPts    = benchSlots.reduce((sum, s) => sum + slotCost(s.card_id, 'BE'), 0);
+    const rotationPts = (ROTATION_ROLES as readonly string[]).reduce((sum, role) => { const r = rotByRole[role]; return r ? sum + slotCost(r.card_id, role) : sum; }, 0);
+    const bullpenPts  = bullpenSlots.reduce((sum, r) => sum + slotCost(r.card_id, 'RP'), 0);
     const totalPts    = lineupPts + benchPts + rotationPts + bullpenPts;
 
     // ---- KPI computations ----
@@ -255,7 +260,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
 
     const sections = rosterData ? [
         {
-            label: 'Rotation', total: rotationPts, maxPlayers: rosterData.maxRotation,
+            label: 'Rotation', total: rotationPts, maxPlayers: rosterData.maxRotation, slotPosition: (role: string) => role,
             roles: [...ROTATION_ROLES].slice(0, rosterData?.maxRotation) as string[],
             placeholderLabel: undefined as string | undefined,
             kpis: rotationKpis,
@@ -266,7 +271,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
             onItemClick: onRoleClick && !readOnly ? (role: string) => onRoleClick(role, rotByRole[role] ?? null) : undefined,
         },
         {
-            label: 'Bullpen', total: bullpenPts,
+            label: 'Bullpen', total: bullpenPts, slotPosition: () => 'RP',
             roles: genericRoles(bullpenRowCount, 'RP'),
             placeholderLabel: 'RP',
             kpis: bullpenKpis,
@@ -279,6 +284,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
         {
             label: 'Bench',
             total: benchPts,
+            slotPosition: () => 'BE',
             roles: genericRoles(benchRowCount, 'BE'),
             placeholderLabel: 'BE',
             kpis: benchKpis,
@@ -287,7 +293,6 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
             movePosition: () => 'BE',
             occupantId: (role: string) => benchSlots[Number(role.slice(2)) - 1]?.card_id ?? null,
             onItemClick: onBenchClick && !readOnly ? (role: string) => onBenchClick(benchSlots[Number(role.slice(2)) - 1] ?? null) : undefined,
-            ptsMultiplier: rosterData?.benchPtsMultiplier,
         },
     ] : [];
 
@@ -369,6 +374,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                                     card={card}
                                     className={`${isPeerHovered ? 'scale-[1.05]' : 'hover:scale-[1.05]'} active:scale-[0.975] transition-transform`}
                                     fieldPosition={pos}
+                                    ptsCost={slotCost(card.card_id, pos)}
                                     detailStat1Category={detailStat1Category}
                                     statBadge={statBadgeMap?.[card.card_id]}
                                     onClick={move?.movingCardId
@@ -405,7 +411,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
         </>
     );
 
-    const sectionList = sections.map(({ label, roles, total, kpis, getCard, hasAssignment, onItemClick, maxPlayers, ptsMultiplier, placeholderLabel, movePosition, occupantId }) => {
+    const sectionList = sections.map(({ label, roles, total, kpis, getCard, hasAssignment, onItemClick, maxPlayers, slotPosition, placeholderLabel, movePosition, occupantId }) => {
         const filledCount = roles.filter(r => getCard(r)).length;
         const onReplace = emptySlotsOnly ? undefined : onItemClick;
         return (
@@ -436,7 +442,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                                         <CardItemCompactFromCardDatabaseRecord
                                             card={card}
                                             className={`${isPeerHovered ? 'scale-[1.025]' : 'hover:scale-[1.025]'} active:scale-[0.975] transition-transform`}
-                                            ptsMultiplier={(ptsMultiplier ?? 1) * twoWayMultiplier(card.card_id)}
+                                            ptsCost={slotCost(card.card_id, slotPosition(role))}
                                             statBadge={statBadgeMap?.[card.card_id]}
                                             isSelected={moveState.isMoving}
                                             onClick={move?.movingCardId

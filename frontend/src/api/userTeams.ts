@@ -2,6 +2,7 @@ import type { CardSource } from '../types/cardSource';
 import type { CardDatabaseRecord } from './card_db/cardDatabase';
 import { activeSources, allowedSetsForSource } from '../domain/teamSets';
 import { containsProfanity } from '../domain/profanity';
+import type { TwoWayDiscountMode } from '../domain/twoWay';
 
 const API_BASE = import.meta.env.PROD ? "/api" : "http://127.0.0.1:5000/api";
 
@@ -71,6 +72,10 @@ export type Team = {
     min_bullpen: number;
     num_starters: number;
     bench_pts_multiplier: number;
+    /** Two-way cards' discount: 'MULTIPLIER' scales each two-way card's total by the value (1 = the
+     *  plain hitting + pitching sum), 'FLAT' takes the value off each one. See `twoWayDiscountPoints`. */
+    two_way_discount_mode?: TwoWayDiscountMode;
+    two_way_discount_value?: number;
     /** True once the owner has ordered the bullpen by hand: roster order is then its ranking. */
     bullpen_order_custom?: boolean;
     allowed_sets: string[] | null;
@@ -106,6 +111,9 @@ export type Team = {
     created_at: string | null;
     updated_at: string | null;
     total_points: number;
+    /** `total_points` without the team's two-way discount: what challenges check their points limit
+     *  against. Missing on synthetic (historical / All-Star / era) teams, which never discount. */
+    full_price_points?: number;
 };
 
 /**
@@ -148,6 +156,8 @@ export type TeamSummary = {
     created_at: string | null;
     updated_at: string | null;
     total_points: number;
+    /** `total_points` without the team's two-way discount: what challenges check their points limit against */
+    full_price_points?: number;
     roster_count: number;
     is_drafting: boolean;
     top_players: CardDatabaseRecord[];
@@ -398,6 +408,8 @@ export function buildForkPayload(source: Team): TeamCreatePayload {
         min_bullpen: source.min_bullpen,
         num_starters: source.num_starters,
         bench_pts_multiplier: source.bench_pts_multiplier,
+        two_way_discount_mode: source.two_way_discount_mode,
+        two_way_discount_value: source.two_way_discount_value,
         bullpen_order_custom: source.bullpen_order_custom,
         allowed_sets: source.allowed_sets,
         allowed_sets_by_source: source.allowed_sets_by_source,
@@ -537,7 +549,15 @@ export type AutofillStrategy = {
     /** When true, the server wipes the current roster before filling so autofill drafts a clean
      *  team against the full budget instead of topping up around existing picks. */
     replace_existing?: boolean;
+    /** One-off bounds on the lineup's summed IF (1B/2B/3B/SS) / OF (LF/CF/RF) defense. A
+     *  challenge's own minimums still apply on top; the server keeps whichever is stricter. */
+    team_defense?: TeamDefenseBounds;
 };
+
+export type TeamDefenseBounds = Partial<Record<
+    'min_team_defense_if' | 'max_team_defense_if' | 'min_team_defense_of' | 'max_team_defense_of',
+    number
+>>;
 
 export type AutofillResult = {
     roster: TeamRosterSlot[];
@@ -605,8 +625,11 @@ export async function autofillTeam(
             pts_distribution: strategy.pts_distribution,
             pitching_strategy: strategy.pitching_strategy,
             hitting_strategy: strategy.hitting_strategy,
+            defense_strategy: strategy.defense_strategy,
+            catcher_defense_strategy: strategy.catcher_defense_strategy,
             pts_target: strategy.pts_target,
             replace_existing: strategy.replace_existing ?? false,
+            team_defense: strategy.team_defense ?? {},
             active_filters: activeFilters ?? {},
         }),
     });

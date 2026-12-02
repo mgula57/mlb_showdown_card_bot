@@ -8,7 +8,8 @@ from enum import Enum
 from io import BytesIO
 from urllib.parse import urljoin, urlparse
 from pydantic import BaseModel, PrivateAttr, ValidationInfo, field_validator
-from typing import ClassVar, Optional, Union
+from typing import ClassVar, NamedTuple, Optional, Union
+from PIL import Image
 
 from ...core.shared.nationality import WBCTeam
 
@@ -207,6 +208,13 @@ class PlayerImageComponent(str, Enum):
         ]
     
     @property
+    def is_card_art(self) -> bool:
+        """Art laid out over the whole card (parallels, edition art, team color/logo washes) rather than
+        around the player photo. Mostly the custom-crop-ignoring components, plus card art that is cropped
+        like the photo. Two-way layouts keep card art fixed while each side's photo moves."""
+        return self.ignores_custom_crop or self.name in ['MOONLIGHT', 'POSTSEASON']
+
+    @property
     def crop_adjustment_02_03(self) -> tuple[int, int]:
         match self.name:
             case "WHITE_CIRCLE" | "BLACK_CIRCLE" | "TEAM_COLOR" | "TEAM_LOGO": return (75,0)
@@ -272,6 +280,22 @@ class PlayerImageComponent(str, Enum):
             case "ELLIPSE_SMALL": return 200
             case _: return None
 
+
+class PlayerImageLayer(NamedTuple):
+    """One layer of the card's player image, pasted in list order.
+
+    `is_card_art` marks art laid out over the whole card (see `PlayerImageComponent.is_card_art`, plus
+    the parallels' built frames) rather than the player photo and the layers that follow the player.
+    """
+    image: Image.Image
+    xy: tuple[int, int]
+    is_card_art: bool = False
+    component: Optional['PlayerImageComponent'] = None  # NONE FOR BUILT LAYERS (EX: PARALLEL FRAMES, UPLOADED PHOTOS)
+
+    @property
+    def is_photo_background(self) -> bool:
+        """The player photo's own background, which moves with the photo but sits under the card art."""
+        return self.component == PlayerImageComponent.BACKGROUND
 
 # ---------------------------------------
 # MARK: SPECIAL EDITION
@@ -622,6 +646,9 @@ class AutoImageFile(BaseModel):
     player_type_override: Optional[str] = None
     is_postseason: bool = False
     is_wbc: bool = False
+    is_two_way: bool = False # ALTERNATE IMAGE FOR TWO-WAY CARDS (EX: RE-CENTERED PLAYER), NOT A REGULAR CARD MATCH
+
+    TWO_WAY_TAG: ClassVar[str] = '(TWOWAY)' # NO HYPHEN, FILE NAME PARTS ARE SPLIT ON '-'
 
     @classmethod
     def from_file_name(cls, file_name: str) -> Optional['AutoImageFile']:
@@ -657,6 +684,8 @@ class AutoImageFile(BaseModel):
                 attributes['team_id'] = value
             if text == '(POST)':
                 attributes['is_postseason'] = True
+            if text.upper() == cls.TWO_WAY_TAG:
+                attributes['is_two_way'] = True
             if has_parenthesis and ('Hitter' in text or 'Pitcher' in text):
                 # KEEP PARENTHESIS AND LOWERCASE TO MATCH STATS ARCHIVE (e.g., (hitter), (pitcher))
                 attributes['player_type_override'] = text.lower()
@@ -666,8 +695,8 @@ class AutoImageFile(BaseModel):
         return cls(player_name=' '.join(player_name_parts), **attributes)
 
     def match_type(self, year: str, team_id: Optional[str], player_type_override: Optional[str]) -> ImageMatchType:
-        """How well this image fits a card. Postseason/WBC images never count, matching the card_bot classification."""
-        if self.is_postseason or self.is_wbc or (self.player_type_override or None) != (player_type_override or None):
+        """How well this image fits a card. Postseason/WBC/two-way images never count, matching the card_bot classification."""
+        if self.is_postseason or self.is_wbc or self.is_two_way or (self.player_type_override or None) != (player_type_override or None):
             return ImageMatchType.NO_MATCH
         is_year_match = self.year == str(year)
         is_team_match = team_id is not None and self.team_id == team_id
@@ -865,6 +894,7 @@ class ShowdownImage(BaseModel):
     color_secondary: str = "#ffffff"
     coloring: ImageColoring = ImageColoring.PRIMARY
     parallel_coloring: ParallelColoring = ParallelColoring.DEFAULT
+    is_team_colored_chart: bool = False # 04/05 ONLY: CHART BACKGROUND IN THE TEAM COLOR PICKED BY `coloring`
 
     # STATS
     stat_highlights_type: StatHighlightsType = StatHighlightsType.NONE
@@ -878,6 +908,19 @@ class ShowdownImage(BaseModel):
     upload_to_supabase: Optional[bool] = None
     storage_path: Optional[str] = None
     thumbnail_storage_path: Optional[str] = None
+
+    # USER-CHOSEN STYLE: ONE CARD IMAGE'S LOOK, AS OPPOSED TO WHAT'S SPECIFIC TO A SIDE'S PLAYER (PHOTO SOURCE,
+    # TEAM COLORS, STAT HIGHLIGHTS, AWARDS) OR TO A RENDER (OUTPUT PATHS)
+    STYLE_FIELDS: ClassVar[tuple[str, ...]] = (
+        'edition', 'expansion', 'parallel', 'special_edition', 'set_name', 'set_year', 'set_number', 'add_one_to_set_year',
+        'show_year_text', 'is_bordered', 'hide_team_logo', 'nickname_index', 'glow_multiplier', 'is_dark_mode',
+        'coloring', 'parallel_coloring', 'is_team_colored_chart', 'stat_highlights_type', 'disable_showing_stat_highlights',
+    )
+
+    def copy_style_from(self, other: 'ShowdownImage') -> None:
+        """Take `other`'s style (`STYLE_FIELDS`), ex: a two-way card's pitching side follows the hitting side, which owns the image."""
+        for field in self.STYLE_FIELDS:
+            setattr(self, field, getattr(other, field))
 
     def update_special_edition(self, has_nationality: bool = False, has_wbc_info: bool = False, enable_cooperstown_special_edition: bool = False, year:str = None, is_04_05: bool = False) -> None:
         if self.special_edition == SpecialEdition.NONE:
@@ -962,6 +1005,11 @@ class ShowdownImage(BaseModel):
         except:
             return None
 
+
+    @property
+    def shows_stat_highlights(self) -> bool:
+        """Whether the card image draws the stat highlights bar."""
+        return self.stat_highlights_type.has_image and not self.disable_showing_stat_highlights
 
     # BACKWARDS COMPATIBILITY
     @property

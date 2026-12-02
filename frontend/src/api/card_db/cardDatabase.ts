@@ -25,6 +25,22 @@ export const IMAGE_MATCH_TYPE_OPTIONS: { value: ImageMatchType; label: string }[
     { value: 'no match', label: 'No Match' },
 ];
 
+/** `card_bot.two_way`: a summary of a two-way card's other side (built in `build_card_bot_view`) */
+export type CardDatabaseTwoWaySide = {
+    points?: number;
+    command?: number;
+    outs?: number;
+    is_pitcher?: boolean;
+    ip?: number;
+    speed?: number;
+    hand?: string;
+    positions_and_defense_string?: string;
+    positions_list?: string[];
+    icons_list?: string[];
+    chart_ranges?: Record<string, string>;
+    stat_highlights_list?: string[];
+};
+
 /**
  * Represents a card record from the database with both stats and card data
  */
@@ -41,7 +57,15 @@ export type CardDatabaseRecord = {
     name: string;
     player_type: string;
     player_type_override: string;
+    /** Stats archive tag for a known two-way player. Not a two-way card - see `is_two_way_card`. */
     is_two_way: boolean;
+    /** Two-way card (both roles on one card). It has a row per side sharing `card_id`: this row's
+     *  columns describe `two_way_side`, `points` is the total, and `two_way` summarizes the other side. */
+    is_two_way_card?: boolean;
+    two_way_side?: 'HITTER' | 'PITCHER' | null;
+    two_way?: CardDatabaseTwoWaySide | null;
+    /** What this row's own side is worth (a two-way roster slot's cost before discounts). Same as `points` for other rows. */
+    side_points?: number | null;
     primary_positions: string[];
     secondary_positions: string[];
     g: number;

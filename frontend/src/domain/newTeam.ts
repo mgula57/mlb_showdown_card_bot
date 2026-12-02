@@ -60,7 +60,7 @@ export type RequiredPlayer = { bref_id: string; position: string; name?: string 
 
 /** Challenge-only roster rules (mirrors `PlayerFilterSet.ROSTER_RULE_KEYS`): they judge the whole
  *  roster at launch - required players, lineup IF/OF defense totals - rather than filter cards. */
-const ROSTER_RULE_KEYS = new Set(['required_players', 'min_team_defense_if', 'min_team_defense_of']);
+const ROSTER_RULE_KEYS = new Set(['required_players', 'min_team_defense_if', 'min_team_defense_of', 'max_team_defense_if', 'max_team_defense_of']);
 
 /** Splits a challenge's `player_filters` into the real picker filters and its `required_players`.
  *  The roster rules are kept off the team's own filters. */

@@ -26,6 +26,7 @@ from typing import Any, ClassVar, Optional, Union
 
 # INTERNAL
 from ..shared.team import Team
+from ..shared.color import TEMPLATE_COLOR_FALLBACKS_04_05
 from ..shared.icon import Icon
 from ..shared.player_position import PositionSlot, PositionSlotParent
 from ..shared.nationality import Nationality, WBCTeam
@@ -45,7 +46,7 @@ from .stats.datasource import Datasource
 
 from .sets import Set, Era, SpeedMetric, PlayerType, PlayerSubType, Position, PlayerImageComponent, TemplateImageComponent, ValueRange, Chart, ImageParallel
 from .chart import ChartCategory, Stat, ChartAccuracyBreakdown
-from .images import ImageLibrary, ImageMatchScore, ImageSource, ImageSourceType, SpecialEdition, Edition, Expansion, ShowdownImage, StatHighlightsType, StatHighlightsCategory
+from .images import AutoImageFile, ImageLibrary, ImageMatchScore, PlayerImageLayer, ImageSource, ImageSourceType, SpecialEdition, Edition, Expansion, ShowdownImage, StatHighlightsType, StatHighlightsCategory
 from .points import Points, PointsMetric, PointsBreakdown
 from .variable_speed import VariableSpeedVariant
 from .command_out_selections import CommandOutSelection, CommandOutSelections
@@ -118,6 +119,11 @@ class ShowdownPlayerCard(BaseModel):
     # PROCESSED BY CLASS
     image: ShowdownImage = ShowdownImage()
     _has_breakout_frame: bool = False # SET WHILE RENDERING THE BREAKOUT PARALLEL
+    _is_rendering_two_way: bool = False # SET WHILE RENDERING A TWO-WAY CARD, PREFERS (TWOWAY) TAGGED AUTO IMAGES
+    _includes_cutout: bool = False # SET WHILE RENDERING A TWO-WAY 04/05 CARD, LOADS THE PLAIN CUTOUT ALONGSIDE THE BACKGROUND
+    _photo_framing_set: Optional[Set] = None # SET WHILE RENDERING SOME TWO-WAY LAYOUTS, CROPS THE PLAYER PHOTO LIKE THIS SET'S CARDS
+    _shows_photo_background: bool = True # FALSE WHILE RENDERING A TWO-WAY 00/01 CARD, WHICH DROPS THE PHOTO'S BACKGROUND FOR THE TEAM BACKGROUND
+    _player_photo_files: tuple[str, ...] = () # LIBRARY FILES THE LAST PLAYER IMAGE LOAD MATCHED (TWO-WAY LAYOUTS DRAW A PHOTO SHARED BY BOTH SIDES ONCE)
     chart: Chart = None
     positions_list: list[Position] = []
     positions_and_defense: dict[Position, int] = {}
@@ -137,6 +143,9 @@ class ShowdownPlayerCard(BaseModel):
     projected: dict = {}
     points_breakdown: Points = Points()
     points: int = 0
+    # TWO-WAY CARD (BOTH ROLES ON ONE IMAGE). THIS CARD IS THE HITTING SIDE AND `two_way` HOLDS THE PITCHING SIDE.
+    two_way: Optional['ShowdownPlayerCard'] = None
+    total_points: Optional[int] = None # HITTING + PITCHING POINTS, ONLY SET ON TWO-WAY CARDS
     variable_speed_variant: Optional[VariableSpeedVariant] = None # SPEED/POINTS IF VARIABLE SPEED WERE ON (STANDARD SPEED 2000/2001 HITTERS ONLY)
 
     # FRONTEND
@@ -315,8 +324,7 @@ class ShowdownPlayerCard(BaseModel):
 
         # STATS DISPLAYED ON FRONTEND
         self.real_vs_projected_stats = self._calculate_real_vs_projected_stats()
-        stats_are_adjusted = self.nerf_by_run_value or self.stat_normalizer
-        self.image.stat_highlights_list = self._generate_stat_highlights_list(stats=self.stats_for_card if not stats_are_adjusted else self.stats)
+        self.image.stat_highlights_list = self._generate_stat_highlights_list(stats=self._stat_highlights_stats)
         self.image.award_summary_list = self._generate_award_summary_list(award_summary=self.stats_for_card.get('award_summary', None))
 
         if show_image or self.image.output_folder_path or self.image.upload_to_supabase:
@@ -356,6 +364,7 @@ class ShowdownPlayerCard(BaseModel):
             commands_excluded=self.commands_excluded, is_variable_speed_00_01=self.is_variable_speed_00_01,
             nerf_by_run_value=self.nerf_by_run_value, stat_normalizer=self.stat_normalizer.model_copy(deep=True, update={'summary': None}) if self.stat_normalizer else None,
             image=self.image.model_copy(deep=True),
+            two_way=self.two_way.rebuilt(**overrides) if self.two_way else None,
         )
         inputs.update(overrides)
         return ShowdownPlayerCard(**inputs)
@@ -762,8 +771,9 @@ class ShowdownPlayerCard(BaseModel):
     def team_override_for_images(self) -> Team:
         """ Team override to use for background images and colors (ex: CC)"""
         
-        # COOPERSTOWN COLLECTION LOGO
-        if self.image.edition == Edition.COOPERSTOWN_COLLECTION or self.image.parallel == ImageParallel.GOLD_FRAME:
+        # COOPERSTOWN COLLECTION LOGO. GOLD FRAME'S IS ONLY A FALLBACK UNDER ITS PHOTO BACKGROUND, SO IT KEEPS THE TEAM WITHOUT ONE
+        is_gold_frame_over_photo_background = self.image.parallel == ImageParallel.GOLD_FRAME and self._shows_photo_background
+        if self.image.edition == Edition.COOPERSTOWN_COLLECTION or is_gold_frame_over_photo_background:
             return Team.CCC
         
         # HIDE TEAM LOGO, USE MLB
@@ -808,6 +818,11 @@ class ShowdownPlayerCard(BaseModel):
             return unidecode.unidecode(self.nicknames[self.image.nickname_index - 1])
         
         return unidecode.unidecode(self.name)
+
+    @property
+    def name_on_card_image(self) -> str:
+        """Uppercased name printed on the card image. The Mystery parallel hides it."""
+        return "????? ?????" if self.image.parallel == ImageParallel.MYSTERY else self.name_for_visuals.upper()
 
     @property
     def last_name(self) -> str:
@@ -2360,6 +2375,21 @@ class ShowdownPlayerCard(BaseModel):
         
         return stats_for_real_pa
 
+    @property
+    def _stat_highlights_stats(self) -> dict:
+        """Stats the highlights are drawn from: real stats, unless the card's stats were adjusted (run value nerf/normalizer)."""
+        stats_are_adjusted = self.nerf_by_run_value or self.stat_normalizer
+        return self.stats_for_card if not stats_are_adjusted else self.stats
+
+    def stat_highlights_with_ops(self) -> list[str]:
+        """Stat highlights with the slashline swapped for OPS, for bars with less room (ex: a two-way card's hitting half)."""
+        ops = self._stat_highlights_stats.get('onbase_plus_slugging', None)
+        is_slashline = lambda stat: stat.count('/') == 2
+        if ops is None or len(str(ops)) == 0:
+            return self.image.stat_highlights_list or []
+        ops_text = f"{self._stat_formatted('onbase_plus_slugging', float(ops))} OPS"
+        return [ops_text if is_slashline(stat) else stat for stat in (self.image.stat_highlights_list or [])]
+
     def _generate_stat_highlights_list(self, stats:dict[str: any]) -> list[str]:
         """Get the most relevant stats for a player. Ranks automatically based on relevance.
 
@@ -2578,6 +2608,77 @@ class ShowdownPlayerCard(BaseModel):
                                         positions_and_defense=self.positions_and_defense,
                                         speed_or_ip=self.ip if self.is_pitcher else self.speed.speed)
         self.points: int = self.points_breakdown.total_points
+        self.total_points = self.points + self.two_way.points if self.two_way else None
+
+    def attach_two_way_side(self, pitching_side: 'ShowdownPlayerCard') -> None:
+        """Make this (hitting) card a two-way card that also carries the player's pitching side.
+
+        Args:
+          pitching_side: Fully built pitcher card for the same player and stats period.
+        """
+        self.two_way = pitching_side
+        self.total_points = self.points + pitching_side.points
+        # TRENDS (EX: WEEKLY POINTS CHANGE) TRACK THE TOTAL, SINCE THAT'S WHAT THE CARD COSTS
+        if self.points_change or pitching_side.points_change:
+            hitting_change, pitching_change = self.points_change or {}, pitching_side.points_change or {}
+            self.points_change = {
+                period: hitting_change.get(period, 0) + pitching_change.get(period, 0)
+                for period in hitting_change.keys() | pitching_change.keys()
+            }
+
+    def as_two_way_card(self, pitching_side: 'ShowdownPlayerCard') -> 'ShowdownPlayerCard':
+        """A copy of this (hitting) card carrying a copy of `pitching_side`. Both inputs are left as-is,
+        so bulk jobs can store each side's own card alongside the two-way card.
+
+        Args:
+          pitching_side: Fully built pitcher card for the same player and stats period.
+        """
+        two_way_card = self.model_copy(deep=True)
+        two_way_card.attach_two_way_side(pitching_side.model_copy(deep=True))
+        return two_way_card
+
+    @property
+    def _two_way_pairing_key(self) -> tuple:
+        """Cards for the same player, season and set share this key (same player id as the archive's)."""
+        return (str(self.year), self.set, str(self.mlb_id) if self.mlb_id else self.bref_id)
+
+    @classmethod
+    def two_way_cards_from_sides(cls, cards: list['ShowdownPlayerCard'], two_way_player_ids: set[str]) -> list['ShowdownPlayerCard']:
+        """Two-way cards for every two-way player in `cards` that has both a hitter and a pitcher card
+        for the same season and set (sets without a two-way layout are skipped).
+
+        Args:
+          cards: Built single-role cards, ex: a bulk archive run.
+          two_way_player_ids: Bref ids and/or MLB ids (as strings) of the players to pair.
+
+        Returns:
+          New two-way cards. `cards` is unchanged.
+        """
+        from .two_way_image import TwoWayCardImage
+        sides: dict[tuple, dict[PlayerType, ShowdownPlayerCard]] = {}
+        for card in cards:
+            if card.is_two_way or not TwoWayCardImage.supports(card.set):
+                continue
+            if card.bref_id not in two_way_player_ids and str(card.mlb_id) not in two_way_player_ids:
+                continue
+            sides.setdefault(card._two_way_pairing_key, {})[card.player_type] = card
+
+        return [
+            player_sides[PlayerType.HITTER].as_two_way_card(player_sides[PlayerType.PITCHER])
+            for player_sides in sides.values()
+            if PlayerType.HITTER in player_sides and PlayerType.PITCHER in player_sides
+        ]
+
+    @property
+    def is_two_way(self) -> bool:
+        """True when this card carries both the hitting and pitching sides."""
+        return self.two_way is not None
+
+    @property
+    def has_two_way_layout(self) -> bool:
+        """True when the two-way card has a dedicated image layout for its set."""
+        from .two_way_image import TwoWayCardImage
+        return self.is_two_way and TwoWayCardImage.supports(self.set)
 
     def calculate_points(self, projected:dict, positions_and_defense:dict[Position, int], speed_or_ip:int) -> Points:
         """Derive player's value. Uses constants to compare against other cards in set.
@@ -3020,11 +3121,28 @@ class ShowdownPlayerCard(BaseModel):
             _hr   = float(self.projected.get('HR') or 0)
             _h    = _h1b + _h2b + _h3b + _hr
             _outs = _so + _pu + _gb + _fb
+
+            # The chart's walks include HBP (see `_clean_stats`), which WHIP leaves out, so take the
+            # pitcher's real HBP rate back out of the projected walks for WHIP.
+            _real_pa  = float(self.stats_for_card.get('PA') or 0)
+            _hbp_rate = float(self.stats_for_card.get('HBP') or 0) / _real_pa if _real_pa > 0 else 0.0
+
+            # Innings count every out, not just the one ending each plate appearance (double plays,
+            # caught stealing, pickoffs, outs on the bases): ~5% more outs per PA-ending out. Use the
+            # pitcher's real ratio, falling back to that average when IP isn't known.
+            _outs_per_pa_out = 1.05
+            _real_ip = self.stats_for_card.get('IP', None)
+            _real_pa_outs = _real_pa - float(self.stats_for_card.get('H') or 0) - float(self.stats_for_card.get('BB') or 0)
+            if _real_ip not in (None, '') and _real_pa_outs > 0:
+                _real_outs = total_ip_for_calculations(float(_real_ip)) * 3
+                if _real_outs > 0:
+                    _outs_per_pa_out = min(max(_real_outs / _real_pa_outs, 1.0), 1.15)
+
             if _outs > 0 and _pa > 0:
-                _bf_per_9    = 27.0 * _pa / _outs
+                _bf_per_9    = 27.0 * _pa / (_outs * _outs_per_pa_out)
                 _runs_per_pa = (_bb * 0.30 + _h1b * 0.46 + _h2b * 0.76 + _h3b * 1.04 + _hr * 1.42 - _outs * 0.09) / _pa
                 projected_by_alias['ERA']  = round(max(0.0, _runs_per_pa * _bf_per_9), 2)
-                projected_by_alias['WHIP'] = round((_h + _bb) / _pa * _bf_per_9 / 9, 2)
+                projected_by_alias['WHIP'] = round((_h + max(_bb - _hbp_rate * _pa, 0.0)) / _pa * _bf_per_9 / 9, 2)
                 projected_by_alias['K/9']  = round(_so / _pa * _bf_per_9, 2)
 
             for alias, stat_key in [('ERA', 'earned_run_avg'), ('WHIP', 'whip'), ('K/9', 'strikeouts_per_nine')]:
@@ -3062,6 +3180,10 @@ class ShowdownPlayerCard(BaseModel):
 
         # GAMES/IP
         final_player_data.append(RealVsProjectedStat(stat='G', real=self.stats_for_card.get('G', 0)))
+        games_started_raw = self.stats_for_card.get('GS', None)
+        games_started = int(float(games_started_raw)) if games_started_raw not in (None, '') else 0
+        if self.is_pitcher and games_started > 0:
+            final_player_data.append(RealVsProjectedStat(stat='GS', real=games_started))
         ip_real = self.stats_for_card.get('IP', None)
         if ip_real:
             final_player_data.append(RealVsProjectedStat(stat='IP', real=self.stats_for_card.get('IP', 0)))
@@ -3335,15 +3457,23 @@ class ShowdownPlayerCard(BaseModel):
             card_image = Image.open(BytesIO(response.content))
             self.save_image(image=card_image, start_time=start_time, show=show, img_name_prefix=img_name_prefix, img_name_suffix=img_name_suffix)
             return
-        
+
+        # TWO-WAY CARDS: THE HITTING SIDE OWNS THE IMAGE, SO THE PITCHING SIDE TAKES ITS STYLE (EX: A CLIENT
+        # RESTYLING ONLY THE TOP-LEVEL CARD WOULD OTHERWISE LEAVE THE PITCHER'S HALF IN ITS OLD PARALLEL)
+        if self.has_two_way_layout:
+            self.two_way.image.copy_style_from(self.image)
+            self.two_way.stats_period.disable_display_text_on_card = self.stats_period.disable_display_text_on_card
+
         # CHECK FOR SPECIAL EDITION
-        self.image.update_special_edition(
-            has_nationality=self.nationality.is_populated, 
-            has_wbc_info=self.wbc_team and self.wbc_team != WBCTeam.NONE and self.wbc_year and self.image.edition == Edition.WBC,
-            enable_cooperstown_special_edition=self.set.enable_cooperstown_special_edition, 
-            year=str(self.stats_period.last_year or self.year), 
-            is_04_05=self.set.is_04_05
-        )
+        self._update_special_edition()
+
+        # TWO-WAY CARDS (BOTH ROLES ON ONE IMAGE) HAVE THEIR OWN LAYOUT PER SET
+        if self.has_two_way_layout:
+            from .two_way_image import TwoWayCardImage
+            self.two_way._update_special_edition()
+            card_image = TwoWayCardImage(hitter=self, pitcher=self.two_way).render()
+            self._finalize_and_save_card_image(card_image=card_image, start_time=start_time, show=show, img_name_prefix=img_name_prefix, img_name_suffix=img_name_suffix)
+            return
         
         # BACKGROUND IMAGE
         card_image = self._background_image()
@@ -3351,15 +3481,14 @@ class ShowdownPlayerCard(BaseModel):
         # PLAYER IMAGE
         # RELEASED ONLY AFTER THE LOOP: THE SAME LAYER OBJECT CAN APPEAR MORE THAN ONCE (EX: ELLIPSES)
         player_image_layers = self._player_image_layers()
-        for img, coordinates in player_image_layers:
-            card_image.paste(img, coordinates, img)
-        self._release_images(*[img for img, _ in player_image_layers])
+        for layer in player_image_layers:
+            card_image.paste(layer.image, layer.xy, layer.image)
+        self._release_images(*[layer.image for layer in player_image_layers])
         del player_image_layers
 
         # ADD HOLIDAY THEME
-        if self.image.edition == Edition.HOLIDAY:
-            holiday_image_path = self._template_img_path('Holiday')
-            holiday_image = Image.open(holiday_image_path)
+        holiday_image = self._holiday_image()
+        if holiday_image:
             card_image.paste(holiday_image,self._coordinates_adjusted_for_bordering(coordinates=(0,0)),holiday_image)
             self._release_images(holiday_image)
 
@@ -3430,14 +3559,9 @@ class ShowdownPlayerCard(BaseModel):
         self._release_images(set_image)
 
         # YEAR CONTAINER
-        if self.image.show_year_text and not self.set.is_year_container_text:
-            paste_location = self.set.template_component_paste_coordinates(TemplateImageComponent.YEAR_CONTAINER)
-
-            # ADJUST IF THERE'S STATS PERIOD TEXT
-            if self.stats_period.show_text_on_card_image and self.set == Set._2003:
-                paste_location = (paste_location[0], paste_location[1] - 65)
-
-            year_container_img = self._year_container_add_on()
+        year_container = self._year_container_layer()
+        if year_container:
+            year_container_img, paste_location = year_container
             card_image.paste(year_container_img, self._coordinates_adjusted_for_bordering(paste_location), year_container_img)
             self._release_images(year_container_img)
 
@@ -3449,24 +3573,41 @@ class ShowdownPlayerCard(BaseModel):
             self._release_images(split_image)
 
         # STAT HIGHLIGHTS
-        if self.image.stat_highlights_type.has_image and not self.image.disable_showing_stat_highlights:
+        if self.image.shows_stat_highlights:
             stat_highlights_img, paste_coordinates = self._stat_highlights_image()
             card_image.paste(stat_highlights_img, self._coordinates_adjusted_for_bordering(paste_coordinates), stat_highlights_img)
             self._release_images(stat_highlights_img)
 
         # EXPANSION
-        if self.image.expansion.has_image:
-            expansion_image = self._expansion_image()
-            if expansion_image:
-                expansion_location = self.set.template_component_paste_coordinates(component=TemplateImageComponent.EXPANSION, expansion=self.image.expansion)
-                if self.image.show_year_text and self.set.is_00_01:
-                    # IF YEAR CONTAINER EXISTS, MOVE OVER EXPANSION LOGO
-                    expansion_location = (expansion_location[0] - 140, expansion_location[1] + 5)
-                
-                card_image.paste(expansion_image, self._coordinates_adjusted_for_bordering(expansion_location), expansion_image)
-                self._release_images(expansion_image)
+        expansion = self._expansion_layer()
+        if expansion:
+            expansion_image, expansion_location = expansion
+            card_image.paste(expansion_image, self._coordinates_adjusted_for_bordering(expansion_location), expansion_image)
+            self._release_images(expansion_image)
 
-        # SAVE AND SHOW IMAGE
+        self._finalize_and_save_card_image(card_image=card_image, start_time=start_time, show=show, img_name_prefix=img_name_prefix, img_name_suffix=img_name_suffix)
+
+    def _update_special_edition(self) -> None:
+        """Resolve the image's special edition (ex: ASG year art, 04/05 Super Season) from the card's context."""
+        self.image.update_special_edition(
+            has_nationality=self.nationality.is_populated, 
+            has_wbc_info=self.wbc_team and self.wbc_team != WBCTeam.NONE and self.wbc_year and self.image.edition == Edition.WBC,
+            enable_cooperstown_special_edition=self.set.enable_cooperstown_special_edition, 
+            year=str(self.stats_period.last_year or self.year), 
+            is_04_05=self.set.is_04_05
+        )
+
+    def _finalize_and_save_card_image(self, card_image:Image.Image, start_time:datetime, show:bool=False, img_name_prefix:str='', img_name_suffix:str='') -> None:
+        """Crop a fully composed card image to its final size, apply image-wide parallels, and save it.
+
+        Args:
+          card_image: Composed card at the card's canvas size (bordered or not).
+          start_time: When image generation started, used for load time.
+          show: Boolean flag for whether to open the final image after creation.
+          img_name_prefix: Optional prefix added to the image name.
+          img_name_suffix: Optional suffix added to the image name.
+        """
+
         # CROP TO 63mmx88mm or bordered
         final_size = self.set.card_size_bordered_final if self.image.is_bordered else self.set.card_size_final
         card_image = self._center_and_crop(card_image,final_size)
@@ -3480,12 +3621,12 @@ class ShowdownPlayerCard(BaseModel):
 
         self.save_image(image=card_image, start_time=start_time, show=show, img_name_prefix=img_name_prefix, img_name_suffix=img_name_suffix)
 
-    def _background_image(self) -> Image.Image:
+    def _background_image(self, include_2000_name_container:bool=True) -> Image.Image:
         """Loads background image for card. Either loads from upload, url, or default
            background.
 
         Args:
-          None
+          include_2000_name_container: Add the 2000 set's name container (two-way cards put the name elsewhere).
 
         Returns:
           PIL image object for the player background.
@@ -3569,7 +3710,7 @@ class ShowdownPlayerCard(BaseModel):
         has_border_already = background_image.size == self.set.card_size_bordered
 
         # IF 2000, ADD NAME CONTAINER
-        if self.set == Set._2000 and not self.image.special_edition.hide_2000_player_name and not self.image.parallel.hides_name_container_2000:
+        if include_2000_name_container and self.set == Set._2000 and not self.image.special_edition.hide_2000_player_name and not self.image.parallel.hides_name_container_2000:
             name_container = self._2000_player_name_container_image()
             background_image.paste(name_container, (0,0), name_container)
 
@@ -3826,12 +3967,13 @@ class ShowdownPlayerCard(BaseModel):
 
         return team_logo, adjusted_paste_coords(logo_paste_coordinates)
 
-    def team_logo_for_background(self, team_override:Team = None, set_override:Set = None) -> tuple[Image.Image, tuple[int,int]]:
+    def team_logo_for_background(self, team_override:Team = None, set_override:Set = None, is_rotation_mirrored:bool = False) -> tuple[Image.Image, tuple[int,int]]:
         """Open and manipulate the team logo used for 2000/2001 team backgrounds.
         
         Args:
           team_override: Optionally use a different team. Used for some special editions like CC.
           set_override: Optionally use a different set's logo style. Used for the Breakout parallel, which uses 2001's on 2000.
+          is_rotation_mirrored: Tilt the logo the opposite way (ex: the pitcher half of a two-way card mirrors the hitter half's logo).
 
         Returns:
           Tuple with:
@@ -3883,7 +4025,7 @@ class ShowdownPlayerCard(BaseModel):
         team_logo = team_logo.resize(size=size, resample=Image.Resampling.LANCZOS)
 
         # ROTATION
-        rotation = team.background_logo_rotation(set=card_set.value)
+        rotation = team.background_logo_rotation(set=card_set.value) * (-1 if is_rotation_mirrored else 1)
         if rotation != 0:
             team_logo = team_logo.rotate(rotation, resample=Image.BICUBIC, expand=True)
 
@@ -3912,9 +4054,10 @@ class ShowdownPlayerCard(BaseModel):
             # 04/05 HAS MORE TEMPLATE OPTIONS
             edition_extension = ''
             default_template_color = self.player_type.template_color_04_05
-            team_color_name = self.team.color_name(year=self.median_year, is_secondary=self.image.parallel_uses_secondary_color, is_showdown_bot_set=self.set.is_showdown_bot)
-            if self.image.special_edition == SpecialEdition.WBC and self.wbc_team:
-                team_color_name = self.wbc_team.color_name(is_secondary=self.image.parallel_uses_secondary_color)
+            parallel_team_color = self._team_template_color_04_05(is_secondary=self.image.parallel_uses_secondary_color)
+            chart_team_color = None
+            if self.image.is_team_colored_chart and not self.image.hide_team_logo:
+                chart_team_color = self._team_template_color_04_05(is_secondary=self.image.use_secondary_color)
 
             if self.image.edition.template_color_0405:
                 edition_extension = f'-{self.image.edition.template_color_0405}'
@@ -3937,10 +4080,12 @@ class ShowdownPlayerCard(BaseModel):
                         edition_extension = '-DARK_BLUE'
                     case _:
                         edition_extension = f'-{default_template_color}'
-            elif self.image.parallel.has_team_color_template_04_05 and team_color_name:
-                edition_extension = f'-{team_color_name}'
+            elif self.image.parallel.has_team_color_template_04_05 and parallel_team_color:
+                edition_extension = f'-{parallel_team_color}'
             elif self.image.parallel.template_color_04_05:
                 edition_extension = f'-{self.image.parallel.template_color_04_05}'
+            elif chart_team_color:
+                edition_extension = f'-{chart_team_color}'
             elif self.image.is_dark_mode:
                 edition_extension = '-BLACK'
             else:
@@ -3950,7 +4095,7 @@ class ShowdownPlayerCard(BaseModel):
                 edition_extension = f"-{self.image.parallel.color_override_04_05_chart}"
             type_template = f'{year}-{type}{edition_extension}'
             template_image = Image.open(self._template_img_path(type_template))
-            if self.image.stat_highlights_type.has_image and not self.image.disable_showing_stat_highlights:
+            if self.image.shows_stat_highlights:
                 bg_image = Image.open(self._template_img_path(f'2004-STAT-HIGHLIGHTS{edition_extension}'))
                 template_image.paste(bg_image, (0, 1975), bg_image)
             elif self.stats_period.show_text_on_card_image:
@@ -4032,6 +4177,23 @@ class ShowdownPlayerCard(BaseModel):
         template_image = self._crop_template_image(template_image)
 
         return template_image
+
+    def _team_template_color_04_05(self, is_secondary:bool) -> Optional[str]:
+        """Name of the 04/05 template color matching one of the team's colors.
+
+        Args:
+          is_secondary: Match the team's secondary color instead of the primary.
+
+        Returns:
+          Template color name, or its stand-in if that color's art is missing. None if nothing matches.
+        """
+
+        color = self.team.color_name(year=self.median_year, is_secondary=is_secondary, is_showdown_bot_set=self.set.is_showdown_bot)
+        has_art = all(
+            os.path.exists(self._template_img_path(f'2004-{component}-{color}'))
+            for component in ['Hitter', 'Pitcher', 'STAT-HIGHLIGHTS', 'STAT-PERIOD-HOLDER']
+        )
+        return color if has_art else TEMPLATE_COLOR_FALLBACKS_04_05.get(color)
 
     def _bot_logo_img(self) -> Image.Image:
         """ Load bot's logo to display on the bottom of the card. 
@@ -4157,7 +4319,7 @@ class ShowdownPlayerCard(BaseModel):
           X coordinate of the right edge of the name text + icons.
         """
 
-        name = "????? ?????" if self.image.parallel == ImageParallel.MYSTERY else self.name_for_visuals.upper()
+        name = self.name_on_card_image
         font_path = self._font_path('HelveticaNeueLtStd107ExtraBlack', extension='otf')
         _, name_width = self._fitted_name_font_and_width(name=name, font_path=font_path, base_size=96, padding=3)
 
@@ -4185,7 +4347,7 @@ class ShowdownPlayerCard(BaseModel):
         """
 
         # PARSE NAME STRING
-        name_upper = "????? ?????" if self.image.parallel == ImageParallel.MYSTERY else self.name_for_visuals.upper()
+        name_upper = self.name_on_card_image
         first, last = self.split_name(name=name_upper, is_nickname=self.is_using_nickname)
         name = first if self.set.has_split_first_and_last_names else name_upper
         futura_black_path = self._font_path('Futura Black')
@@ -4431,12 +4593,12 @@ class ShowdownPlayerCard(BaseModel):
             
         return None, None
 
-    def _metadata_image(self) -> tuple[Image.Image, str]:
+    def _metadata_image(self, include_speed_and_hand:bool=True) -> tuple[Image.Image, str]:
         """Creates PIL image for player metadata. Different across sets.
            TODO: Should probably split this function up.
 
         Args:
-          None
+          include_speed_and_hand: 2000/2001 hitters only. False leaves out the speed/hand line (two-way cards draw it elsewhere).
 
         Returns:
           Tuple
@@ -4475,9 +4637,10 @@ class ShowdownPlayerCard(BaseModel):
                     font_hand = ImageFont.truetype(helvetica_neue_lt_path, size=54)
                     speed_text = self._text_image(text=f'SPEED {self.speed.letter.value}', size=(900, 300), font=font_speed)
                     hand_text = self._text_image(text=self.hand.value, size=(300, 300), font=font_hand)
-                    metadata_image.paste(color, (969 if self.set == Set._2000 else 915, 345 if is_variable_spd_2000 else 342), speed_text)
-                    metadata_image.paste(color, (1212,342), hand_text)
-                    if self.set == Set._2001 or is_variable_spd_2000:
+                    if include_speed_and_hand:
+                        metadata_image.paste(color, (969 if self.set == Set._2000 else 915, 345 if is_variable_spd_2000 else 342), speed_text)
+                        metadata_image.paste(color, (1212,342), hand_text)
+                    if include_speed_and_hand and (self.set == Set._2001 or is_variable_spd_2000):
                         # ADD # TO SPEED
                         font_speed_number = ImageFont.truetype(helvetica_neue_lt_path, size=40)
                         font_parenthesis = ImageFont.truetype(helvetica_neue_lt_path, size=45)
@@ -4846,6 +5009,37 @@ class ShowdownPlayerCard(BaseModel):
                 set_image.paste(number_color, number_paste_location, number_text)
 
         return set_image
+
+    def _holiday_image(self) -> Optional[Image.Image]:
+        """Holiday edition's full card frame art (regular card size), or None for other editions."""
+        if self.image.edition != Edition.HOLIDAY:
+            return None
+        return Image.open(self._template_img_path('Holiday'))
+
+    def _year_container_layer(self) -> Optional[tuple[Image.Image, tuple[int,int]]]:
+        """The optional year container box and where it goes (regular card space), for sets that use a
+        container rather than text next to the logo. None when it isn't shown."""
+        if not self.image.show_year_text or self.set.is_year_container_text:
+            return None
+        paste_location = self.set.template_component_paste_coordinates(TemplateImageComponent.YEAR_CONTAINER)
+
+        # ADJUST IF THERE'S STATS PERIOD TEXT
+        if self.stats_period.show_text_on_card_image and self.set == Set._2003:
+            paste_location = (paste_location[0], paste_location[1] - 65)
+        return self._year_container_add_on(), paste_location
+
+    def _expansion_layer(self) -> Optional[tuple[Image.Image, tuple[int,int]]]:
+        """The expansion logo and where it goes (regular card space). None when there isn't one."""
+        if not self.image.expansion.has_image:
+            return None
+        expansion_image = self._expansion_image()
+        if not expansion_image:
+            return None
+        expansion_location = self.set.template_component_paste_coordinates(component=TemplateImageComponent.EXPANSION, expansion=self.image.expansion)
+        if self.image.show_year_text and self.set.is_00_01:
+            # IF YEAR CONTAINER EXISTS, MOVE OVER EXPANSION LOGO
+            expansion_location = (expansion_location[0] - 140, expansion_location[1] + 5)
+        return expansion_image, expansion_location
 
     def _expansion_image(self) -> Image.Image:
         """Creates image for card expansion (ex: Trade Deadline, Pennant Run)
@@ -5280,7 +5474,7 @@ class ShowdownPlayerCard(BaseModel):
         
     def _add_additional_logo(self, image:Image.Image) -> Image.Image:
         """Add CC/RS/SS/PS logo to existing player_image object.
-           Only for 2000/2001 sets.
+           Only for 2000/2001 sets (and WBC on 02+ sets).
 
         Args:
           image: Current PIL image object for Showdown card.
@@ -5288,18 +5482,30 @@ class ShowdownPlayerCard(BaseModel):
         Returns:
           Updated PIL Image with logos added above the chart.
         """
+        additional_logo = self._additional_logo_image()
+        if additional_logo:
+            logo, paste_coordinates = additional_logo
+            image.paste(logo, self._coordinates_adjusted_for_bordering(paste_coordinates), logo)
+        return image
+
+    def _additional_logo_image(self) -> Optional[tuple[Image.Image, tuple[int,int]]]:
+        """The card's edition logo (CC/RS/SS/PS/ASG/WBC) and where it goes on a regular card.
+           Only for 2000/2001 sets (and WBC on 02+ sets).
+
+        Returns:
+          Tuple of the logo image and its paste coordinates (regular card space), or None.
+        """
 
         # ADD LOGO FOR 02+ SETS FOR WBC
         if not self.set.is_00_01 and self.image.special_edition == SpecialEdition.WBC:
             wbc_logo = self._wbc_image()
             if wbc_logo:
-                paste_coordinates = self.set.template_component_paste_coordinates(TemplateImageComponent.WBC)
-                image.paste(wbc_logo, self._coordinates_adjusted_for_bordering(paste_coordinates), wbc_logo)
-            return image
+                return wbc_logo, self.set.template_component_paste_coordinates(TemplateImageComponent.WBC)
+            return None
         
         # ONLY FOR 00/01 SETS
         if not self.set.is_00_01:
-            return image
+            return None
         
         # DEFINE COORDINATES, START WITH ROOKIE SEASON DESTINATION AND EDIT FOR OTHERS
         match self.image.edition:
@@ -5323,7 +5529,7 @@ class ShowdownPlayerCard(BaseModel):
             x_movement = -35 if self.image.edition == Edition.SUPER_SEASON else 0
             paste_coordinates = (paste_coordinates[0] - 25 + x_movement, paste_coordinates[1] + y_movement)
 
-        # ADD LOGO
+        # LOGO
         match self.image.edition:
             case Edition.ALL_STAR_GAME:
                 logo_name = f'ASG-{self.stats_period.last_year}'
@@ -5344,33 +5550,25 @@ class ShowdownPlayerCard(BaseModel):
                         paste_coordinates = (paste_coordinates[0] - 30, paste_coordinates[1] - 20)
                 
                 logo_size = (logo_size_x, logo_size_y)
-                logo = Image.open(logo_path).convert("RGBA").resize(logo_size, Image.Resampling.LANCZOS)
-                image.paste(logo, self._coordinates_adjusted_for_bordering(paste_coordinates), logo)
+                return Image.open(logo_path).convert("RGBA").resize(logo_size, Image.Resampling.LANCZOS), paste_coordinates
             case Edition.COOPERSTOWN_COLLECTION:
                 logo_name = 'CCC'
                 logo_size = self.set.template_component_size(TemplateImageComponent.TEAM_LOGO)
                 logo_path = self._team_logo_path(name=logo_name)
-                logo = Image.open(logo_path).convert("RGBA").resize(logo_size, Image.Resampling.LANCZOS)
-                image.paste(logo, self._coordinates_adjusted_for_bordering(paste_coordinates), logo)
+                return Image.open(logo_path).convert("RGBA").resize(logo_size, Image.Resampling.LANCZOS), paste_coordinates
             case Edition.SUPER_SEASON:
                 super_season_img, y_adjustment = self._super_season_image()
                 paste_coordinates_x, paste_coordinates_y = paste_coordinates
-                paste_coordinates = (paste_coordinates_x, paste_coordinates_y - 220 + y_adjustment)
-                image.paste(super_season_img, self._coordinates_adjusted_for_bordering(paste_coordinates), super_season_img)
+                return super_season_img, (paste_coordinates_x, paste_coordinates_y - 220 + y_adjustment)
             case Edition.ROOKIE_SEASON:
-                rs_logo = self._rookie_season_image()
-                image.paste(rs_logo, self._coordinates_adjusted_for_bordering(paste_coordinates), rs_logo)
+                return self._rookie_season_image(), paste_coordinates
             case Edition.POSTSEASON:
-                ps_logo = self._postseason_image()
-                image.paste(ps_logo, self._coordinates_adjusted_for_bordering(paste_coordinates), ps_logo)
+                return self._postseason_image(), paste_coordinates
             case Edition.WBC:
                 wbc_logo = self._wbc_image()
-                if wbc_logo:
-                    image.paste(wbc_logo, self._coordinates_adjusted_for_bordering(paste_coordinates), wbc_logo)
+                return (wbc_logo, paste_coordinates) if wbc_logo else None
             case _:
-                return image
-            
-        return image
+                return None
 
     def _command_image_and_paste_location(self) -> tuple[Image.Image, tuple[int, int]]:
         """The Onbase/Control badge and where it's pasted on the (template-sized) card. Showdown Bot
@@ -5488,14 +5686,19 @@ class ShowdownPlayerCard(BaseModel):
           PIL image with year range.
         """
 
-        # LOAD CONTAINER
-        path = self._template_img_path("YEAR CONTAINER")
-        year_img = Image.open(path)
+        # FLAT BOX STYLED LIKE THE SET'S OWN SET/NUMBER BOX (KEEPS THE OLD TEMPLATE'S FOOTPRINT SO PLACEMENT IS UNCHANGED)
+        # 00/01 REUSE THE 2001 SET NUMBER CHIP (151x47) AND ITS TEXT STYLE
+        is_00_01 = self.set.is_00_01
+        size, box = (165, 61), ((4, 5, 155, 52) if is_00_01 else (4, 5, 157, 52))
+        year_img = Image.new('RGBA', size, (0, 0, 0, 0))
+        box_fill = self.set.template_component_color(TemplateImageComponent.YEAR_CONTAINER, parallel=self.image.parallel)
+        year_img.paste(box_fill, (0, 0), self._rounded_rectangle_mask(size=size, box=box, radius=self.set.year_container_corner_radius))
 
-        # ADD TEXT
-        helvetica_neue_cond_bold_path = self._font_path('HelveticaNeueLtStd107ExtraBlack', extension='otf')
+        # ADD TEXT (SAME FONT AS THE SET TEXT)
+        helvetica_neue_cond_bold_path = self._font_path('Helvetica Neue 77 Bold Condensed')
         is_multi_year = len(self.stats_period.year_list) > 1
-        set_font = ImageFont.truetype(helvetica_neue_cond_bold_path, size=120 if is_multi_year else 160)
+        single_size, multi_size = (135, 110) if is_00_01 else (165, 130)
+        set_font = ImageFont.truetype(helvetica_neue_cond_bold_path, size=multi_size if is_multi_year else single_size)
         year_end = max(self.stats_period.year_list)
         year_start = min(self.stats_period.year_list)
         year_str = f'{year_start}-{year_end}' if len(self.stats_period.year_list) > 1 else f'{year_end}'
@@ -5507,7 +5710,10 @@ class ShowdownPlayerCard(BaseModel):
         )
         multi_year_y_adjustment = 3 if is_multi_year else 0
         year_text = year_text.resize((150,75), Image.Resampling.LANCZOS)
-        year_img.paste("#272727", (4,13 + multi_year_y_adjustment), year_text)
+        text_color_component = TemplateImageComponent.SET if is_00_01 else TemplateImageComponent.NUMBER
+        year_text_color = self.set.template_component_font_color(text_color_component, is_dark_mode=self.image.is_dark_mode)
+        text_y = (17 if is_00_01 else 13) + multi_year_y_adjustment
+        year_img.paste(year_text_color, (4, text_y), year_text)
 
         return year_img
 
@@ -5565,11 +5771,12 @@ class ShowdownPlayerCard(BaseModel):
 
         return split_image
 
-    def _stat_highlights_image(self) -> tuple[Image.Image, tuple[int,int]]:
+    def _stat_highlights_image(self, sections:Optional[list[list[str]]]=None) -> tuple[Image.Image, tuple[int,int]]:
         """Create image for stat highlights section of card. 
 
         Args:
-          None
+          sections: Stat lists sharing the container side by side, split by a divider (ex: a two-way
+                    card's hitting and pitching stats). Defaults to the card's own stat highlights.
 
         Returns:
           Tuple with:
@@ -5591,7 +5798,7 @@ class ShowdownPlayerCard(BaseModel):
                 bg_image = Image.new('RGBA', (x_size, 38), color=colors.BLACK)
                 y_text_offset = 2
             case Set._2003:
-                x_size = 565
+                x_size = 565 if len(sections or []) <= 1 else 850 # TWO-WAY CARDS SHARE THE BAR BETWEEN BOTH SIDES
                 bg_image = Image.new('RGBA', (x_size, 45), color="#E2E2E2")
                 y_text_offset = 0
             case Set._2004 | Set._2005:
@@ -5614,28 +5821,52 @@ class ShowdownPlayerCard(BaseModel):
         font_path = self._font_path('HelveticaNeueCondensedBold')
         font = ImageFont.truetype(font_path, size=self.set.stat_highlight_text_size)
 
-        # SIZING
-        padding = 5
+        # SIZING: EACH SECTION GETS AN EQUAL SHARE OF THE CONTAINER, SPLIT BY A DIVIDER
+        sections = sections or [self.image.stat_highlights_list]
+        padding, divider_gap = 5, 24
         x_size_w_padding = bg_image.size[0] - (padding * 2)
-        final_size = (x_size_w_padding, bg_image.size[1])
+        section_width = int((x_size_w_padding - divider_gap * (len(sections) - 1)) / len(sections))
+        final_size = (section_width, bg_image.size[1])
         final_size_multiplier = 4
-
-        # CALCULATE HOW MANY STATS CAN FIT
-        full_text: str = ''
-        for stat in self.image.stat_highlights_list:
-            text_width_next, _ = self._font_getsize(font=font, text=f'{full_text}  {stat}')
-            if text_width_next > (x_size_w_padding * 4): break
-            full_text = f'{full_text}  {stat}'
-        
-        stat_text = self._text_image(
-            text = full_text,
-            size = (final_size[0] * final_size_multiplier, final_size[1] * final_size_multiplier),
-            font = font,
-            alignment = "left" if self.set in [Set._2004, Set._2005] else "center"
-        )
-        stat_text = stat_text.resize(final_size, Image.Resampling.LANCZOS)
         text_color = self.set.template_component_font_color(component=TemplateImageComponent.STAT_HIGHLIGHTS, is_dark_mode=self.image.is_dark_mode)
-        bg_image.paste(text_color, (padding, y_text_offset), stat_text)
+        max_text_width = section_width * final_size_multiplier
+
+        def fit_items(items:list[str], max_width:float, prefix:str='') -> str:
+            """Join as many items as fit. One too wide is skipped rather than ending the pass, so a shorter, lower-ranked item can still fill the gap."""
+            text = prefix
+            for item in items:
+                if self._font_getsize(font=font, text=f'{text}  {item}')[0] > max_width: continue
+                text = f'{text}  {item}'
+            return text
+
+        # SETS WITHOUT ICONS (2000-2002) SHOW AWARDS AT THE END OF THE BAR INSTEAD, LIKE THE CARD LIST'S AWARD PLATES
+        # AT MOST HALF THE BAR IS GIVEN TO AWARDS SO STATS ALWAYS LEAD
+        awards_text = ''
+        if not self.set.has_icons and len(sections) == 1:
+            awards = list(dict.fromkeys(self.image.award_summary_list or [])) # DEDUPE (SOME SEASONS HAD 2 ALL-STAR GAMES)
+            awards_text = fit_items(awards, max_width=max_text_width / 2)
+
+        for index, stats in enumerate(sections):
+
+            # CALCULATE HOW MANY STATS CAN FIT AROUND THE AWARDS
+            awards_width = self._font_getsize(font=font, text=awards_text)[0] if awards_text else 0
+            full_text = fit_items(stats, max_width=max_text_width - awards_width) + awards_text
+
+            stat_text = self._text_image(
+                text = full_text,
+                size = (final_size[0] * final_size_multiplier, final_size[1] * final_size_multiplier),
+                font = font,
+                alignment = "left" if self.set in [Set._2004, Set._2005] or len(sections) > 1 else "center"
+            )
+            stat_text = stat_text.resize(final_size, Image.Resampling.LANCZOS)
+            section_x = padding + index * (section_width + divider_gap)
+            bg_image.paste(text_color, (section_x, y_text_offset), stat_text)
+
+            # DIVIDER BEFORE EVERY SECTION AFTER THE FIRST
+            if index > 0:
+                divider_x = section_x - divider_gap // 2
+                inset = bg_image.size[1] // 4
+                ImageDraw.Draw(bg_image).line([(divider_x, inset), (divider_x, bg_image.size[1] - inset)], fill=text_color, width=3)
 
         # DEFINE PASTE COORDINATES
         paste_coordinates = self.set.template_component_paste_coordinates(
@@ -5659,23 +5890,19 @@ class ShowdownPlayerCard(BaseModel):
 # AUTOMATED PLAYER IMAGE
 # ------------------------------------------------------------------------
     
-    def _player_image_layers(self) -> list[tuple[Image.Image, tuple[int,int]]]:
+    def _player_image_layers(self, include_2000_containers:bool=True) -> list[PlayerImageLayer]:
         """Attempts to query google drive for a player image, if 
         it does not exist use siloutte background.
 
         Args:
-          search_for_image: Boolean for whether to search google drive for image.
-          uploaded_player_image: Optional image to use instead of searching. 
+          include_2000_containers: Add the 2000 set's name and set containers (two-way cards lay out their own).
 
         Returns:
-          List of tuples.
-          Tuple contains:
-            PIL image object for each component of the player's image.
-            Coordinates for pasting to background image.
+          Layers (image, paste coordinates, whether it's card art) in paste order.
         """
         
         # DEFINE FINAL IMAGE
-        images_to_paste: list[tuple[Image.Image, tuple[int,int]]] = []
+        images_to_paste: list[PlayerImageLayer] = []
         default_img_paste_coordinates = self._coordinates_adjusted_for_bordering((0,0))
 
         # CHECK FOR USER UPLOADED IMAGE
@@ -5689,7 +5916,7 @@ class ShowdownPlayerCard(BaseModel):
                 if player_img_user_uploaded is not player_img_raw:
                     # RAW UPLOADS CAN BE FULL-RES PHOTOS; DON'T HOLD THEM FOR THE REST OF THE BUILD
                     self._release_images(player_img_raw)
-                images_to_paste.append((player_img_user_uploaded, paste_coords))
+                images_to_paste.append(PlayerImageLayer(player_img_user_uploaded, paste_coords))
                 player_img_user_upload_transparency_pct = self._img_transparency_pct(player_img_user_uploaded)
             except Exception as err:
                 self.image.error = str(err)
@@ -5697,16 +5924,22 @@ class ShowdownPlayerCard(BaseModel):
         # ---- IMAGE FROM IMAGE LIBRARIES (SHOWDOWN BOT + USER'S GOOGLE DRIVE FOLDERS) -----
         self.image.source.library_name = None # RESET, RE-RENDERS START FROM A PREVIOUS BUILD'S CARD JSON
         self._has_breakout_frame = False
+        self._player_photo_files = ()
         gdrive_file_versions: dict[str, str] = {}
         drive_client: type[GoogleDriveClient] = GoogleDriveClient
         if player_img_user_uploaded is None:
             is_search_for_universal_img = self.image.parallel != ImageParallel.MYSTERY
             img_components_dict = self._player_image_components_dict()
+            if not include_2000_containers:
+                img_components_dict.pop(PlayerImageComponent.NAME_CONTAINER_2000, None)
+            if self._includes_cutout and not any(c in img_components_dict for c in (PlayerImageComponent.GLOW, PlayerImageComponent.SHADOW)):
+                img_components_dict[PlayerImageComponent.CUT] = None
             if is_search_for_universal_img:
                 img_components_dict, gdrive_file_versions, drive_client = self._query_image_libraries_for_auto_player_image_urls(components_dict=img_components_dict)
 
             # ADD SILHOUETTE IF NECESSARY
             non_empty_components = self._downloaded_components(img_components_dict)
+            self._player_photo_files = tuple(sorted(str(img_components_dict[component]) for component in non_empty_components))
             if len(non_empty_components) == 0:
                 img_components_dict[PlayerImageComponent.SILHOUETTE] = self._template_img_path(f'SIL-{self.player_classification}')
 
@@ -5717,16 +5950,16 @@ class ShowdownPlayerCard(BaseModel):
                 self.image.source.type = ImageSourceType.USER_DRIVE
 
         # IF 2000, ADD SET CONTAINER AND NAME CONTAINER IF USER UPLOADED IMAGE THATS NOT TRANSPARENT
-        if self.set == Set._2000:
+        if self.set == Set._2000 and include_2000_containers:
             if player_img_user_uploaded and player_img_user_upload_transparency_pct < 0.30 and not self.image.special_edition.hide_2000_player_name:
                 name_container = self._2000_player_name_container_image()
-                images_to_paste.append((name_container, (0,0)))
+                images_to_paste.append(PlayerImageLayer(name_container, (0,0), is_card_art=True))
             set_container = self._2000_player_set_container_image()
-            images_to_paste.append((set_container, default_img_paste_coordinates))
+            images_to_paste.append(PlayerImageLayer(set_container, default_img_paste_coordinates, is_card_art=True))
 
         return images_to_paste
 
-    def _automated_player_image_layers(self, component_img_urls_dict:dict, gdrive_file_versions:dict[str, str] = None, drive_client:type[GoogleDriveClient] = GoogleDriveClient) -> list[tuple[Image.Image, tuple[int,int]]]:
+    def _automated_player_image_layers(self, component_img_urls_dict:dict, gdrive_file_versions:dict[str, str] = None, drive_client:type[GoogleDriveClient] = GoogleDriveClient) -> list[PlayerImageLayer]:
         """ Download and manipulate player image asset(s) to fit the current set's style.
 
         Args:
@@ -5735,7 +5968,7 @@ class ShowdownPlayerCard(BaseModel):
           drive_client: Drive client with access to the matched library's files.
 
         Returns:
-          List of tuples that contain a PIL image objects and coordinates to paste them
+          Layers (image, paste coordinates, whether it's card art) in paste order
         """
 
         gdrive_file_versions = gdrive_file_versions or {}
@@ -5743,7 +5976,7 @@ class ShowdownPlayerCard(BaseModel):
         # DOWNLOAD UNCACHED DRIVE FILES IN PARALLEL UP FRONT. DECODING AND LAYERING BELOW STAY SEQUENTIAL.
         gdrive_downloads = self._download_google_drive_files(component_img_urls_dict=component_img_urls_dict, gdrive_file_versions=gdrive_file_versions, drive_client=drive_client)
 
-        player_img_components = []
+        player_img_components: list[PlayerImageLayer] = []
         is_img_download_error = False
         breakout_background: Optional[Image.Image] = None
         breakout_player: Optional[Image.Image] = None
@@ -5769,9 +6002,10 @@ class ShowdownPlayerCard(BaseModel):
             card_width, card_height = card_size
             default_card_width, default_card_height = self.set.card_size
             size_growth_multiplier = ( card_width / default_card_width, card_height / default_card_height)
-            original_crop_size = self.set.player_image_crop_size(special_edition=self.image.special_edition)
+            photo_framing_set = self._photo_framing_set or self.set
+            original_crop_size = photo_framing_set.player_image_crop_size(special_edition=self.image.special_edition)
             player_crop_size = (int(original_crop_size[0] * size_growth_multiplier[0]), int(original_crop_size[1] * size_growth_multiplier[1])) if self.image.is_bordered else original_crop_size
-            special_crop_adjustment = self.set.player_image_crop_adjustment(special_edition=self.image.special_edition)
+            special_crop_adjustment = photo_framing_set.player_image_crop_adjustment(special_edition=self.image.special_edition)
             is_size_increase_bot_set = self.set.is_showdown_bot and (self.image.special_edition == SpecialEdition.ASG_2023 or self.image.parallel == ImageParallel.TEAM_COLOR_BLAST)
             if is_size_increase_bot_set:
                 player_crop_size = (1275, 1785) #TODO: MAKE THIS DYNAMIC
@@ -5858,7 +6092,7 @@ class ShowdownPlayerCard(BaseModel):
                     if self.image.parallel == ImageParallel.MOONLIGHT:
                         image, paste_coordinates = self.team_logo_for_background(team_override=self.team_override_for_images)
                         image = self._change_image_saturation(image=image, saturation=0.05)
-                        player_img_components.append((image, paste_coordinates))
+                        player_img_components.append(PlayerImageLayer(image, paste_coordinates, is_card_art=True))
                         continue
                     elif self.image.special_edition == SpecialEdition.ASG_LINES:
                         original_img = Image.open(img_url).convert('RGBA')
@@ -5967,7 +6201,7 @@ class ShowdownPlayerCard(BaseModel):
                                 x_cord = int(img_width / 2)
                             x_cord = x_cord - int(ellipse_width * 0.5)
                             coordinates_adjusted = (x_cord, ycord)
-                            player_img_components.append((ellipse_circle_image, coordinates_adjusted))
+                            player_img_components.append(PlayerImageLayer(ellipse_circle_image, coordinates_adjusted))
                         case _:
                             # FIND EDGE IN PARTICULAR DIRECTION
                             for x_index in range(1, img_width):
@@ -5982,7 +6216,7 @@ class ShowdownPlayerCard(BaseModel):
                                     ellipse_x_movement_mutliplier = 0.60 if is_reversed else 0.30
                                     x_adjustment = -1 * int(ellipse_width * ellipse_x_movement_mutliplier)
                                     coordinates_adjusted = (int(x_cord + x_adjustment), int(ycord))
-                                    player_img_components.append((ellipse_circle_image, coordinates_adjusted))
+                                    player_img_components.append(PlayerImageLayer(ellipse_circle_image, coordinates_adjusted))
                                     break
 
             # STARS
@@ -5992,24 +6226,24 @@ class ShowdownPlayerCard(BaseModel):
                 centered_paste_coordinates = (750-int(stars_image.size[0]/2),175)
                 player_image_adjustment = self.set.player_image_crop_adjustment(special_edition=self.image.special_edition)
                 star_paste_coordinates = (centered_paste_coordinates[0] - player_image_adjustment[0], centered_paste_coordinates[1] - player_image_adjustment[1])
-                player_img_components.append((stars_image, star_paste_coordinates))
+                player_img_components.append(PlayerImageLayer(stars_image, star_paste_coordinates, is_card_art=True))
 
             # PASTE IMAGE
-            player_img_components.append((image, paste_coordinates))
+            player_img_components.append(PlayerImageLayer(image, paste_coordinates, is_card_art=img_component.is_card_art, component=img_component))
 
             # BOOSTER: THE BACKGROUND PHOTO SHOWS THROUGH THE MIDDLE, SO THE FOIL AND LINES GO RIGHT OVER IT
             if self.image.parallel == ImageParallel.BOOSTER and img_component == PlayerImageComponent.BACKGROUND:
                 booster_background_found = True
-                player_img_components.append((self._booster_frame_image(size=self.set.card_size, background=image), (0,0)))
+                player_img_components.append(PlayerImageLayer(self._booster_frame_image(size=self.set.card_size, background=image), (0,0), is_card_art=True))
 
         # BOOSTER: NO BACKGROUND PHOTO FOUND, THE MIDDLE FALLS BACK TO A TEAM COLOR TONE
         if self.image.parallel == ImageParallel.BOOSTER and not booster_background_found:
-            player_img_components.insert(0, (self._booster_frame_image(size=self.set.card_size, background=None), (0,0)))
+            player_img_components.insert(0, PlayerImageLayer(self._booster_frame_image(size=self.set.card_size, background=None), (0,0), is_card_art=True))
 
         # BREAKOUT: FRAME GOES UNDER EVERY OTHER LAYER SO THE PLAYER BREAKS OUT OF IT
         if self.image.parallel == ImageParallel.BREAKOUT:
             frame_image = self._breakout_frame_image(size=self.set.card_size, background=breakout_background, player=breakout_player)
-            player_img_components.insert(0, (frame_image, (0,0)))
+            player_img_components.insert(0, PlayerImageLayer(frame_image, (0,0), is_card_art=True))
 
         return player_img_components
 
@@ -6230,7 +6464,7 @@ class ShowdownPlayerCard(BaseModel):
                     # USER LIBRARY FILES CAN HAVE A COMPONENT NAME MID-NAME BUT NOT AS THE PREFIX
                     continue
                 current_files_for_component = component_player_file_matches_dict.get(component, [])
-                if component == PlayerImageComponent.CUT and len(current_files_for_component) == 0:
+                if component == PlayerImageComponent.CUT and PlayerImageComponent.CUT not in component_player_file_matches_dict:
                     # COMPONENT IS GLOW OR SHADOW, FIND WHICH ONE AND REPLACE CUT
                     # EFFECTS ARE NOW APPLIED WITHIN THE BOT
                     component = PlayerImageComponent.GLOW if PlayerImageComponent.GLOW in component_player_file_matches_dict.keys() else PlayerImageComponent.SHADOW
@@ -6324,9 +6558,11 @@ class ShowdownPlayerCard(BaseModel):
             if self.player_type_override.override_string.upper() in img_name_upper:
                 match_score += 1
 
-        # IMAGE TAGGED FOR A DIFFERENT TYPE (EX: OHTANI "(PITCHER)" IMAGE ON A HITTER OR NON-OVERRIDE CARD), REDUCE ACCURACY
+        # IMAGE TAGGED FOR A DIFFERENT TYPE (EX: OHTANI "(PITCHER)" IMAGE ON A HITTER CARD), REDUCE ACCURACY
         # WITHOUT THIS, AN UNTAGGED AND A MISMATCHED IMAGE TIE AND THE NAME SORT CAN PICK THE WRONG ONE
-        if any(player_type.override_string.upper() in img_name_upper for player_type in PlayerType if player_type != self.player_type_override):
+        # COMPARES TO THE CARD'S ACTUAL TYPE, NOT THE OVERRIDE, SO A TWO-WAY SIDE (NO OVERRIDE) KEEPS ITS OWN "(HITTER)"/"(PITCHER)" IMAGES
+        card_player_type = self.player_type_override or self.player_type
+        if any(player_type.override_string.upper() in img_name_upper for player_type in PlayerType if player_type != card_player_type):
             match_score -= 2
 
         # IF POSTSEASON IMAGE BUT NOT POSTSEASON CARD, REDUCE ACCURACY
@@ -6336,6 +6572,10 @@ class ShowdownPlayerCard(BaseModel):
         # IF WBC IMAGE BUT NOT WBC CARD, REDUCE ACCURACY
         if '(WBC_' in img_name_upper and self.image.special_edition != SpecialEdition.WBC:
             match_score -= 2
+
+        # TWO-WAY IMAGES (EX: A PLAYER RE-CENTERED FOR HALF THE CARD) WIN ON TWO-WAY CARDS AND LOSE EVERYWHERE ELSE
+        if AutoImageFile.TWO_WAY_TAG in img_name_upper:
+            match_score += 2 if self._is_rendering_two_way else -2
 
         # TIE BREAK TAGS ONLY DECIDE BETWEEN IMAGES THAT ARE OTHERWISE EQUAL (EX: SAME YEAR AND TEAM)
         tie_break = sum(tag in img_name_upper for tag in self._img_tie_break_tags())
@@ -7939,6 +8179,7 @@ class ShowdownPlayerCard(BaseModel):
             - Set Year Plus 1 Enabled
             - Custom set year
             - Hide Team Logo Enabled
+            - Team Colored Chart Enabled (04/05)
 
         Args:
           None
@@ -7953,7 +8194,8 @@ class ShowdownPlayerCard(BaseModel):
         has_expansion = self.image.expansion != Expansion.BS
         has_variable_spd_diff = self.is_variable_speed_00_01 and self.set.is_00_01
         set_yr_plus_one_enabled = self.image.add_one_to_set_year and self.set.is_04_05
-        return has_user_uploaded_img or has_expansion or is_not_v1 or has_special_edition or has_variable_spd_diff or self.image.set_number or self.image.set_year or set_yr_plus_one_enabled or self.image.hide_team_logo
+        has_team_colored_chart = self.image.is_team_colored_chart and self.set.is_04_05
+        return has_user_uploaded_img or has_expansion or is_not_v1 or has_special_edition or has_variable_spd_diff or self.image.set_number or self.image.set_year or set_yr_plus_one_enabled or self.image.hide_team_logo or has_team_colored_chart
 
 
 # ------------------------------------------------------------------------
@@ -8189,7 +8431,7 @@ class ShowdownPlayerCard(BaseModel):
         'command_out_selection', 'command_out_selection_fingerprint', 'selected_command_outs',
         'positions_list', 'positions_and_defense', 'positions_and_defense_for_visuals',
         'positions_and_defense_string', 'positions_and_real_life_ratings', 'positions_and_games_played',
-        'player_sub_type', 'ip', 'hand', 'speed', 'accolades', 'icons',
+        'player_sub_type', 'ip', 'hand', 'speed', 'accolades', 'icons', 'total_points',
     ])
 
     @classmethod
@@ -8231,7 +8473,32 @@ class ShowdownPlayerCard(BaseModel):
         current code rather than the bot version the card was archived with.
         """
         inputs = {k: v for k, v in card_data.items() if k not in cls.REBUILT_FIELDS}
+        if isinstance(inputs.get('two_way'), dict):
+            inputs['two_way'] = cls.rebuilt_from_card_data(inputs['two_way'])
         return cls(**inputs)
+
+    @staticmethod
+    def _two_way_card_bot_summary(other_side_data: Optional[dict]) -> Optional[dict]:
+        """`card_bot.two_way`: a summary of a two-way row's OTHER side (JSON). Mirrors the jsonb_build_object
+        in `PostgresDB.build_card_bot_view`; None for single-role cards."""
+        if not other_side_data:
+            return None
+        chart = other_side_data.get('chart') or {}
+        summary = {
+            'points': other_side_data.get('points'),
+            'command': chart.get('command'),
+            'outs': chart.get('outs_full'),
+            'is_pitcher': chart.get('is_pitcher'),
+            'ip': other_side_data.get('ip'),
+            'speed': (other_side_data.get('speed') or {}).get('speed'),
+            'hand': other_side_data.get('hand'),
+            'positions_and_defense_string': other_side_data.get('positions_and_defense_string'),
+            'positions_list': other_side_data.get('positions_list'),
+            'icons_list': other_side_data.get('icons'),
+            'chart_ranges': chart.get('ranges'),
+            'stat_highlights_list': (other_side_data.get('image') or {}).get('stat_highlights_list'),
+        }
+        return {key: value for key, value in summary.items() if value is not None}
 
     def card_bot_columns(self) -> dict:
         """Card-derived columns of a `card_bot` row, computed from this card.
@@ -8249,11 +8516,17 @@ class ShowdownPlayerCard(BaseModel):
         # The view's team is the player's full-season team (where a traded player finished). A
         # half-season card takes the team from its own stats, e.g. before a deadline trade.
         period_team = {'team': self.team.value} if self.stats_period.season_half and self.team else {}
+        # TWO-WAY: THIS IS THE CARD'S HITTING ROW, PRICED AT THE TOTAL, WITH THE PITCHING SIDE SUMMARIZED IN `two_way`
+        pitching_points = self.two_way.points if self.two_way else 0
         return {
             **period_team,
             'card_year': (data.get('stats_period') or {}).get('year'),
             'showdown_bot_version': data.get('version'),
-            'points': data.get('points'),
+            'points': self.total_points if self.is_two_way else data.get('points'),
+            'is_two_way_card': self.is_two_way,
+            'two_way_side': PlayerType.HITTER.name if self.is_two_way else None,
+            'side_points': data.get('points'),
+            'two_way': self._two_way_card_bot_summary(data.get('two_way')),
             'points_estimated': data.get('points_estimated'),
             'points_diff_estimated_vs_actual': data.get('points_diff_estimated_vs_actual'),
             'nationality': data.get('nationality'),
@@ -8280,7 +8553,7 @@ class ShowdownPlayerCard(BaseModel):
             'notes': data.get('notes'),
             'card_data': data,
             # VARIABLE SPEED (`points_change_yoy_vs` NEEDS THE PRIOR YEAR, SO IT'S LEFT TO THE VIEW)
-            'points_vs': variant.points if variant else None,
+            'points_vs': variant.points + pitching_points if variant else None,
             'speed_vs': variant_speed.speed if variant_speed else None,
             'speed_letter_vs': variant_speed.letter.value if variant_speed else None,
             'speed_full_vs': f"{variant_speed.letter.value}({variant_speed.speed})" if variant_speed else None,

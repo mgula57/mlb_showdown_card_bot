@@ -15,7 +15,7 @@ import { ModeBannerButton } from '../shared/ModeBanner';
 import type { DraftMode, DraftStartChoice } from './DraftModeChooser';
 import { useGuidedDraft } from '../../hooks/useGuidedDraft';
 import { TeamLogo } from './TeamLogo';
-import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
+import { fetchCardData, type CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import type { CardSource as CardSourceType } from '../../types/cardSource';
 import { CardSource } from '../../types/cardSource';
 import { useCardMap } from '../../hooks/useCardMap';
@@ -53,12 +53,14 @@ import PointsEstimateComparison from '../cards/card_elements/PointsEstimateCompa
 import { CardItemCompactFromCardDatabaseRecord } from '../cards/CardItemCompact';
 import { SetBadge } from '../shared/SetBadge';
 import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../domain/teamSets';
-import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, getEligiblePositions, teamTwoWayPtsMultiplier, twoWayPtsMultipliers } from '../../domain/roster';
+import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, getEligiblePositions, expandCardPositions, activeRotationRoles, teamTwoWayPtsMultiplier, twoWayPtsMultipliers } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
 import { Modal } from '../shared/Modal';
 import { DraftPositionModal, type DraftPositionOption } from './DraftPositionModal';
 import { type PendingSlot, getSearchFiltersForSlot, pendingSlotLabel, pendingSlotHighlight } from './draftSlot';
 import { PendingSlotChip } from './PendingSlotChip';
+import { TWO_WAY_CARD_ID, rosterSlotCost, singleRoleCardIds, twoWayBlockedCardIds, twoWayCardCost, twoWayDiscountLabel, twoWayDiscountPoints, twoWayPlacements, twoWayRecordSidePoints, oneWaySide, SKIP_SIDE, type CompleteTwoWayPlacement, type TwoWayPlacement } from '../../domain/twoWay';
+import { TwoWayPlacementPicker } from './TwoWayPlacementPicker';
 import { Plate } from '../shared/Plate';
 import { buttonClass } from '../shared/buttonStyles';
 
@@ -212,6 +214,11 @@ function getSettingsChanges(original: Team, pending: TeamUpdatePayload): string[
         lines.push(`Min bench: ${original.min_bench} → ${pending.min_bench}`);
     if ('bench_pts_multiplier' in pending && pending.bench_pts_multiplier !== original.bench_pts_multiplier)
         lines.push(`Bench PTS multiplier: ${original.bench_pts_multiplier}× → ${pending.bench_pts_multiplier}×`);
+    if ('two_way_discount_mode' in pending || 'two_way_discount_value' in pending) {
+        const before = twoWayDiscountLabel(original);
+        const after = twoWayDiscountLabel({ ...original, ...pending });
+        if (before !== after) lines.push(`Two-way discount: ${before} → ${after}`);
+    }
     if ('allowed_sets' in pending || 'allowed_sets_by_source' in pending) {
         // Sets are per source, so report each source's list separately.
         const merged = { ...original, ...pending };
@@ -229,6 +236,23 @@ function getSettingsChanges(original: Team, pending: TeamUpdatePayload): string[
     if ('player_filters' in pending)
         lines.push('Player filters updated');
     return lines;
+}
+
+/** A two-way card fills two roster slots, and neither side stays without the other: whenever a side
+ *  leaves the roster (dropped, or replaced by another pick) its partner goes too, out of the lineups
+ *  and rotation as well. The save enforces the same rule (`Team.two_way_roster_errors`). */
+function withTwoWayPairsIntact(team: Team): Team {
+    const rosterIds = new Set(team.roster.map(s => s.card_id));
+    const orphans = new Set(team.roster
+        .filter(s => { const partner = TWO_WAY_CARD_ID.partnerId(s.card_id); return partner != null && !rosterIds.has(partner); })
+        .map(s => s.card_id));
+    if (orphans.size === 0) return team;
+    return {
+        ...team,
+        roster: team.roster.filter(s => !orphans.has(s.card_id)),
+        lineups: team.lineups.map(ln => ({ ...ln, slots: ln.slots.filter(s => !orphans.has(s.card_id)) })),
+        rotation: team.rotation.filter(r => !orphans.has(r.card_id)),
+    };
 }
 
 // Viewport width where the field view sits beside the tabs / draft panel instead of tabbing with
@@ -262,6 +286,10 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
 
     const [pendingSlot, setPendingSlot] = useState<PendingSlot | null>(null);
     const [confirmCard, setConfirmCard] = useState<CardDatabaseRecord | null>(null);
+    // A two-way pick's two slots, chosen in the confirm modal
+    const [twoWayPlacement, setTwoWayPlacement] = useState<TwoWayPlacement>({ hitting: null, pitching: null });
+    // A one-way pick of a two-way card loading the player's regular card, or why it couldn't
+    const [oneWayPick, setOneWayPick] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
     // Roster slot the user is about to drop from the draft history — drives the confirm modal.
     const [dropCandidate, setDropCandidate] = useState<TeamRosterSlot | null>(null);
     // Bumped after each successful draft pick to clear the mobile search's leftover text/filters.
@@ -515,7 +543,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
 
     function update(updates: TeamUpdatePayload, { immediate = false }: { immediate?: boolean } = {}) {
         if (immediate) saveImmediatelyRef.current = true;
-        setDraft(prev => ({ ...prev, ...updates } as Team));
+        setDraft(prev => withTwoWayPairsIntact({ ...prev, ...updates } as Team));
         setDirty(true);
     }
 
@@ -593,6 +621,17 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     }
 
     const handleCardPicked = useCallback((card: CardDatabaseRecord) => {
+        // A two-way card always picks both its slots, starting from the one being filled
+        if (card.is_two_way_card) {
+            setTwoWayPlacement({
+                hitting: pendingSlot?.kind === 'field' ? pendingSlot.position : pendingSlot?.kind === 'bench' ? 'BE' : null,
+                // A bench slot takes him as a hitter only
+                pitching: pendingSlot?.kind === 'rotation' ? pendingSlot.role : pendingSlot?.kind === 'bullpen' ? 'RP' : pendingSlot?.kind === 'bench' ? SKIP_SIDE : null,
+            });
+            setOneWayPick({ loading: false, error: null });
+            setConfirmCard(card);
+            return;
+        }
         if (pendingSlot?.kind === 'bench') {
             addGenericSlot('BE', card, pendingSlot.current);
             return;
@@ -654,6 +693,69 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         setConfirmCard(null);
         if (pickSource !== 'GUIDED') setPendingSlot(null);
         setDraftSearchResetKey(k => k + 1);
+    }
+
+    /** Drafts a two-way card into its two slots: the hitting side at a lineup position, the pitching
+     *  side in a rotation spot or the bullpen. Lineup positions and rotation spots each own one slot,
+     *  so whoever holds them is replaced (a replaced two-way card leaves whole, see
+     *  `withTwoWayPairsIntact`); the bullpen appends. Mirrors `handleConfirmPosition`. */
+    function handleConfirmTwoWay(hittingPosition: string, pitchingPosition: string, card: CardDatabaseRecord = confirmCard!) {
+        if (!card) return;
+        addCard(card);
+        const { card_id, card_source } = slotRefForCard(card);
+        const hittingId = TWO_WAY_CARD_ID.sideId(card_id, 'hitting');
+        const pitchingId = TWO_WAY_CARD_ID.sideId(card_id, 'pitching');
+        const draftOrder = nextDraftOrder();
+        const isBullpen = pitchingPosition === 'RP';
+        const replacedPositions = new Set([hittingPosition, ...(isBullpen ? [] : [pitchingPosition])]);
+        const replacedHitter = draft.roster.find(s => s.roster_position === hittingPosition);
+
+        const roster: TeamRosterSlot[] = [
+            ...draft.roster.filter(s => !replacedPositions.has(s.roster_position)),
+            { card_id: hittingId, card_source, roster_position: hittingPosition, draft_order: draftOrder, pick_source: 'MANUAL' },
+            { card_id: pitchingId, card_source, roster_position: pitchingPosition, draft_order: draftOrder + 1, pick_source: 'MANUAL' },
+        ];
+        // User-created lineups are stored by card_id: the hitting side inherits the replaced batting spot
+        const lineups = replacedHitter
+            ? draft.lineups.map(ln => ({
+                ...ln,
+                slots: ln.slots.map(s => s.card_id === replacedHitter.card_id
+                    ? { ...s, card_id: hittingId, card_source, field_position: hittingPosition }
+                    : s),
+            }))
+            : draft.lineups;
+        const rotation = isBullpen ? [...draft.rotation, { card_id: pitchingId, card_source, role: 'RP' }] : draft.rotation;
+        update({ roster, lineups, rotation });
+        setPendingPickPositions(prev => new Set([...prev, ...replacedPositions]));
+        setDraftToast({ name: card.name, position: `${hittingPosition} + ${isBullpen ? 'Bullpen' : pitchingPosition}` });
+        finishPick('MANUAL');
+    }
+
+    /** Confirms the two-way picker. Both sides draft the two-way card; skipping one drafts the player
+     *  one way, as his regular hitter or pitcher card (same player season and set) at the other side's
+     *  slot, so the roster holds an ordinary single-role card. */
+    async function handleConfirmTwoWayPlacement(placement: CompleteTwoWayPlacement) {
+        const card = confirmCard;
+        if (!card) return;
+        const side = oneWaySide(placement);
+        if (!side) {
+            handleConfirmTwoWay(placement.hitting, placement.pitching, card);
+            return;
+        }
+        const cardIds = singleRoleCardIds(slotRefForCard(card).card_id, side);
+        const label = side === 'hitting' ? 'hitter' : 'pitcher';
+        setOneWayPick({ loading: true, error: null });
+        try {
+            const [regularCard] = cardIds.length ? await fetchCardData(CardSource.BOT, { card_id: cardIds, limit: 1 }, token) : [];
+            if (!regularCard) {
+                setOneWayPick({ loading: false, error: `His regular ${label} card isn't available.` });
+                return;
+            }
+            setOneWayPick({ loading: false, error: null });
+            handleConfirmPosition(side === 'hitting' ? placement.hitting : placement.pitching, regularCard);
+        } catch {
+            setOneWayPick({ loading: false, error: `Couldn't load his regular ${label} card. Try again.` });
+        }
     }
 
     function handleConfirmPosition(position: string, card: CardDatabaseRecord = confirmCard!, pickSource: PickSource = 'MANUAL') {
@@ -885,14 +987,18 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                 .reduce((sum, s) => sum + pts(s.card_id), 0);
             const bench  = draft.roster
                 .filter(s => s.roster_position === 'BE')
-                .reduce((sum, s) => sum + Math.round(pts(s.card_id) * draft.bench_pts_multiplier), 0);
+                .reduce((sum, s) => sum + Math.round(pts(s.card_id) * draft.bench_pts_multiplier * twoWay(s.card_id)), 0);
             const rotation = draft.rotation
                 .filter(r => (ROTATION_ROLES as readonly string[]).includes(r.role))
                 .reduce((sum, r) => sum + pitcherPts(r.card_id), 0);
             const bullpen  = draft.rotation
                 .filter(r => !(ROTATION_ROLES as readonly string[]).includes(r.role))
                 .reduce((sum, r) => sum + pitcherPts(r.card_id), 0);
-            return { lineup, bench, rotation, bullpen, total: lineup + bench + rotation + bullpen };
+            // A two-way card's sides are priced at their own points above; its discount comes off once
+            const twoWayDiscount = Math.round(twoWayDiscountPoints(draft, pts));
+            const fullPrice = lineup + bench + rotation + bullpen;
+            // `fullPrice` skips the two-way discount: what a challenge checks its points limit against
+            return { lineup, bench, rotation, bullpen, twoWayDiscount, fullPrice, total: fullPrice - twoWayDiscount };
         };
         const actual = breakdown(id => cardMap[id]?.points ?? 0);
         // Cards without an estimate (non-WOTC) fall back to their actual points, so they don't skew the diff.
@@ -990,16 +1096,36 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         ];
     }, [teamRestrictionFilters, slotFilters, budgetSubfilterActive, positionNeedFilterActive]);
 
-    // Points effect of dropping `dropCandidate` — bench slots count at the bench multiplier,
-    // everything else at face value, mirroring `pointsBreakdown`.
-    const dropPointsEffect = useMemo(() => {
+    /** Points the team stops paying when the cards in `cardIds` leave field / rotation slots (never the
+     *  bench): a two-way card leaves whole, at its discounted cost (`twoWayCardCost`). */
+    const costOfRemoving = (cardIds: string[]): number => {
+        const counted = new Set<string>();
+        let cost = 0;
+        for (const cardId of cardIds) {
+            if (counted.has(cardId)) continue;
+            counted.add(cardId);
+            const partner = TWO_WAY_CARD_ID.partnerId(cardId);
+            if (partner) {
+                counted.add(partner);
+                cost += twoWayCardCost(draft, (cardMap[cardId]?.points ?? 0) + (cardMap[partner]?.points ?? 0));
+            } else {
+                cost += cardMap[cardId]?.points ?? 0;
+            }
+        }
+        return Math.round(cost);
+    };
+
+    // Points effect of dropping `dropCandidate` — bench slots count at the bench multiplier, a
+    // two-way card drops both its slots at its discounted cost, everything else at face value,
+    // mirroring `pointsBreakdown`.
+    const dropPointsEffect = (() => {
         if (!dropCandidate) return null;
         const cardPts = cardMap[dropCandidate.card_id]?.points ?? 0;
         const removed = dropCandidate.roster_position === 'BE'
             ? Math.round(cardPts * draft.bench_pts_multiplier)
-            : cardPts;
+            : costOfRemoving([dropCandidate.card_id]);
         return { current: pointsBreakdown.total, projected: pointsBreakdown.total - removed, removed };
-    }, [dropCandidate, cardMap, draft.bench_pts_multiplier, pointsBreakdown.total]);
+    })();
 
     const draftHistory = useMemo(() =>
         [...draft.roster]
@@ -1022,17 +1148,22 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         bullpenMin: draft.min_bullpen,
     }), [draft.roster_size, draft.roster.length, draft.min_bench, draft.min_bullpen, rosterProgress.buckets]);
 
+    const twoWayDiscountSetting = useMemo(
+        () => ({ two_way_discount_mode: draft.two_way_discount_mode, two_way_discount_value: draft.two_way_discount_value, creation_source: draft.creation_source }),
+        [draft.two_way_discount_mode, draft.two_way_discount_value, draft.creation_source],
+    );
     const rosterData: FieldViewRosterData = useMemo(() => ({
         roster: draft.roster,
         rotation: draft.rotation,
         benchPtsMultiplier: draft.bench_pts_multiplier,
         twoWayPtsMultiplier,
+        twoWayDiscount: twoWayDiscountSetting,
         bullpenOrderCustom: draft.bullpen_order_custom,
         minBench: effectiveBucketMins.bench,
         minBullpen: effectiveBucketMins.bullpen,
         maxRotation: draft.num_starters,
         draftSlots: showEditControls ? draftSlotCounts : undefined,
-    }), [draft.roster, draft.rotation, draft.bench_pts_multiplier, twoWayPtsMultiplier, draft.bullpen_order_custom, effectiveBucketMins, draft.num_starters, showEditControls, draftSlotCounts]);
+    }), [draft.roster, draft.rotation, draft.bench_pts_multiplier, twoWayPtsMultiplier, twoWayDiscountSetting, draft.bullpen_order_custom, effectiveBucketMins, draft.num_starters, showEditControls, draftSlotCounts]);
 
     const previewRosterData: FieldViewRosterData | null = useMemo(() => {
         if (!autofillPreview) return null;
@@ -1041,11 +1172,12 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             rotation: autofillPreview.result.rotation,
             benchPtsMultiplier: draft.bench_pts_multiplier,
             twoWayPtsMultiplier,
+            twoWayDiscount: twoWayDiscountSetting,
             minBench: effectiveBucketMins.bench,
             minBullpen: effectiveBucketMins.bullpen,
             maxRotation: draft.num_starters,
         };
-    }, [autofillPreview, draft.bench_pts_multiplier, twoWayPtsMultiplier, effectiveBucketMins, draft.num_starters]);
+    }, [autofillPreview, draft.bench_pts_multiplier, twoWayPtsMultiplier, twoWayDiscountSetting, effectiveBucketMins, draft.num_starters]);
     const previewLineup = autofillPreview?.result.lineups[0] ?? { name: 'Default', index: 0, slots: [] };
 
     const draftedCardIds = useMemo(() => {
@@ -1053,6 +1185,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         draft.roster.forEach(s => ids.add(s.card_id));
         draft.lineups.forEach(ln => ln.slots.forEach(s => ids.add(s.card_id)));
         draft.rotation.forEach(r => ids.add(r.card_id));
+        // One card per player season once a two-way card is involved
+        twoWayBlockedCardIds(draft.roster.filter(s => s.card_source === CardSource.BOT).map(s => s.card_id)).forEach(id => ids.add(id));
         return [...ids];
     }, [draft.roster, draft.lineups, draft.rotation]);
 
@@ -1347,19 +1481,34 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     /** Team total PTS if `confirmCard` were dropped into `position` — mirrors the roster
      *  mutation in handleConfirmPosition: 'BE' / 'RP' append (bench is multiplied); every
      *  other slot replaces whatever currently holds that roster_position. */
-    const projectedTotalForPosition = (position: string): number => {
-        if (!confirmCard) return pointsBreakdown.total;
+    const projectedTotalForPosition = (position: string, cardPoints: number | undefined = confirmCard?.points): number => {
+        if (cardPoints == null) return pointsBreakdown.total;
         const appends = position === 'BE' || position === 'RP';
         const addedPts = position === 'BE'
-            ? Math.round(confirmCard.points * draft.bench_pts_multiplier)
-            : confirmCard.points;
+            ? Math.round(cardPoints * draft.bench_pts_multiplier)
+            : cardPoints;
         const removedPts = appends
             ? 0
-            : draft.roster
-                .filter(s => s.roster_position === position)
-                .reduce((sum, s) => sum + (cardMap[s.card_id]?.points ?? 0), 0);
+            : costOfRemoving(draft.roster.filter(s => s.roster_position === position).map(s => s.card_id));
         return pointsBreakdown.total + addedPts - removedPts;
     };
+
+    /** Team total PTS if the two-way `confirmCard` were drafted into its two chosen slots, or one way
+     *  (its regular card for that side, which costs that side's points) */
+    const projectedTotalForTwoWay = (placement: CompleteTwoWayPlacement): number => {
+        if (!confirmCard) return pointsBreakdown.total;
+        const side = oneWaySide(placement);
+        if (side) {
+            return projectedTotalForPosition(side === 'hitting' ? placement.hitting : placement.pitching, twoWayRecordSidePoints(confirmCard, side));
+        }
+        const replaced = draft.roster
+            .filter(s => s.roster_position === placement.hitting || (placement.pitching !== 'RP' && s.roster_position === placement.pitching))
+            .map(s => s.card_id);
+        return pointsBreakdown.total + Math.round(twoWayCardCost(draft, confirmCard.points)) - costOfRemoving(replaced);
+    };
+    const confirmTwoWayPlacements = confirmCard?.is_two_way_card
+        ? twoWayPlacements(confirmCard, activeRotationRoles(draft.num_starters), expandCardPositions)
+        : null;
 
     /** Name of the player currently holding `position`, if the pick would replace someone.
      *  Mirrors handleConfirmPosition: 'BE' appends (no replacement); every other slot
@@ -1367,7 +1516,9 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const replacedPlayerName = (position: string): string | null => {
         if (position === 'BE' || position === 'RP') return null;
         const slot = draft.roster.find(s => s.roster_position === position);
-        return slot ? cardMap[slot.card_id]?.name ?? null : null;
+        const name = slot ? cardMap[slot.card_id]?.name ?? null : null;
+        // Replacing either side of a two-way card drops the whole card
+        return name && slot && TWO_WAY_CARD_ID.side(slot.card_id) ? `${name} (both slots)` : name;
     };
 
     // Eligible positions for the confirmation modal, each with its points impact
@@ -2003,6 +2154,20 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                     options={confirmOptions}
                     onSelect={position => handleConfirmPosition(position)}
                     onClose={() => setConfirmCard(null)}
+                    picker={confirmTwoWayPlacements && (
+                        <TwoWayPlacementPicker
+                            placements={confirmTwoWayPlacements}
+                            value={twoWayPlacement}
+                            onChange={setTwoWayPlacement}
+                            replacedPlayerName={replacedPlayerName}
+                            currentPts={pointsBreakdown.total}
+                            projectedPts={projectedTotalForTwoWay}
+                            ptsLimit={draft.pts_limit}
+                            onConfirm={handleConfirmTwoWayPlacement}
+                            isConfirming={oneWayPick.loading}
+                            error={oneWayPick.error}
+                        />
+                    )}
                 />
             )}
 
@@ -2068,7 +2233,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                     teamId={team.team_id}
                     teamName={draft.name || 'Untitled Team'}
                     showdownSet={draft.allowed_sets?.[0] ?? '2000'}
-                    teamPoints={pointsBreakdown.total}
+                    // Challenges price two-way cards in full, whatever the team's discount
+                    teamPoints={pointsBreakdown.fullPrice}
                     rosterCount={draft.roster.length}
                     hasWotcCards={hasWotcCards}
                     token={token}
@@ -2158,6 +2324,10 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                         bullpen: pointsBreakdown.bullpen,
                     }}
                     existingPickCount={draft.roster.length}
+                    challengeDefenseMins={challenge?.player_filters ? {
+                        if: challenge.player_filters.min_team_defense_if as number | undefined,
+                        of: challenge.player_filters.min_team_defense_of as number | undefined,
+                    } : undefined}
                     onConfirm={generateAutofillPreview}
                     onClose={() => setShowAutofill(false)}
                 />
@@ -2243,7 +2413,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             card={cardMap[dropCandidate.card_id] ?? undefined}
                             isLoading={!(dropCandidate.card_id in cardMap)}
                             fieldPosition={dropCandidate.roster_position}
-                            ptsMultiplier={dropCandidate.roster_position === 'BE' ? draft.bench_pts_multiplier : undefined}
+                            ptsCost={cardMap[dropCandidate.card_id] ? rosterSlotCost(draft, dropCandidate, cardMap[dropCandidate.card_id]!.points) : undefined}
                         />
                         <div className="flex items-center justify-between text-[12px] px-3 py-2 ">
                             <span className="font-semibold text-(--text-secondary)">Team PTS</span>
@@ -2336,6 +2506,9 @@ const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChang
                         lockedFilters={lockedFilterKeys}
                         excludeIds={draftedCardIds}
                         resetTrigger={resetTrigger}
+                        includeTwoWayCards={s.key === CardSource.BOT}
+                        // "Fits my roster" lets a two-way card through when one side fits the budget
+                        priceTwoWayBySide
                         actionButton={{
                             icon: <FaPlus />,
                             label: 'Select',

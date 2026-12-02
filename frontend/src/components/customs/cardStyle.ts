@@ -14,13 +14,13 @@ import type { CustomCardFormState } from './CustomCardBuilder';
 export type CardStyleSettings = Pick<CustomCardFormState,
     | 'expansion' | 'edition' | 'add_one_to_set_year' | 'set_year' | 'show_year_text' | 'disable_display_text_on_card'
     | 'image_parallel' | 'image_parallel_coloring' | 'image_coloring' | 'image_glow_multiplier'
-    | 'stat_highlights_type' | 'nickname_index' | 'is_bordered' | 'is_dark_mode' | 'hide_team_logo'
+    | 'stat_highlights_type' | 'nickname_index' | 'is_bordered' | 'is_dark_mode' | 'hide_team_logo' | 'is_team_colored_chart'
 >;
 
 export const CARD_STYLE_KEYS: (keyof CardStyleSettings)[] = [
     'expansion', 'edition', 'add_one_to_set_year', 'set_year', 'show_year_text', 'disable_display_text_on_card',
     'image_parallel', 'image_parallel_coloring', 'image_coloring', 'image_glow_multiplier',
-    'stat_highlights_type', 'nickname_index', 'is_bordered', 'is_dark_mode', 'hide_team_logo',
+    'stat_highlights_type', 'nickname_index', 'is_bordered', 'is_dark_mode', 'hide_team_logo', 'is_team_colored_chart',
 ];
 
 /** Whether a form field differs from its default. Compares by `||` since cleared inputs store '' or
@@ -194,6 +194,9 @@ export function imageStyleSummary(values: CardStyleSettings, defaults: CardStyle
     }
     if (values.image_coloring !== defaults.image_coloring) {
         summaries.push(optionSummaryItem(imageColoringOptions, values.image_coloring, 'Coloring'));
+    }
+    if (values.is_team_colored_chart !== defaults.is_team_colored_chart) {
+        summaries.push({ value: values.is_team_colored_chart ? 'Team Color Chart' : 'Standard Chart Color' });
     }
     if (values.image_glow_multiplier !== defaults.image_glow_multiplier) {
         summaries.push(optionSummaryItem(outerGlowOptions, values.image_glow_multiplier, 'Glow'));

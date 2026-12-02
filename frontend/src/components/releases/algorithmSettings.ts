@@ -58,6 +58,8 @@ export function defaultAlgorithmConfig(defaultShowdownSet?: string | null): Algo
         pitcher_showdown_sets: null,
         ...SELECTION_DEFAULTS,
         variable_speed: false,
+        // New editions put a two-way player in as one two-way card. Not a template preset, so picking a template keeps it.
+        two_way_players: 'COMBINED',
         template_id: CUSTOM_TEMPLATE_ID,
     };
 }
@@ -108,6 +110,8 @@ export function parseAlgorithmSettings(attributes: Record<string, unknown>, defa
         ...rest,
         min_pa_hitters: raw.min_pa_hitters
             ?? (min_games_hitters != null ? Math.round(min_games_hitters * LEGACY_PA_PER_GAME) : defaults.min_pa_hitters),
+        // Editions saved before two-way cards keep the separate hitter and pitcher cards they were built with
+        two_way_players: raw.two_way_players ?? 'SPLIT',
         // Editions saved before templates were persisted: all-star mode can only come from the All-Stars template
         template_id: raw.template_id ?? (raw.all_stars_only ? ALL_STARS_TEMPLATE_ID : CUSTOM_TEMPLATE_ID),
         player_type_distribution: {

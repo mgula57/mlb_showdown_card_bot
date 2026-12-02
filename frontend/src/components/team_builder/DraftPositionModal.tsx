@@ -27,11 +27,14 @@ type Props = {
     disabled?: boolean;
     /** Shown under the position buttons - notes, errors, or a fallback action. */
     children?: ReactNode;
+    /** Shown in place of the position buttons, e.g. a two-way card choosing both its slots
+     *  (`TwoWayPlacementPicker`). */
+    picker?: ReactNode;
 };
 
 /** "Choose a position" for a just-picked card: the card, then its eligible positions grouped
  *  into field / rotation / bullpen. Shared by the team builder and the league draft. */
-export function DraftPositionModal({ card, options, onSelect, onClose, savingPosition = null, disabled = false, children }: Props) {
+export function DraftPositionModal({ card, options, onSelect, onClose, savingPosition = null, disabled = false, children, picker }: Props) {
     const isPitcherRole = (pos: string) => ROTATION_ROLES.includes(pos) || BULLPEN_ROLES.includes(pos);
     const groups: { label: string | null; options: DraftPositionOption[]; layout: string }[] = [
         { label: null, options: options.filter(o => !isPitcherRole(o.position)), layout: 'grid grid-cols-2 lg:grid-cols-3' },
@@ -52,6 +55,7 @@ export function DraftPositionModal({ card, options, onSelect, onClose, savingPos
             </div>
 
             {/* Position buttons */}
+            {picker ?? (
             <div className="px-4 py-3 flex flex-col gap-2">
                 {groups.filter(g => g.options.length > 0).map(group => (
                     <div key={group.label ?? 'field'} className="flex flex-col gap-2">
@@ -73,6 +77,7 @@ export function DraftPositionModal({ card, options, onSelect, onClose, savingPos
                 ))}
                 {children}
             </div>
+            )}
         </Modal>
     );
 }

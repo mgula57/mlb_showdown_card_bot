@@ -13,6 +13,7 @@ import type { ReleaseGuideSectionId } from './releaseGuideContent';
 import { isInCommunity } from './releaseVisibility';
 import { RetryableError } from '../shared/RetryableError';
 import { buttonClass } from '../shared/buttonStyles';
+import { WhatsNewBanner } from '../shared/WhatsNewBanner';
 
 export default function Releases() {
     const { session, loading: authLoading } = useAuth();
@@ -155,6 +156,7 @@ export default function Releases() {
                 </div>
             ) : <ReleaseDetailSkeleton />)}
 
+            {!releaseIdFromUrl && <WhatsNewBanner screen="releases" />}
             {!releaseIdFromUrl && (
                 <ReleaseList
                     listRef={listRef}
