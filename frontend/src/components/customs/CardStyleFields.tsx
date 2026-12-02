@@ -22,14 +22,7 @@ import {
 } from './cardStyle';
 
 import { Eyebrow } from '../shared/Eyebrow';
-import { NewBadge } from '../shared/NewBadge';
-
-/** Parallels added recently enough to flag in the dropdown menu */
-const NEW_PARALLELS = new Set(['BREAKOUT', 'BOOSTER']);
-
-const parallelOptionsWithBadges = imageParallelOptions.map(option =>
-    NEW_PARALLELS.has(option.value) ? { ...option, trailing: <NewBadge /> } : option
-);
+import { hasTeamColorChartSet } from '../../functions/showdownSets';
 
 // ----------------------------------
 // MARK: - Fields
@@ -109,7 +102,7 @@ export function SetStyleFields({ values, onChange, defaults, afterEdition, showS
             <FormEnabler
                 label={
                     <span className="inline-flex items-center gap-1.5">
-                        Hide Date Text <NewBadge />
+                        Hide Date Text
                         <InfoTooltip text="Removes the banner that normally shows the split or date range used for this card's stats (e.g. 'First Half' or '2023-05-01 to 2023-10-01'). Only available with a Trading Deadline/Pennant Run expansion or an All-Star Game/Postseason edition, since those already communicate the card's context without it." />
                     </span>
                 }
@@ -125,12 +118,17 @@ export function SetStyleFields({ values, onChange, defaults, afterEdition, showS
 }
 
 /** The Image Parallel dropdown with sample thumbnails. Also used by the Release Builder's style rules. */
-export function ParallelDropdown({ value, onChange, className = '', isChanged }: { value: string; onChange: (value: string) => void; className?: string; isChanged?: boolean }) {
+export function ParallelDropdown({ value, onChange, className = '', isChanged, excluded = [] }: {
+    value: string; onChange: (value: string) => void; className?: string; isChanged?: boolean;
+    /** Parallel values to leave out of the menu (e.g. ones a two-way card can't use) */
+    excluded?: string[];
+}) {
+    const options = excluded.length ? imageParallelOptions.filter(option => !excluded.includes(option.value)) : imageParallelOptions;
     return (
         <FormDropdown
-            label={<span className="inline-flex items-center gap-1.5">Image Parallel <NewBadge /></span>}
+            label="Image Parallel"
             className={className}
-            options={parallelOptionsWithBadges}
+            options={options}
             selectedOption={value}
             onChange={onChange}
             isChanged={isChanged}
@@ -140,10 +138,20 @@ export function ParallelDropdown({ value, onChange, className = '', isChanged }:
     );
 }
 
+type ImageStyleFieldsProps = StyleFieldsProps & {
+    /** The Showdown sets being styled, for options only some sets have */
+    showdownSets: Array<string | null | undefined>;
+    hideParallel?: boolean;
+    excludedParallels?: string[];
+};
+
 /** Image section fields after the image source inputs. Parallel only applies to auto images, so
  * the Custom Card Builder hides it for linked/uploaded images. */
-export function ImageStyleFields({ values, onChange, defaults, hideParallel = false }: StyleFieldsProps & { hideParallel?: boolean }) {
+export function ImageStyleFields({ values, onChange, defaults, showdownSets, hideParallel = false, excludedParallels }: ImageStyleFieldsProps) {
     const isChanged = (key: keyof CardStyleSettings) => isFieldChanged(values, defaults, key);
+    const teamColorChartDisabledReason = !hasTeamColorChartSet(showdownSets)
+        ? 'Only available for the 2004 and 2005 sets'
+        : values.hide_team_logo ? 'Not used when Remove Team is on' : undefined;
     // Base needs no preview; it's what the card looks like without a parallel
     const previewParallel = hideParallel || values.image_parallel === 'NONE'
         ? undefined
@@ -154,6 +162,7 @@ export function ImageStyleFields({ values, onChange, defaults, hideParallel = fa
                 className={`col-span-full ${hideParallel ? 'hidden' : ''}`}
                 value={values.image_parallel}
                 isChanged={isChanged('image_parallel')}
+                excluded={excludedParallels}
                 onChange={(value) => onChange({
                     image_parallel: value,
                     // Don't carry a coloring forward to a parallel that can't use it.
@@ -189,6 +198,21 @@ export function ImageStyleFields({ values, onChange, defaults, hideParallel = fa
                 onChange={(value) => onChange({ image_glow_multiplier: value })}
             />
 
+            <FormEnabler
+                label={
+                    <span className="inline-flex items-center gap-1.5">
+                        Team Color Chart
+                        <InfoTooltip text="Colors the chart background to match the team, following Image Coloring (Multi-Color uses the primary color). Editions and parallels with their own chart color keep it." />
+                    </span>
+                }
+                className='col-span-full'
+                isEnabled={!teamColorChartDisabledReason && values.is_team_colored_chart}
+                isChanged={!teamColorChartDisabledReason && isChanged('is_team_colored_chart')}
+                onChange={(isEnabled) => onChange({ is_team_colored_chart: !isEnabled })}
+                isDisabled={!!teamColorChartDisabledReason}
+                disabledReason={teamColorChartDisabledReason}
+            />
+
             {/* Extras */}
             <Eyebrow className="col-span-full mt-2">Extras</Eyebrow>
             <FormDropdown
@@ -219,7 +243,7 @@ export function ImageStyleFields({ values, onChange, defaults, hideParallel = fa
 /** The Set and Image sections as standalone collapsible panels, for style editors outside the
  * Custom Card Builder (an edition's default style, a single card's style). Collapsed summaries
  * and field highlights show what differs from `defaults`. */
-export function CardStyleSections({ values, onChange, defaults, isOpenByDefault = true, showSetYear = false }: StyleFieldsProps & { defaults: CardStyleSettings; isOpenByDefault?: boolean; showSetYear?: boolean }) {
+export function CardStyleSections({ values, onChange, defaults, showdownSets, isOpenByDefault = true, showSetYear = false }: Omit<ImageStyleFieldsProps, 'hideParallel' | 'excludedParallels'> & { defaults: CardStyleSettings; isOpenByDefault?: boolean; showSetYear?: boolean }) {
     return (
         <>
             <FormSection
@@ -236,7 +260,7 @@ export function CardStyleSections({ values, onChange, defaults, isOpenByDefault 
                 isOpenByDefault={isOpenByDefault}
                 childrenWhenClosed={formSectionSummary(imageStyleSummary(values, defaults))}
             >
-                <ImageStyleFields values={values} onChange={onChange} defaults={defaults} />
+                <ImageStyleFields values={values} onChange={onChange} defaults={defaults} showdownSets={showdownSets} />
             </FormSection>
         </>
     );

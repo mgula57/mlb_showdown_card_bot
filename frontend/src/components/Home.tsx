@@ -53,7 +53,12 @@ import { EmptyState } from './shared/EmptyState';
 import { FrameCorners } from './shared/FrameCorners';
 import { SetBadge } from './shared/SetBadge';
 import { CarouselRow } from './shared/CarouselRow';
+import { choiceClass } from './shared/choiceStyles';
+import { showdownSets } from './shared/SiteSettingsContext';
 import { useCustomizeCard } from './customs/customizeCard';
+import { WHATS_NEW_HOME, WHATS_NEW_VERSION } from './shared/whatsNew';
+import { useWhatsNew } from '../hooks/useWhatsNew';
+import { isReturningVisitor } from '../analytics/clientIds';
 import { useFullCardResponse, type CardSelection } from '../hooks/useFullCardResponse';
 // TODO: replace hard-coded IDs with a general two-way player detection strategy
 const TWO_WAY_PLAYER_IDS = new Set([660271]); // Ohtani
@@ -225,6 +230,74 @@ function HomeCardOfTheDay({ card, placeholderSrc, onSelect }: { card?: ShowdownB
     );
 }
 
+/**
+ * The update's What's New, once per browser: the example card front and center in the user's set
+ * (switchable to any set), then a button into the feature. Only for returning visitors (first-time visitors have nothing to compare against),
+ * and only until the update's end date. It counts as seen as soon as it opens.
+ */
+function HomeWhatsNewModal() {
+    const { isOpen, markSeen, dismiss } = useWhatsNew('home', { enabled: isReturningVisitor() });
+    const { userShowdownSet } = useSiteSettings();
+    // Follows the user's set (which can load after mount) until they pick one here; picking only changes the preview
+    const [pickedSet, setPreviewSet] = useState<string | null>(null);
+    const previewSet = pickedSet ?? userShowdownSet;
+    const { title, description, image, cta } = WHATS_NEW_HOME;
+
+    useEffect(() => {
+        if (!isOpen) return;
+        markSeen();
+        // Warm the other sets' renders so switching doesn't flash
+        showdownSets.forEach(({ value }) => { new Image().src = image.src(value); });
+    }, [isOpen, markSeen, image]);
+
+    if (!isOpen) return null;
+
+    const previewSetName = showdownSets.find(s => s.value === previewSet)?.name ?? previewSet;
+    return (
+        <Modal
+            title="What's New"
+            subtitle={`Version ${WHATS_NEW_VERSION}`}
+            size="sm"
+            onClose={dismiss}
+            footer={
+                // Leaving Home closes the modal (Modal closes on a section change)
+                <Link to={cta.to} className={buttonClass('primary', 'md', 'w-full py-2.5!')}>
+                    <CardBuildIcon size="0.875rem" /> {cta.label}
+                </Link>
+            }
+        >
+            <div className="p-4 sm:p-5 flex flex-col gap-4">
+                {/* Sized by max-width/height so the img box hugs the card and short screens keep the text in view */}
+                <img
+                    src={image.src(previewSet)}
+                    alt={image.alt(previewSetName)}
+                    width={image.width}
+                    height={image.height}
+                    className="block mx-auto w-auto h-auto max-w-full max-h-[55dvh] rounded-trading-card"
+                />
+                <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="Preview set">
+                    {showdownSets.map(({ value, name }) => (
+                        <button
+                            key={value}
+                            type="button"
+                            onClick={() => setPreviewSet(value)}
+                            aria-pressed={previewSet === value}
+                            aria-label={name}
+                            className={choiceClass(previewSet === value, 'xs')}
+                        >
+                            <SetBadge set={value} abbreviated size="sm" />
+                        </button>
+                    ))}
+                </div>
+                <div className="text-center">
+                    <Heading level="section" as="h3">{title}</Heading>
+                    <p className="text-sm mt-1.5 text-(--text-secondary)">{description}</p>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+
 /** Body text for a How to Play bullet, keyed to which side it favors. */
 function HowToPlayBullet({ side, children }: { side: 'pitcher' | 'batter'; children: React.ReactNode }) {
     return (
@@ -275,7 +348,7 @@ export default function Home() {
     // Auth
     const { user, session, loading: authLoading } = useAuth();
 
-    // What's New banner
+    // Your Recent Custom Cards
     type RecentCardItem = { record: GalleryImageRecord; thumbUrl: string; fullUrl: string };
     const [recentCards, setRecentCards] = useState<RecentCardItem[]>([]);
     const [isLoadingRecentCards, setIsLoadingRecentCards] = useState<boolean>(false);
@@ -477,6 +550,9 @@ export default function Home() {
                 pt-3 sm:pt-5 lg:pt-8
             `}>
 
+            {/* The update's one-time What's New modal */}
+            <HomeWhatsNewModal />
+
             {/* Hero Section */}
             <div className="max-w-7xl mx-auto py-2 grid lg:grid-cols-2 gap-6 lg:gap-8 items-center">
                 <div className="flex flex-col items-start gap-4 min-w-0">
@@ -504,10 +580,10 @@ export default function Home() {
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3 max-w-3xl">
                             {([
                                 { label: 'Card Builder',    desc: 'Build and customize your own cards', Icon: CardBuildIcon,   to: '/customs', iconColor: 'text-(--showdown-red)' },
-                                { label: 'Team Builder',    desc: 'Build teams and play 162 game sim challenges',   Icon: FaPeopleGroup, to: '/teams', iconColor: 'text-(--showdown-red)', isNew: true },
-                                { label: 'Release Builder', desc: 'Build, publish, and browse custom card sets',   Icon: FaLayerGroup, to: '/release-builder', iconColor: 'text-(--showdown-red)', isNew: true, spotlight: true },
+                                { label: 'Team Builder',    desc: 'Build teams and play 162 game sim challenges',   Icon: FaPeopleGroup, to: '/teams', iconColor: 'text-(--showdown-red)' },
+                                { label: 'Release Builder', desc: 'Build, publish, and browse custom card sets',   Icon: FaLayerGroup, to: '/release-builder', iconColor: 'text-(--showdown-red)' },
                                 { label: 'Card Explorer',   desc: 'Browse our library of 100K+ cards', Icon: FaCompass,  to: '/cards',   iconColor: 'text-(--showdown-blue)' },
-                                { label: 'Seasons',         desc: 'Live games, stats, and full-season simulations',   Icon: FaCalendar, to: '/seasons', iconColor: 'text-(--showdown-blue)', isNew: true },
+                                { label: 'Seasons',         desc: 'Live games, stats, and full-season simulations',   Icon: FaCalendar, to: '/seasons', iconColor: 'text-(--showdown-blue)' },
                             ] as const).map((tile, i, tiles) => (
                                 // Odd tile count: the last one spans the row in the two-column layouts
                                 <HomeNavTile key={tile.to} tile={tile} className={i === tiles.length - 1 ? 'col-span-2 sm:col-span-1 lg:col-span-2 xl:col-span-1' : ''} />

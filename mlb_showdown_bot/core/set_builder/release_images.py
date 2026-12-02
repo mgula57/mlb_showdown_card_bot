@@ -46,6 +46,7 @@ class EditionCardStyle(BaseModel):
     image_parallel: str = 'NONE'
     image_coloring: str = 'PRIMARY'
     image_parallel_coloring: str = 'DEFAULT'
+    is_team_colored_chart: bool = False
     image_glow_multiplier: Optional[str | float] = '1'
     stat_highlights_type: Optional[str] = 'NONE'
     nickname_index: Optional[str | int] = 'NONE'
@@ -87,6 +88,7 @@ class EditionCardStyle(BaseModel):
             'parallel': self.image_parallel,
             'coloring': self.image_coloring,
             'parallel_coloring': self.image_parallel_coloring,
+            'is_team_colored_chart': self.is_team_colored_chart,
             'glow_multiplier': glow_multiplier,
             'stat_highlights_type': self.stat_highlights_type or 'NONE',
             'nickname_index': nickname_index,
@@ -156,6 +158,9 @@ class ReleaseCardImageSpec:
         # Same for parallel coloring: images rendered before it existed match its default
         if image['parallel_coloring'] == 'DEFAULT':
             del image['parallel_coloring']
+        # And for the team colored chart, which is off on earlier images
+        if not image['is_team_colored_chart']:
+            del image['is_team_colored_chart']
         inputs = {
             'version': RENDER_VERSION,
             'snapshot': self.card_snapshot,

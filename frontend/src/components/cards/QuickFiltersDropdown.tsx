@@ -15,6 +15,7 @@ import { LoginModal } from '../auth/LoginModal';
 
 import { fieldClass, CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { buttonVariantClass } from '../shared/buttonStyles';
+import { swallowNextClick } from '../shared/outsidePress';
 function Tip({ label, children }: { label: string; children: ReactNode }) {
     return (
         <div className="relative group/tip shrink-0">
@@ -109,6 +110,7 @@ export function QuickFiltersDropdown({ source, defaultPresets, currentFilters, o
         const handleClick = (e: MouseEvent) => {
             if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
                 setIsOpen(false);
+                swallowNextClick();
             }
         };
         if (isOpen) {

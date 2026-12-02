@@ -4,7 +4,7 @@ def convert_form_data_types(form_data: dict) -> dict:
     
     # Define expected types for each field
     BOOLEAN_FIELDS = {'is_dark_mode', 'is_bordered', 'hide_team_logo', 
-                     'add_one_to_set_year', 'show_year_text', 'is_variable_speed_00_01'}
+                     'add_one_to_set_year', 'show_year_text', 'is_variable_speed_00_01', 'is_team_colored_chart'}
     INTEGER_FIELDS = {'year', 'chart_version', 'image_glow_multiplier'}
     
     converted = {}

@@ -31,6 +31,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { FaChevronDown, FaCheck } from 'react-icons/fa6';
 import { createPortal } from 'react-dom';
 import { fieldClass, FIELD_CHANGED_CLASS, INLINE_FIELD_LABEL_CLASS, type FieldSize } from './fieldStyles';
+import { swallowNextClick } from './outsidePress';
 
 /**
  * Represents a single option in the custom select dropdown
@@ -167,6 +168,7 @@ const CustomSelect: React.FC<CustomSelectProps> = ({ value, onChange, options, c
             !buttonRef.current.contains(target)
         ) {
             setIsOpen(false);
+            swallowNextClick();
         }
     };
 

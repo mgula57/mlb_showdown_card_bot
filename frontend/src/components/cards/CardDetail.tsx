@@ -52,6 +52,7 @@ import { CardComps } from './card_detail/CardComps';
 import { CardStyleEditor, type CardStyleEditorConfig } from './card_detail/CardStyleEditor';
 import { isCardStyleDifferent, CARD_STYLE_KEYS, type CardStyleSettings } from '../customs/cardStyle';
 import ImageSourceBadge from './card_detail/ImageSourceBadge';
+import CopyCardInfoMenu from './card_detail/CopyCardInfoMenu';
 import ReleaseSourceBadge, { type CardReleaseSource } from './card_detail/ReleaseSourceBadge';
 import CardBuildIcon from '../customs/CardBuildIcon';
 import PinnedFooterPortal from '../shared/PinnedFooterPortal';
@@ -62,6 +63,16 @@ import { cardImagePublicUrl } from '../../api/supabase';
 import { Heading } from '../shared/Heading';
 import { SLANT_ROOM_CLASS } from '../shared/headingStyles';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
+import { Tabs } from '../shared/Tabs';
+import { isTwoWayCard, twoWaySide, singleSideCard, displayPoints, type TwoWaySide } from '../../domain/twoWay';
+import { choiceClass } from '../shared/choiceStyles';
+
+/** What a two-way card's image shows: the two-way card, or the chosen side as its own single card */
+type TwoWayImageMode = 'two_way' | 'single';
+const TWO_WAY_IMAGE_MODES: { mode: TwoWayImageMode; label: string; title: string }[] = [
+    { mode: 'two_way', label: 'Two-Way', title: 'Show the two-way card' },
+    { mode: 'single', label: 'Single', title: "Show this side as its own card" },
+];
 /**
  * Props for the CardDetail component
  */
@@ -72,6 +83,12 @@ type CardDetailProps = {
     cardId?: string;
     /** Load the `cardId` card with variable speed (2000/2001 hitters only), e.g. from a variable speed search */
     variableSpeed?: boolean;
+    /** Two-way cards: the side the Hitting/Pitching switch starts on, e.g. a search's pitching row */
+    initialTwoWaySide?: TwoWaySide;
+    /** Two-way cards: adds a Two-Way / Single choice beside the Hitting/Pitching tabs, rendering the image
+     * as the two-way card or the chosen side's own card. Off where the screen already picks the version
+     * (the Card Builder). */
+    enableTwoWayImageToggle?: boolean;
     /** Whether to hide trend graphs (optional for mobile/compact views) */
     hideTrendGraphs?: boolean;
     /** Loading state for the main card data */
@@ -170,7 +187,7 @@ const SectionPanel = ({ title, subtitle, isLoading, children }: { title: string;
  * />
  * ```
  */
-export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
+export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdownBotCardDataProp, cardId, variableSpeed = false, initialTwoWaySide = 'hitting', enableTwoWayImageToggle = false, isLoading, hideTrendGraphs=false, context='custom', parent, showdownSetForPlaceholder, simStats, tooltip, onDraft, draftDisabled=false, draftLabel='Draft', actionBarContent, enableSetSwitcher=false, styleOverrides: styleOverridesProp, styleEditor, localStyleDefaults, releaseSource }: CardDetailProps) {
     // Unsaved restyling (`localStyleDefaults`): Customize snapshots the card's own style as the base,
     // and edits render through the same overrides path as a caller's `styleOverrides`
     const [localStyleBase, setLocalStyleBase] = useState<CardStyleSettings | null>(null);
@@ -187,8 +204,12 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const styleOverrides = useMemo(() => styleOverridesInput, [styleOverridesKey]);
-    const withStyleOverrides = (data: ShowdownBotCardAPIResponse | null | undefined) => (
-        styleOverrides && data?.card ? { ...data, card: applyCardStyleOverrides(data.card, styleOverrides) } : data
+    /** `data` with the style overrides applied. `isSetSwitched`: the card is the same player in another set
+     * (the set switcher), so a stored override image (`storagePath`, a render of the original set) doesn't fit. */
+    const withStyleOverrides = <T extends ShowdownBotCardAPIResponse | null | undefined>(data: T, isSetSwitched = false): T => (
+        styleOverrides && data?.card
+            ? { ...data, card: applyCardStyleOverrides(data.card, isSetSwitched ? { ...styleOverrides, storagePath: undefined } : styleOverrides) }
+            : data
     );
     const showdownBotCardData = useMemo(
         () => withStyleOverrides(showdownBotCardDataProp),
@@ -198,7 +219,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     /** True when a card has no image to show yet. A stored override image counts as one — the card
      * already looks the way the overrides describe, so there's nothing to generate. */
     const isMissingImage = (card: ShowdownBotCard | null | undefined) =>
-        !!card && !card.image.output_file_name && !styleOverrides?.storagePath;
+        !!card && !card.image.output_file_name && !(styleOverrides?.storagePath && card.image.storage_path);
     /** URL of a card's rendered image, if it has one */
     const imagePathFor = (card: ShowdownBotCard | null | undefined): string | null => {
         const image = card?.image;
@@ -230,10 +251,14 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     // Keyed with the speed mode too, so toggling variable speed refetches the same card
     const cardFetchKey = cardId ? `${cardId}${variableSpeed ? ':variable-speed' : ''}` : undefined;
     const handledCardIdPropRef = useRef<string | undefined>(showdownBotCardDataProp?.card ? cardFetchKey : undefined);
-    // The style overrides last rendered, and the unstyled card last fetched by id — so new
-    // overrides re-render (and regenerate the image) without refetching.
+    // The style overrides last rendered, and the unstyled card on screen (from the prop, fetched by id,
+    // or picked in the set switcher) — so new overrides restyle that card (and regenerate its image)
+    // without refetching or reverting a switched set.
     const appliedStyleOverridesRef = useRef<CardStyleOverrides | undefined>(undefined);
-    const fetchedCardRef = useRef<ShowdownBotCardAPIResponse | null>(null);
+    const baseCardRef = useRef<ShowdownBotCardAPIResponse | null>(showdownBotCardDataProp?.card ? showdownBotCardDataProp : null);
+    const isBaseSetSwitchedRef = useRef(false);
+    /** The unstyled card on screen with the current overrides applied */
+    const styledBaseCard = () => withStyleOverrides(baseCardRef.current, isBaseSetSwitchedRef.current);
     // Whether the shown card came from `showdownBotCardData` (vs fetched by `cardId`)
     const isShowingPropDataRef = useRef(false);
     // While a restyled card's new image generates, keep showing the image it's replacing
@@ -257,8 +282,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
      * Ensures component reflects updates from parent while maintaining ability
      * to handle local updates (like image regeneration)
      */
-    useEffect(() => {
-        const fetchRanges = (card: NonNullable<ShowdownBotCardAPIResponse['card']>) => {
+    const fetchRanges = (card: ShowdownBotCard) => {
             const yearList = card.stats_period?.year_list || [];
             const playerType = card.player_type.toUpperCase() as "HITTER" | "PITCHER";
             const subType: string | undefined = card.player_sub_type;
@@ -279,8 +303,9 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 .finally(() => {
                     setIsRangesLoading(false);
                 });
-        };
+    };
 
+    useEffect(() => {
         // Case 1: New data provided via prop
         if (showdownBotCardData && showdownBotCardData.card) {
             // Skip if same card (by bref_id + year + set). With `enableSetSwitcher`, the set is
@@ -306,21 +331,26 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 restyleFromImagePathRef.current = isSamePlayer
                     ? (imagePathFor(internalCardData?.card) ?? restyleFromImagePathRef.current)
                     : null;
-                setInternalCardData(showdownBotCardData);
-                setSetSwitchError(null);
+                // A new card replaces the base; a restyle of the same card keeps it (incl. a switched set)
+                if (!isSameCard || !baseCardRef.current) {
+                    baseCardRef.current = showdownBotCardDataProp ?? null;
+                    isBaseSetSwitchedRef.current = false;
+                    setSetSwitchError(null);
+                }
+                const cardResponse = styledBaseCard() ?? showdownBotCardData;
+                setInternalCardData(cardResponse);
 
                 // Load image if necessary. A restyle supersedes any render already in flight.
-                console.log("Image Output Filename:", showdownBotCardData.card);
-                if (isMissingImage(showdownBotCardData.card) && (styleOverridesChanged || !isGeneratingImage)) {
+                if (isMissingImage(cardResponse.card) && (styleOverridesChanged || !isGeneratingImage)) {
                     console.log("Generating image for new prop data...");
-                    handleGenerateImage(showdownBotCardData);
+                    handleGenerateImage(cardResponse);
                 }
             }
 
             // Fetch ranges whenever the card changes or on initial mount (isSameCard is true
             // on first render because useState initializes internalCardData from the prop)
             if (!isSamePlayer || seasonStatRanges === null) {
-                fetchRanges(showdownBotCardData.card);
+                fetchRanges(twoWaySide(showdownBotCardData.card, initialTwoWaySide));
             }
 
             handledCardIdPropRef.current = cardFetchKey;
@@ -336,10 +366,10 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
         }
         const styleOverridesChanged = styleOverrides !== appliedStyleOverridesRef.current;
         appliedStyleOverridesRef.current = styleOverrides;
-        if (cardId && cardFetchKey === handledCardIdPropRef.current && styleOverridesChanged && fetchedCardRef.current) {
-            // Same card, new styling: restyle the already-fetched card and regenerate its image
+        if (cardId && cardFetchKey === handledCardIdPropRef.current && styleOverridesChanged && baseCardRef.current) {
+            // Same card, new styling: restyle the card on screen (the fetched one, or the switched set's) and regenerate its image
             restyleFromImagePathRef.current = imagePathFor(internalCardData?.card) ?? restyleFromImagePathRef.current;
-            const cardResponse = withStyleOverrides(fetchedCardRef.current);
+            const cardResponse = styledBaseCard();
             setInternalCardData(cardResponse);
             if (isMissingImage(cardResponse?.card) && cardResponse) handleGenerateImage(cardResponse);
             return;
@@ -351,8 +381,9 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 .then((data) => {
                     console.log("Fetched single card data by ID:", data);
                     if (data) {
-                        fetchedCardRef.current = data as ShowdownBotCardAPIResponse;
-                        const cardResponse = withStyleOverrides(fetchedCardRef.current) as ShowdownBotCardAPIResponse;
+                        baseCardRef.current = data as ShowdownBotCardAPIResponse;
+                        isBaseSetSwitchedRef.current = false;
+                        const cardResponse = styledBaseCard() as ShowdownBotCardAPIResponse;
                         setSetSwitchError(null);
 
                         // Show chart data immediately; the image (if missing) fills in afterwards
@@ -362,7 +393,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                         }
 
                         if (cardResponse.card) {
-                            fetchRanges(cardResponse.card);
+                            fetchRanges(twoWaySide(cardResponse.card, initialTwoWaySide));
                         }
                     }
                 })
@@ -395,12 +426,25 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     const [showBorderChoice, setShowBorderChoice] = useState<boolean | null>(null);
     const styleEditorCardKey = cardId ?? `${showdownBotCardDataProp?.card?.bref_id}-${showdownBotCardDataProp?.card?.year}-${showdownBotCardDataProp?.card?.set}`;
     const hasStyleEditor = !!styleEditor || !!localStyleDefaults;
+    // Two-way cards: which side's chart the analysis panels show
+    const [twoWaySideChoice, setTwoWaySideChoice] = useState<TwoWaySide>(initialTwoWaySide);
+    // Two-way cards (`enableTwoWayImageToggle`): what the image shows, and the single-side renders made so
+    // far. Renders are keyed to the card and its style, so a new card or a restyle drops them.
+    const [twoWayImageMode, setTwoWayImageMode] = useState<TwoWayImageMode>('two_way');
+    const [singleSideImages, setSingleSideImages] = useState<{ key: string; paths: Partial<Record<TwoWaySide, string>>; failed: TwoWaySide[] }>({ key: '', paths: {}, failed: [] });
+    const [singleSideLoading, setSingleSideLoading] = useState<TwoWaySide | null>(null);
     useEffect(() => {
         setIsStyleEditorOpen(false);
         setLocalStyleBase(null);
         setLocalStyle(null);
         setShowBorderChoice(null);
     }, [styleEditorCardKey, hasStyleEditor]);
+    useEffect(() => {
+        setTwoWaySideChoice(initialTwoWaySide);
+    }, [styleEditorCardKey, initialTwoWaySide]);
+    useEffect(() => {
+        setTwoWayImageMode('two_way');
+    }, [styleEditorCardKey]);
     const localStyleEditor = useMemo<CardStyleEditorConfig | undefined>(() => localStyleBase ? {
         style: localStyle ?? localStyleBase,
         defaults: localStyleBase,
@@ -412,7 +456,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     const isStyleCustomized = !!activeStyleEditor && isCardStyleDifferent(activeStyleEditor.style, activeStyleEditor.defaults);
 
     // Mark if isLoading or isGeneratingImage
-    const isLoadingOverall = isLoading || isGeneratingImage || isLoadingFromId || isSwitchingSet;
+    const isLoadingOverall = isLoading || isGeneratingImage || isLoadingFromId || isSwitchingSet || singleSideLoading != null;
     // Panels only blur while chart data itself is loading — not when just the image is generating
     const isLoadingPanels = isLoading || isLoadingFromId || isSwitchingSet || (isGeneratingImage && !activeCardData?.card?.chart);
 
@@ -441,11 +485,47 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
     // MARK: - EFFECTS
     // --------------------------------
 
+    // Two-way single-side image (`enableTwoWayImageToggle`). While it renders, the two-way image stands in.
+    const showsSingleSide = enableTwoWayImageToggle && twoWayImageMode === 'single' && isTwoWayCard(activeCardData?.card);
+    const singleSideImageKey = `${activeCardData?.card?.bref_id ?? activeCardData?.card?.mlb_id}|${activeCardData?.card?.year}|${activeCardData?.card?.set}|${styleOverridesKey}`;
+    const singleSideImageKeyRef = useRef(singleSideImageKey);
+    singleSideImageKeyRef.current = singleSideImageKey;
+    const currentSingleSideImages = singleSideImages.key === singleSideImageKey ? singleSideImages : { key: singleSideImageKey, paths: {}, failed: [] };
+    const singleSideImagePath = showsSingleSide ? currentSingleSideImages.paths[twoWaySideChoice] ?? null : null;
+    useEffect(() => {
+        const card = activeCardData?.card;
+        const side = twoWaySideChoice;
+        if (!showsSingleSide || !card || singleSideImagePath || singleSideLoading || currentSingleSideImages.failed.includes(side)) return;
+        const key = singleSideImageKey;
+        // The side keeps the shown style (a release edition's or a local restyle), rendered fresh
+        const single = applyCardStyleOverrides(singleSideCard(card, side), { ...styleOverrides, storagePath: undefined });
+        const record = (update: (images: typeof currentSingleSideImages) => typeof currentSingleSideImages) => {
+            if (key !== singleSideImageKeyRef.current) return;
+            setSingleSideImages(images => update(images.key === key ? images : { key, paths: {}, failed: [] }));
+        };
+        setSingleSideLoading(side);
+        generateCardImage({ card: single, error: null, error_for_user: null } as ShowdownBotCardAPIResponse, session?.access_token)
+            .then((response) => {
+                const path = imagePathFor(response?.card);
+                record(images => path
+                    ? { ...images, paths: { ...images.paths, [side]: path } }
+                    : { ...images, failed: [...images.failed, side] });
+            })
+            .catch((error) => {
+                console.error("Error generating single-side card image:", error);
+                record(images => ({ ...images, failed: [...images.failed, side] }));
+            })
+            .finally(() => setSingleSideLoading(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showsSingleSide, twoWaySideChoice, singleSideImageKey, singleSideImagePath, singleSideLoading]);
+
     // Card Calcs
-    const cardImagePath: string | null = imagePathFor(activeCardData?.card)
+    const cardImagePath: string | null = singleSideImagePath
+        ?? imagePathFor(activeCardData?.card)
         ?? (isGeneratingImage ? restyleFromImagePathRef.current : null);
     const cardAttributes: Record<string, string | number | null> = activeCardData?.card ? {
-        points: `${activeCardData.card.points} PTS`,
+        points: `${displayPoints(activeCardData.card)} PTS`,
+        two_way: isTwoWayCard(activeCardData.card) ? `TWO-WAY ${activeCardData.card.points} + ${activeCardData.card.two_way.points}` : null,
         year: activeCardData.card.year,
         stats_period_summary: activeCardData.card.stats_period?.type !== "REGULAR" ? activeCardData.card.stats_period?.display_text || null : null,
         expansion: activeCardData.card.image.expansion == "BS" ? null : activeCardData.card.image.expansion,
@@ -498,12 +578,16 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
 
         try {
             const source = currentCard.is_wotc ? CardSource.WOTC : CardSource.BOT;
+            // A two-way card switches to the same player's two-way card (searches leave those out unless
+            // asked); either side's row loads the whole card, so the role isn't filtered
             const matches = await fetchCardData(source, {
                 bref_id: currentCard.bref_id,
                 year: currentCard.year,
-                is_pitcher: currentCard.chart?.is_pitcher,
                 showdown_set: [newSet],
                 limit: 1,
+                ...(isTwoWayCard(currentCard)
+                    ? { two_way_cards: true, is_two_way_card: ['true'] }
+                    : { is_pitcher: currentCard.chart?.is_pitcher }),
             });
 
             const match = matches?.[0];
@@ -517,13 +601,17 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 ? ({ card: match.card_data, error: null, error_for_user: null } as ShowdownBotCardAPIResponse)
                 : await fetchCardById(match.card_id, 'card-detail-set-switch', variableSpeed);
 
-            setInternalCardData(cardResponse);
+            // The switched card becomes the base, so it keeps the current styling and later restyles keep its set
+            baseCardRef.current = cardResponse;
+            isBaseSetSwitchedRef.current = true;
+            const styledResponse = styledBaseCard() as ShowdownBotCardAPIResponse;
+            setInternalCardData(styledResponse);
 
-            // This particular set's image may not be pre-rendered yet — generate it on demand,
-            // same as the initial-load path does.
-            const isDataWithoutImage = !cardResponse.card?.image.output_file_name && !cardResponse.card?.image.storage_path && cardResponse.card;
+            // This particular set's image may not be pre-rendered yet (and a restyled one never is) —
+            // generate it on demand, same as the initial-load path does.
+            const isDataWithoutImage = !styledResponse.card?.image.output_file_name && !styledResponse.card?.image.storage_path && styledResponse.card;
             if (isDataWithoutImage) {
-                handleGenerateImage(cardResponse);
+                handleGenerateImage(styledResponse);
             }
         } catch (error) {
             console.error("Error switching showdown set:", error);
@@ -579,6 +667,14 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                     0 0 30px color-mix(in srgb, var(--tertiary) 34%, transparent)`
     };
 
+    const isTwoWay = isTwoWayCard(activeCardData?.card);
+    /** The card the analysis panels describe: the chosen side of a two-way card, else the card itself */
+    const sideCard = activeCardData?.card ? twoWaySide(activeCardData.card, twoWaySideChoice) : activeCardData?.card;
+    const handleTwoWaySideChange = (side: TwoWaySide) => {
+        setTwoWaySideChoice(side);
+        if (activeCardData?.card) fetchRanges(twoWaySide(activeCardData.card, side));
+    };
+
     /** Live game + Card vs Real Stats — beside the card image, or down in the analysis grid while
      * the style editor holds that spot */
     const realStatsPanels = (
@@ -594,11 +690,11 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
             )}
 
             {/* Normalizer blend (real sample vs baseline) */}
-            {activeCardData?.card?.stat_normalizer?.summary && (
+            {sideCard?.stat_normalizer?.summary && (
                 <SectionPanel isLoading={isLoadingPanels} title="Normalized Stats" subtitle='Share of the card from real stats vs the normalizer'>
                     <StatNormalizerBreakdown
-                        summary={activeCardData.card.stat_normalizer.summary}
-                        playerType={activeCardData.card.player_type?.toUpperCase() as 'HITTER' | 'PITCHER'}
+                        summary={sideCard.stat_normalizer.summary}
+                        playerType={sideCard.player_type?.toUpperCase() as 'HITTER' | 'PITCHER'}
                     />
                 </SectionPanel>
             )}
@@ -607,10 +703,10 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
             <SectionPanel isLoading={isLoadingPanels} title="Card vs Real Stats" subtitle='Compares projected card outcomes vs real stats'>
                 
                 <RealVsProjectedVisual
-                    realVsProjectedData={activeCardData?.card?.real_vs_projected_stats}
+                    realVsProjectedData={sideCard?.real_vs_projected_stats}
                     statRanges={seasonStatRanges}
                     isLoading={isRangesLoading}
-                    playerType={activeCardData?.card?.player_type?.toUpperCase() as 'HITTER' | 'PITCHER'}
+                    playerType={sideCard?.player_type?.toUpperCase() as 'HITTER' | 'PITCHER'}
                     simStats={simStats}
                 />
                 <div className="flex flex-col text-[10px] opacity-40 space-y-0.5 pt-1">
@@ -667,6 +763,16 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 </div>
             ) : (
                 card?.set && <SetBadge set={card.set} />
+            )}
+
+            {card && (
+                <CopyCardInfoMenu
+                    name={card.name}
+                    brefId={card.bref_id}
+                    mlbId={card.mlb_id}
+                    // Not the stand-in image shown while a restyle renders
+                    imageUrl={isGeneratingImage ? null : imagePathFor(card)}
+                />
             )}
         </div>
     );
@@ -845,6 +951,38 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 </div>
             )}
 
+            {/* Two-way cards: which side the analysis panels describe, and (`enableTwoWayImageToggle`) whether
+                the image shows the two-way card or that side's own card */}
+            {isTwoWay && activeCardData?.card?.two_way && (
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <Tabs
+                        tabs={[
+                            { id: 'hitting', label: `Hitting · ${activeCardData.card.points} PT` },
+                            { id: 'pitching', label: `Pitching · ${activeCardData.card.two_way.points} PT` },
+                        ]}
+                        value={twoWaySideChoice}
+                        onChange={handleTwoWaySideChange}
+                        size="sm"
+                    />
+                    {enableTwoWayImageToggle && (
+                        <div role="group" aria-label="Card image" className="flex items-center gap-1.5">
+                            {TWO_WAY_IMAGE_MODES.map(({ mode, label, title }) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    title={title}
+                                    aria-pressed={twoWayImageMode === mode}
+                                    onClick={() => setTwoWayImageMode(mode)}
+                                    className={choiceClass(twoWayImageMode === mode, 'xs')}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Image and Breakdown Tables. While customizing, the style editor takes the image's spot
                 (left, or top on mobile) and the card moves beside/below it so its re-render stays in
                 view. Keyed so the image doesn't remount when the editor slots in ahead of it. */}
@@ -936,7 +1074,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                                     ">
                                         <div className="card-processing-spinner" />
                                         <p className="text-xs font-semibold tracking-wide">
-                                            {isSwitchingSet ? 'Switching Set' : `Generating ${isGeneratingImage ? 'Image' : 'Card'}`}
+                                            {isSwitchingSet ? 'Switching Set' : `Generating ${isGeneratingImage || singleSideLoading ? 'Image' : 'Card'}`}
                                         </p>
                                     </div>
                                 </div>
@@ -972,29 +1110,29 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 {showStyleEditor && realStatsPanels}
 
                 {/* Points Breakdown */}
-                {!activeCardData?.card?.is_wotc && (
+                {!sideCard?.is_wotc && (
                     <SectionPanel isLoading={isLoadingPanels} title="Points Breakdown">
                         <PointsContributionBars
-                            pointsBreakdownData={activeCardData?.card?.points_breakdown}
-                            ip={activeCardData?.card?.ip}
+                            pointsBreakdownData={sideCard?.points_breakdown}
+                            ip={sideCard?.ip}
                         />
                         <i className="text-[10px] opacity-40">* Slashlines/HR projections based on Steroid Era opponent.</i>
                     </SectionPanel>
                 )}
 
                 {/* Chart Accuracy */}
-                {!activeCardData?.card?.is_wotc && (
+                {!sideCard?.is_wotc && (
                     <SectionPanel
                         isLoading={isLoadingPanels}
-                        title={`Chart Selection - Version ${activeCardData?.card?.chart_version || '1'}`}
-                        subtitle={activeCardData?.card?.command_out_selection ? "Version 1 is hand-curated. Scores shown are each chart's true accuracy" : undefined}
+                        title={`Chart Selection - Version ${sideCard?.chart_version || '1'}`}
+                        subtitle={sideCard?.command_out_selection ? "Version 1 is hand-curated. Scores shown are each chart's true accuracy" : undefined}
                     >
                         <ChartSelectionBreakdown
-                            chartAccuracyData={activeCardData?.card?.command_out_accuracy_breakdowns}
-                            commandOutAccuraciesData={activeCardData?.card?.command_out_accuracies}
-                            selectedChartVersion={activeCardData?.card?.chart_version || 1}
-                            selectedChart={activeCardData?.card?.selected_command_outs}
-                            selection={activeCardData?.card?.command_out_selection}
+                            chartAccuracyData={sideCard?.command_out_accuracy_breakdowns}
+                            commandOutAccuraciesData={sideCard?.command_out_accuracies}
+                            selectedChartVersion={sideCard?.chart_version || 1}
+                            selectedChart={sideCard?.selected_command_outs}
+                            selection={sideCard?.command_out_selection}
                         />
                     </SectionPanel>
                 )}
@@ -1003,10 +1141,10 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 <SectionPanel 
                     isLoading={isLoadingPanels} 
                     title="Baseline Opponent"
-                    subtitle={`The avg opposing pitcher/hitter used to create the card. Adjusted to reflect run scoring environment of the ${activeCardData?.card?.era}`}
+                    subtitle={`The avg opposing pitcher/hitter used to create the card. Adjusted to reflect run scoring environment of the ${sideCard?.era}`}
                 >
                     <BaselineOpponentBreakdown
-                        chart={activeCardData?.card?.chart?.opponent}
+                        chart={sideCard?.chart?.opponent}
                         primaryColor={mechPrimaryColor}
                         secondaryColor={mechSecondaryColor}
                     />
@@ -1015,15 +1153,16 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 {/* Outcome Distribution */}
                 <SectionPanel isLoading={isLoadingPanels} title="Outcome Probabilities" subtitle="Use baseline or search for a specific opponent">
                     <OutcomeProbability
-                        chart={activeCardData?.card?.chart}
+                        chart={sideCard?.chart}
                         primaryColor={mechPrimaryColor}
                         secondaryColor={mechSecondaryColor}
-                        set={activeCardData?.card?.set}
+                        set={sideCard?.set}
                     />
                 </SectionPanel>                
 
                 {/* Trend Graphs */}
-                {!hideTrendGraphs && (
+                {/* Two-way builds have no trends */}
+                {!hideTrendGraphs && !isTwoWay && (
                     <>
                         <SectionPanel isLoading={isLoadingPanels} title="Career Trends">
                             <ChartPlayerPointsTrend
@@ -1047,7 +1186,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                     subtitle={`Top matches by chart similarity`}
                 >
                     <CardComps
-                        card={activeCardData?.card ?? null}
+                        card={sideCard ?? null}
                         isLoading={isLoadingPanels}
                     />
                 </SectionPanel>

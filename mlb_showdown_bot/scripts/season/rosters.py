@@ -119,6 +119,7 @@ def snapshot_rosters(
                 inject_bref_ids=True,
                 points_change_cutoff_date=date.today() - timedelta(days=7),
                 two_way_ids=two_way_ids,
+                include_two_way_cards=True,
                 **card_settings
             )
             sleep(2)  # Add a delay between chunks to avoid overwhelming the API

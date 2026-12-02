@@ -11,6 +11,9 @@ import AdvantageBadge from "./card_elements/AdvantageBadge";
 import ChartVersionBadge from "./card_elements/ChartVersionBadge";
 import { getFirstName, getLastName, getFirstInitial } from "../../functions/names"
 import { useLayoutEffect, useRef, type Ref } from "react";
+import { PointsValue } from './card_elements/PointsBadge';
+import TwoWayBadge from "./card_elements/TwoWayBadge";
+import type { TwoWaySide } from "../../domain/twoWay";
 
 // =============================================================================
 // TYPES
@@ -89,6 +92,9 @@ type CardItemCompactProps = {
     hideDetails?: boolean;
     /** Effective points multiplier (e.g. bench multiplier). When set and != 1, shows the original points crossed out next to the effective value. */
     ptsMultiplier?: number;
+    /** What the shown points cost in the card's roster slot (bench multiplier, two-way discount).
+     *  Shows the points crossed out next to it when they differ; wins over `ptsMultiplier`. */
+    ptsCost?: number;
     /** Hide the CardCommand badge — for layouts too tight for it (e.g. on-field markers). Also hides the set icon, which leans on the same badge for context. */
     hideCommand?: boolean;
     /** Hide the team/points row, leaving just the name and (if shown) the detail-stat row */
@@ -104,6 +110,11 @@ type CardItemCompactProps = {
     /** A stat shown in place of the command badge (or, with `placement: 'corner'`, in the set
      *  icon's bottom-left slot under it), always visible — e.g. the runner's tested speed on a sim steal. */
     statBadge?: CardItemStatBadge;
+    /** Two-way cards: the side the slot uses (a lineup slot hits, a rotation slot pitches). Omitted,
+     *  the card shows both commands and the hitting + pitching total. */
+    twoWaySide?: TwoWaySide;
+    /** One side of a two-way card on its own, e.g. a team slot holding a search row's side: shows the TWP badge */
+    isTwoWaySide?: boolean;
 };
 
 export type CardItemStatBadge = {
@@ -163,7 +174,7 @@ const CardItemCompactIcons = ({ className, iconsList, color, textColor, cardId, 
 };
 
 export const CardItemCompact = ({
-    card,
+    card: cardProp,
     className,
     isSelected,
     isLoading,
@@ -173,6 +184,7 @@ export const CardItemCompact = ({
     detailStat1Category,
     hideDetails,
     ptsMultiplier,
+    ptsCost,
     hideCommand,
     hideTeamPoints,
     liveIp,
@@ -180,7 +192,15 @@ export const CardItemCompact = ({
     backgroundSettings,
     hasAdvantage,
     statBadge,
+    twoWaySide,
+    isTwoWaySide = false,
 }: CardItemCompactProps) => {
+
+    // Two-way: in a slot the card shows that side; otherwise both commands and the total points
+    const isTwoWay = !!cardProp?.two_way;
+    const card = twoWaySide === 'pitching' && cardProp?.two_way ? cardProp.two_way : cardProp;
+    const pitchingSide = isTwoWay && !twoWaySide ? cardProp?.two_way : undefined;
+    const shownPoints = pitchingSide && card ? card.points + pitchingSide.points : card?.points;
 
     const primaryColor = (['NYM', 'SDP', 'JPN'].includes(card?.team || 'N/A')
         ? card?.color_secondary
@@ -209,8 +229,7 @@ export const CardItemCompact = ({
     const commandStatBadge = statBadge && statBadge.placement !== 'corner' ? statBadge : undefined;
     const cornerStatBadge = statBadge?.placement === 'corner' ? statBadge : undefined;
 
-    const hasPtsMultiplier = !!ptsMultiplier && ptsMultiplier !== 1 && card?.points != null;
-    const effectivePoints = hasPtsMultiplier ? Math.round(card!.points * ptsMultiplier!) : card?.points;
+    const shownCost = ptsCost ?? (ptsMultiplier && shownPoints != null ? shownPoints * ptsMultiplier : undefined);
 
     // Name
     const firstInitial = getFirstInitial(card?.name);
@@ -259,6 +278,12 @@ export const CardItemCompact = ({
                         {commandStatBadge.value}
                         {commandStatBadge.trend && <StatBadgeTrend trend={commandStatBadge.trend} />}
                     </span>
+                </div>
+            ) : !hideCommand && pitchingSide ? (
+                // Both sides: On-Base over Control
+                <div className="shrink-0 flex flex-col gap-0.5">
+                    <CardCommand isPitcher={false} primaryColor={primaryColor} secondaryColor={secondaryColor} command={card?.command} team={card?.team || 'N/A'} className="w-5 h-5" />
+                    <CardCommand isPitcher primaryColor={primaryColor} secondaryColor={secondaryColor} command={pitchingSide.command} team={card?.team || 'N/A'} className="w-5 h-5" />
                 </div>
             ) : !hideCommand && (
                 <CardCommand
@@ -314,16 +339,10 @@ export const CardItemCompact = ({
                             className={`hidden @[80px]:flex ${STAT_BADGE_CLASS} tabular-nums text-nowrap ${isRedacted ? 'redacted' : ''}`}
                             style={isRedacted ? undefined : pointsBadgeStyle}
                         >
-                            {hasPtsMultiplier ? (
-                                <span className="flex items-center gap-0.5">
-                                    <span className="line-through opacity-60">{card!.points}</span>
-                                    <span>{effectivePoints} PT</span>
-                                </span>
-                            ) : (
-                                card?.points != null ? `${card.points} PT` : '-- PT'
-                            )}
+                            {shownPoints != null ? <PointsValue points={shownPoints} cost={shownCost} /> : '-- PT'}
                             <span className="hidden @[120px]:block">S</span>
                         </div>
+                        {(isTwoWay || isTwoWaySide) && <TwoWayBadge size="xs" iconOnly className="hidden @[90px]:flex" />}
                         <ChartVersionBadge chartVersion={card?.chart_version} className="hidden @[110px]:flex text-[8px] px-0.5 rounded-plate" />
                     </div>
                 )}
@@ -349,10 +368,10 @@ export const CardItemCompact = ({
                                         {card?.is_pitcher ? `${card.outs} OUT` : `SPD ${card?.speed || '-'}`}
                                     </span>
 
-                                    {/* HANDEDNESS */}
+                                    {/* HANDEDNESS, or the pitching side's IP on a two-way card */}
                                     <span className="hidden @[110px]:flex">
                                         <span className="px-0.5 opacity-50">•</span>
-                                        {card?.is_pitcher ? `${card?.hand}HP` : `${card?.hand}H`}
+                                        {pitchingSide ? `IP ${pitchingSide.ip ?? 0}` : card?.is_pitcher ? `${card?.hand}HP` : `${card?.hand}H`}
                                     </span>
                                 </>
                             )}
@@ -454,9 +473,11 @@ type CardItemCompactFromCardProps = {
     backgroundSettings?: string;
     hasAdvantage?: boolean;
     statBadge?: CardItemStatBadge;
+    twoWaySide?: TwoWaySide;
 };
 
-export const CardItemCompactFromCard = ({ card, className, fieldPosition,  hideDetails, detailStat1Category, isSelected, onClick, actionButton, hideCommand, hideTeamPoints, liveIp, accentColor, backgroundSettings, hasAdvantage, statBadge }: CardItemCompactFromCardProps) => {
+/** Maps a full card to the compact shape, including a two-way card's pitching side */
+const compactFromCard = (card: ShowdownBotCard | null | undefined): ShowdownBotCardCompact => {
     const primaryColor = (['NYM', 'SDP', 'JPN'].includes(card?.wbc_team || card?.team || 'N/A')
         ? card?.image.color_secondary
         : card?.image.color_primary) || 'rgb(0, 0, 0)';
@@ -465,31 +486,37 @@ export const CardItemCompactFromCard = ({ card, className, fieldPosition,  hideD
         ? card?.image.color_primary
         : card?.image.color_secondary) || 'rgb(0, 0, 0)';
 
+    return {
+        id: `${card?.wbc_year || card?.year || '----'}-${card?.bref_id || card?.mlb_id || '---'}`,
+        name: card?.name || 'Unknown Player',
+        year: card?.wbc_year || card?.year || '----',
+        team: card?.wbc_team || card?.team || 'N/A',
+        set: card?.set || '---',
+        points: card?.points ?? 0,
+        command: card?.chart.command || 0,
+        outs: card?.chart.outs_full || 0,
+        is_pitcher: card?.chart.is_pitcher || false,
+        color_primary: primaryColor,
+        color_secondary: secondaryColor,
+        positions_and_defense_string: card?.positions_and_defense_string || '',
+        positions_and_defense: card?.positions_and_defense || {},
+        ip: card?.ip || 0,
+        speed: card?.speed.speed || null,
+        icons_list: card?.icons || [],
+        hand: card?.hand || null,
+        hr_range: card?.chart.ranges.HR || null,
+        source: card?.is_wotc ? 'WOTC' : 'BOT',
+        isEmpty: card == null || card === undefined,
+        chart_version: card?.chart_version,
+        two_way: card?.two_way ? compactFromCard(card.two_way) : null,
+    };
+};
+
+export const CardItemCompactFromCard = ({ card, className, fieldPosition,  hideDetails, detailStat1Category, isSelected, onClick, actionButton, hideCommand, hideTeamPoints, liveIp, accentColor, backgroundSettings, hasAdvantage, statBadge, twoWaySide }: CardItemCompactFromCardProps) => {
     return (
         <CardItemCompact
-            card={{
-                id: `${card?.wbc_year || card?.year || '----'}-${card?.bref_id || card?.mlb_id || '---'}`,
-                name: card?.name || 'Unknown Player',
-                year: card?.wbc_year || card?.year || '----',
-                team: card?.wbc_team || card?.team || 'N/A',
-                set: card?.set || '---',
-                points: card?.points ?? 0,
-                command: card?.chart.command || 0,
-                outs: card?.chart.outs_full || 0,
-                is_pitcher: card?.chart.is_pitcher || false,
-                color_primary: primaryColor,
-                color_secondary: secondaryColor,
-                positions_and_defense_string: card?.positions_and_defense_string || '',
-                positions_and_defense: card?.positions_and_defense || {},
-                ip: card?.ip || 0,
-                speed: card?.speed.speed || null,
-                icons_list: card?.icons || [],
-                hand: card?.hand || null,
-                hr_range: card?.chart.ranges.HR || null,
-                source: card?.is_wotc ? 'WOTC' : 'BOT',
-                isEmpty: card == null || card === undefined,
-                chart_version: card?.chart_version,
-            }}
+            card={compactFromCard(card)}
+            twoWaySide={twoWaySide}
             className={className}
             isSelected={isSelected}
             fieldPosition={fieldPosition}
@@ -519,11 +546,12 @@ type CardItemCompactFromCardDatabaseRecordProps = {
     detailStat1Category?: 'defense' | 'hr' | 'outs';
     hideDetails?: boolean;
     ptsMultiplier?: number;
+    ptsCost?: number;
     backgroundSettings?: string;
     statBadge?: CardItemStatBadge;
 };
 
-export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelected, isLoading, onClick, actionButton, fieldPosition, hideDetails, detailStat1Category, ptsMultiplier, backgroundSettings, statBadge }: CardItemCompactFromCardDatabaseRecordProps) => {
+export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelected, isLoading, onClick, actionButton, fieldPosition, hideDetails, detailStat1Category, ptsMultiplier, ptsCost, backgroundSettings, statBadge }: CardItemCompactFromCardDatabaseRecordProps) => {
     const primaryColor = (['NYM', 'SDP', 'JPN'].includes(card?.wbc_team || card?.team || 'N/A')
         ? card?.color_secondary
         : card?.color_primary) || 'rgb(0, 0, 0)';
@@ -567,8 +595,10 @@ export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelec
             hideDetails={hideDetails}
             detailStat1Category={detailStat1Category}
             ptsMultiplier={ptsMultiplier}
+            ptsCost={ptsCost}
             backgroundSettings={backgroundSettings}
             statBadge={statBadge}
+            isTwoWaySide={!!card?.is_two_way_card}
         />
     );
 };

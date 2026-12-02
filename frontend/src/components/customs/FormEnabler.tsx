@@ -57,10 +57,13 @@ const BOX_SIZE_CLASSES = {
  * ```
  */
 const FormEnabler: React.FC<FormEnablerProps> = ({ label, description, isEnabled, onChange, size = 'md', className = "", isDisabled = false, disabledReason, title, isChanged = false }) => {
+    const toggle = () => { if (!isDisabled) onChange(isEnabled); };
+    // A div rather than a <button>, so labels can hold their own controls (e.g. an InfoTooltip):
+    // a button can't contain another button
     return (
-        <button
-            type="button"
+        <div
             role="checkbox"
+            tabIndex={isDisabled ? -1 : 0}
             aria-checked={isEnabled}
             aria-disabled={isDisabled}
             title={isDisabled ? disabledReason : title}
@@ -72,7 +75,13 @@ const FormEnabler: React.FC<FormEnablerProps> = ({ label, description, isEnabled
                 ${isChanged ? FIELD_CHANGED_CLASS : ''}
                 ${className}
             `}
-            onClick={() => { if (!isDisabled) onChange(isEnabled); }}
+            onClick={toggle}
+            onKeyDown={(e) => {
+                // Only keys on the toggle itself; a focused control in the label handles its own
+                if (e.target !== e.currentTarget || (e.key !== ' ' && e.key !== 'Enter')) return;
+                e.preventDefault();
+                toggle();
+            }}
         >
             {/* Checklist box */}
             <span
@@ -87,7 +96,7 @@ const FormEnabler: React.FC<FormEnablerProps> = ({ label, description, isEnabled
                     <span className="block text-[11px] font-normal leading-snug text-(--text-tertiary)">{description}</span>
                 </span>
             ) : label}
-        </button>
+        </div>
     );
 }
 

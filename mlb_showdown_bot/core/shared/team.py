@@ -1,6 +1,6 @@
 from enum import Enum
 from typing import Optional
-from .color import color_name
+from .color import color_name, TEAM_TEMPLATE_COLORS_04_05
 
 class Team(str, Enum):
 
@@ -878,10 +878,10 @@ class Team(str, Enum):
         return f"rgb({color[0]}, {color[1]}, {color[2]})"
         
     def color_name(self, year:int, is_secondary:bool, is_showdown_bot_set:bool=False) -> str:
-        """Name of color. Will return closest value if no match."""
-        
+        """Name of color. Current team colors are listed, others return the closest value."""
+
         requested_color = self.color(year=year, is_secondary=is_secondary, is_showdown_bot_set=is_showdown_bot_set)[0:3]
-        return color_name(requested_color)
+        return TEAM_TEMPLATE_COLORS_04_05.get(requested_color) or color_name(requested_color)
 
     @property
     def use_secondary_color_for_graphs(self) -> bool:
