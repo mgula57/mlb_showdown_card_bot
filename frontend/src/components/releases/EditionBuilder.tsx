@@ -1527,6 +1527,8 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
                                 <ShowdownCardSearch
                                     source={CardSource.BOT}
                                     compact={true}
+                                    // Two-way cards (both sides on one card) show alongside the player's hitter and pitcher cards
+                                    includeTwoWayCards
                                     excludeIds={excludeIds}
                                     defaultFilters={manualSearchDefaults}
                                     scopeFilters={manualSearchScope}
@@ -2085,6 +2087,7 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
                     releaseId={releaseId}
                     edition={edition}
                     cards={displayCards}
+                    showdownSets={[...allShowdownSets(scope), ...displayCards.map(c => c.card_snapshot.showdown_set)]}
                     token={token}
                     onClose={() => setShowStyleModal(false)}
                     onEditionUpdated={onEditionUpdated}

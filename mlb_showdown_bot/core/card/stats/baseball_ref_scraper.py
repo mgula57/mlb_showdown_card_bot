@@ -86,6 +86,10 @@ class BaseballReferenceScraper(BaseModel):
         self.is_name_a_bref_id = any(char.isdigit() for char in self.name)
         if self.is_name_a_bref_id:
             self.baseball_ref_id = self.name.split(' ')[0].lower()
+            # ALL DIGITS IS AN MLB ID (EX: PICKED FROM A 2026 SEARCH RESULT, THEN THE YEAR WAS CHANGED)
+            if self.baseball_ref_id.isdigit():
+                with PostgresDB(is_archive=True) as db:
+                    self.baseball_ref_id = db.fetch_bref_id_for_mlb_id(int(self.baseball_ref_id))
         else:
             self.baseball_ref_id = self._find_bref_id_match(self.name, self.year)
 
@@ -366,7 +370,10 @@ class BaseballReferenceScraper(BaseModel):
         is_full_career = self.stats_period.is_full_career
         is_multi_year = self.stats_period.is_multi_year
         years_played = self.__years_played_list(homepage_soup=soup_for_homepage_stats)
-        years_played_as_ints = [int(y) for y in years_played] if len(years_played) > 0 else [datetime.now().year]
+        if len(years_played) == 0:
+            self.error = f'No stats found on Baseball Reference for {self.name}. Check the player name or ID.'
+            raise AttributeError(self.error)
+        years_played_as_ints = [int(y) for y in years_played]
         if len(years_for_loop) == 0 and is_full_career:
             years_for_loop = years_played_as_ints
             self.stats_period.year_list = years_for_loop

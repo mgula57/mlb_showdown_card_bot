@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import type { CardDatabaseRecord } from '../api/card_db/cardDatabase';
 import { fetchCardData } from '../api/card_db/cardDatabase';
 import { CardSource } from '../types/cardSource';
+import { asRosterRecord } from '../domain/twoWay';
 import type { CardSource as CardSourceType } from '../types/cardSource';
 
 export type CardSlotRef = { card_id: string; card_source: CardSourceType };
@@ -9,7 +10,8 @@ export type CardSlotRef = { card_id: string; card_source: CardSourceType };
 /**
  * Fetches cards for a list of roster slots, routing each fetch to the correct
  * source table (BOT / WOTC / WBC / CUSTOM). Missing card IDs are stored as null to
- * prevent repeated re-fetch attempts.
+ * prevent repeated re-fetch attempts. A two-way card's side rows are priced at their own side's
+ * points (`asRosterRecord`), so per-slot sums add up to the card's total.
  *
  * @param token - Supabase access token. Required to hydrate CUSTOM slots, whose lookup is
  *   scoped to the requesting user; ignored (but harmless to pass) for other sources.
@@ -52,7 +54,7 @@ export function useCardMap(slots: CardSlotRef[], token?: string | null) {
                     }),
                 );
                 if (cancelled) return;
-                const found = Object.fromEntries(results.flat().map(c => [c.card_id, c]));
+                const found = Object.fromEntries(results.flat().map(c => [c.card_id, asRosterRecord(c)]));
                 // Mark unfound IDs as null to prevent re-fetch on next render
                 const entries = Object.fromEntries(
                     [...toFetch.keys()].map(id => [id, found[id] ?? null]),
@@ -72,7 +74,7 @@ export function useCardMap(slots: CardSlotRef[], token?: string | null) {
     }, [slotKey]);
 
     const addCard = useCallback((card: CardDatabaseRecord) => {
-        setCardMap(prev => ({ ...prev, [card.card_id]: card }));
+        setCardMap(prev => ({ ...prev, [card.card_id]: asRosterRecord(card) }));
     }, []);
 
     return { cardMap, loading, addCard };

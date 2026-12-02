@@ -1,15 +1,16 @@
 from pprint import pprint
-from typing import Any, Optional
+from typing import Any, ClassVar, Optional
 from prettytable import PrettyTable
 from datetime import date, datetime, timedelta
 import time
 import traceback
 import json
 import ast
+import re
 
 # INTERNAL
-from .showdown_player_card import ShowdownPlayerCard, ImageLibrary, ImageSource, ShowdownImage, PlayerType, Team, Edition
-from .images import DEFAULT_RENDER_FILE_FORMAT
+from .showdown_player_card import ShowdownPlayerCard, ImageLibrary, ImageSource, ShowdownImage, PlayerType, Team, Edition, Set
+from .images import DEFAULT_RENDER_FILE_FORMAT, ImageParallel
 from ..data.replacement_season_averages import get_replacement_hitting_avgs, get_replacement_pitching_avgs
 from ..data.stat_normalizer import StatNormalizer, StatNormalizerType
 from .stats.baseball_ref_scraper import BaseballReferenceScraper
@@ -146,12 +147,103 @@ def fetch_completed_mlb_api_season_from_archive(stats_period: StatsPeriod, **kwa
             player_archive, _ = db.fetch_player_stats_from_archive(
                 year=str(stats_period.year_int),
                 bref_id=str(mlb_id),
-                type_override=PlayerType.PITCHER if stats_period.is_pitcher_override else None, # HITTER ROWS HAVE NO SUFFIX
+                type_override=stats_period.player_type_override,
             )
         return player_archive
     except Exception as e:
         print(f"Failed to fetch archived MLB API season: {e}")
         return None
+
+class TwoWayCardGenerator:
+    """Builds a two-way card: the player's hitting card carrying his pitching card in `two_way`.
+
+    Each side runs through `generate_card` with the usual "(Hitter)"/"(Pitcher)" name override, with
+    image output, logging and trends switched off. The combined image is rendered once at the end.
+    """
+
+    SIDE_NAME_SUFFIXES: ClassVar[dict[PlayerType, str]] = {PlayerType.HITTER: '(Hitter)', PlayerType.PITCHER: '(Pitcher)'}
+    CUSTOM_PHOTO_ERROR: ClassVar[str] = (
+        "Two-way cards can't use an uploaded photo or image link, since each half needs its own photo. "
+        "Connect a Google Drive image library from your account to use your own photos."
+    )
+    TYPE_SUFFIX_PATTERN: ClassVar[re.Pattern] = re.compile(r'\((hitter|hitting|pitcher|pitching)\)', flags=re.IGNORECASE)
+    # INPUTS THAT ONLY APPLY TO THE FINAL COMBINED CARD (OR NOT AT ALL TO TWO-WAY CARDS)
+    SIDE_EXCLUDED_INPUTS: ClassVar[frozenset[str]] = frozenset([
+        'two_way', 'name', 'name_original', 'player_id', 'randomize', 'player_type_override',
+        'store_in_logs', 'db_connection', 'show_image', 'print_to_cli', 'output_folder_path', 'upload_to_supabase',
+        'show_historical_points', 'season_trend_date_aggregation',
+    ])
+
+    def __init__(self, image_libraries: Optional[list[ImageLibrary]] = None, client: Optional[ClientContext] = None) -> None:
+        self.image_libraries = image_libraries
+        self.client = client
+
+    @staticmethod
+    def is_requested(kwargs: dict[str, Any]) -> bool:
+        """True when the request asks for a two-way card (accepts form-style string booleans)."""
+        value = kwargs.get('two_way', False)
+        return value is True or str(value).strip().lower() in ('true', '1', 'yes')
+
+    @classmethod
+    def base_name(cls, name: str) -> str:
+        """Player name or id without any hitter/pitcher override suffix."""
+        return cls.TYPE_SUFFIX_PATTERN.sub('', str(name or '')).strip()
+
+    def build(self, **kwargs) -> ShowdownPlayerCard:
+        """Build both sides, attach the pitching side to the hitting card and render the image.
+
+        Raises:
+          Exception: A side failed to build or the player has no stats for that role.
+        """
+        from .two_way_image import TwoWayCardImage
+        showdown_set = Set(str(kwargs.get('set', Set._2000.value)))
+        if not TwoWayCardImage.supports(showdown_set):
+            supported = ', '.join(sorted(s.value for s in TwoWayCardImage.SUPPORTED_SETS))
+            raise Exception(f"Two-way cards are available for the {supported} sets.")
+        parallel = ImageParallel(str(kwargs.get('parallel', ImageParallel.NONE.value)))
+        if not TwoWayCardImage.supports_parallel(showdown_set, parallel):
+            raise Exception(f"The {parallel.name_cleaned.title()} parallel isn't available for {showdown_set.value} two-way cards.")
+        # ONE UPLOADED/LINKED PHOTO CAN'T FILL BOTH HALVES. CLEANED KWARGS: UPLOAD -> 'path', LINK -> 'url'
+        if kwargs.get('path') or kwargs.get('url'):
+            raise Exception(self.CUSTOM_PHOTO_ERROR)
+
+        base_name = self.base_name(kwargs.get('name'))
+        side_inputs = {k: v for k, v in kwargs.items() if k not in self.SIDE_EXCLUDED_INPUTS}
+        hitter = self._build_side(PlayerType.HITTER, base_name, side_inputs)
+        pitcher = self._build_side(PlayerType.PITCHER, base_name, side_inputs)
+        hitter.attach_two_way_side(pitcher)
+
+        # IMAGE OUTPUT APPLIES TO THE COMBINED CARD ONLY
+        hitter.image.output_folder_path = kwargs.get('output_folder_path', None)
+        hitter.image.upload_to_supabase = kwargs.get('upload_to_supabase', None)
+        show_image = kwargs.get('show_image', False)
+        if show_image or hitter.image.output_folder_path or hitter.image.upload_to_supabase:
+            hitter.generate_card_image(show=show_image)
+            if hitter.image.upload_to_supabase:
+                hitter.upload_image_to_supabase()
+
+        if kwargs.get('print_to_cli', False):
+            hitter.print_player()
+            pitcher.print_player()
+        return hitter
+
+    def _build_side(self, player_type: PlayerType, base_name: str, side_inputs: dict[str, Any]) -> ShowdownPlayerCard:
+        role = 'hitting' if player_type == PlayerType.HITTER else 'pitching'
+        payload = generate_card(
+            image_libraries=self.image_libraries,
+            client=self.client,
+            name=f"{base_name} {self.SIDE_NAME_SUFFIXES[player_type]}",
+            **side_inputs,
+        )
+        if payload.get('error'):
+            raise Exception(f"Two-way card failed building the {role} side: {payload.get('error_for_user') or payload['error']}")
+
+        side = ShowdownPlayerCard(**payload['card'])
+        stats = side.stats or {}
+        has_role_stats = float(stats.get('IP', 0) or 0) > 0 if player_type == PlayerType.PITCHER else float(stats.get('PA', 0) or 0) > 0
+        if side.player_type != player_type or not has_role_stats:
+            raise Exception(f"{side.name} has no {role} stats for {side.year}, so a two-way card can't be made.")
+        return side
 
 def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[ClientContext] = None, generation_source: Optional[str] = None, **kwargs) -> dict[str, Any]:
     """
@@ -236,6 +328,23 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         kwargs = clean_kwargs(kwargs)
         if not kwargs.get('file_format'):
             kwargs['file_format'] = DEFAULT_RENDER_FILE_FORMAT
+
+        # TWO-WAY CARD: BUILD EACH SIDE THROUGH THIS SAME PIPELINE, THEN RENDER ONE IMAGE WITH BOTH
+        if TwoWayCardGenerator.is_requested(kwargs):
+            stage = 'two_way'
+            card = TwoWayCardGenerator(image_libraries=image_libraries, client=client).build(**kwargs)
+            additional_logs.update({'error': None, 'error_for_user': None})
+            custom_card_id = log_submission(card=card, additional_attributes=additional_logs)
+            return additional_logs | {
+                'card': card.as_json(),
+                'custom_card_id': custom_card_id,
+                'historical_season_trends': None,
+                'in_season_trends': None,
+                'latest_game_box_score': None,
+            }
+
+        # THE TWO-WAY REQUEST FLAG ISN'T A CARD INPUT: THE CARD'S OWN `two_way` FIELD HOLDS THE PITCHING SIDE
+        kwargs.pop('two_way', None)
 
         # RAISE ERROR IF YEAR IS NOT PROVIDED BY USER OR SHUFFLE
         if kwargs.get('year', None) is None:
@@ -904,7 +1013,7 @@ def generate_random_player(**kwargs) -> PlayerArchive:
     if random_player:
         return random_player
 
-def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:bool=False, sets: list[str] = None, inject_bref_ids: bool = False, points_change_cutoff_date: date = None, two_way_ids: list[str] = None, **kwargs) -> list[dict[str, Any]]:
+def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:bool=False, sets: list[str] = None, inject_bref_ids: bool = False, points_change_cutoff_date: date = None, two_way_ids: list[str] = None, include_two_way_cards: bool = False, **kwargs) -> list[dict[str, Any]]:
     """Generate multiple cards for a list of player ids and a year. Only works with MLB API datasource.
 
     Args:
@@ -914,6 +1023,8 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
         sets: Optional list of sets to generate cards for. If provided, will generate a card for each set specified for each player and year combination. Ex: ["2000", "EXPANDED"]
         inject_bref_ids: When True, does a single batch lookup against dim_player_id_map to enrich each NormalizedPlayerStats with its bref_id before building the stats row.
         points_change_cutoff_date: If provided, passed through to weekly trend generation so `points_change['week']` is only populated for players who have played a game on or after this date.
+        two_way_ids: Player ids to treat as two-way (one card per type) on top of the API's own two-way flag.
+        include_two_way_cards: When True, also returns a two-way card (both sides on one card) for each two-way player with both sides built.
         **kwargs: Keyword arguments to pass to card generation function
 
     Returns:
@@ -1000,10 +1111,16 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
 
     # Generate cards for each player
     final_cards: list[dict] = []
+    built_cards: list[ShowdownPlayerCard] = [] # EVERY CARD BUILT, KEPT AS OBJECTS FOR PAIRING TWO-WAY SIDES
+    # Two-way players (e.g. Ohtani) get one card per type; all others get a single card.
+    # (A comprehension, since the per-set loop below shadows the `set` builtin in this function.)
+    two_way_player_ids = {
+        str(player.id) for player in player_stats.players
+        if player.is_two_way or (two_way_ids and player.id in two_way_ids)
+    }
     errors: list[tuple[str, str]] = []
     for player_data in player_stats.players:
-        # Two-way players (e.g. Ohtani) get one card per type; all others get a single card.
-        is_two_way = player_data.is_two_way or (two_way_ids and player_data.id in two_way_ids)
+        is_two_way = str(player_data.id) in two_way_player_ids
         player_type_overrides: list[PlayerType | None] = (
             [PlayerType.HITTER, PlayerType.PITCHER]
             if is_two_way
@@ -1095,16 +1212,22 @@ def generate_cards(player_ids: list[str], years: list[int], keep_as_py_objects:b
                         else:
                             # If not keeping as py objects, we still want to inject the points_change into the card data for easy access, so we'll add it to the final_data dict
                             final_data["card"]["points_change"] = in_season_trends_data.pts_change
+                            card.points_change = in_season_trends_data.pts_change
                     else:
                         print(f"No in-season trends data for {player_data.full_name} in {years[0]}.")
 
                     final_cards.append(final_data)
+                    built_cards.append(card)
                 except Exception as e:
                     import traceback
                     traceback.print_exc()
                     errors.append((player_data.full_name, str(e)))
                     continue
 
+
+    if include_two_way_cards:
+        for two_way_card in ShowdownPlayerCard.two_way_cards_from_sides(cards=built_cards, two_way_player_ids=two_way_player_ids):
+            final_cards.append({"card": two_way_card if keep_as_py_objects else two_way_card.as_json()})
 
     for error in errors:
         print(f"Error generating card for {error[0]}: {error[1]}")

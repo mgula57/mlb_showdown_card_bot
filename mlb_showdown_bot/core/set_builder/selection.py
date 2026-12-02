@@ -180,6 +180,12 @@ class OtherEditionsRule(str, Enum):
         return self == OtherEditionsRule.EXCLUDE or team_id in existing_team_ids
 
 
+class TwoWayPlayers(str, Enum):
+    """How a two-way player's season (both a hitting and a pitching card, e.g. Ohtani) goes into a set"""
+    COMBINED = 'COMBINED'  # One two-way card carrying both sides, picked as a hitter at its total points
+    SPLIT = 'SPLIT'  # His separate hitter and pitcher cards, each picked on its own (the original behavior)
+
+
 class TeamMinimums(BaseModel):
     """Cards every team gets of each player type before the rest of the set fills, so each team can field a club"""
     hitters: int = Field(0, ge=0, le=15)

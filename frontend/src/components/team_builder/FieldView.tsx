@@ -6,6 +6,7 @@ import { CardItemCompactFromCardDatabaseRecord, type CardItemStatBadge } from '.
 import { FaPlus, FaPencil } from 'react-icons/fa6';
 import { defenseAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
 import { orderedBullpen } from '../../domain/roster';
+import { rosterSlotCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
 import { SectionHeader } from '../shared/SectionHeader';
 import { Modal } from '../shared/Modal';
@@ -37,6 +38,8 @@ export type FieldViewRosterData<Slot extends RosterSlotRef = TeamRosterSlot> = {
     roster: Slot[];
     rotation: PitcherAssignment[];
     benchPtsMultiplier: number;
+    /** The team's two-way discount, so a two-way side's tile and section totals show what it costs */
+    twoWayDiscount?: TwoWayDiscountSetting;
     bullpenOrderCustom?: boolean;
     minBench: number;
     minBullpen: number;
@@ -159,6 +162,10 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     const colorArmC = armC ? (armC > 7 ? 'text-(--green)' : armC > 3 ? 'text-(--warning)' : 'text-(--red)') : 'text-primary';
 
     const pts = (cardId: string) => cardMap[cardId]?.points ?? 0;
+    // What a slot costs the team (bench multiplier, two-way discount): tiles show it, section totals sum it
+    const costRules = { bench_pts_multiplier: rosterData?.benchPtsMultiplier ?? 1, ...rosterData?.twoWayDiscount };
+    const slotCost = (cardId: string, rosterPosition: string) =>
+        Math.round(rosterSlotCost(costRules, { card_id: cardId, roster_position: rosterPosition }, pts(cardId)));
 
     // Rotation stays slot-precise (SP1..SPn). Bench and bullpen are free-form: sorted by card
     // points descending, with a fixed number of rows (filled cards + trailing empty "add"
@@ -181,10 +188,10 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     // (field_position: 'SP') for the starting pitcher himself. He's already counted under
     // Rotation, so exclude that slot here to avoid double-counting his points/slot-count.
     const positionPlayerSlots = lineup.slots.filter(s => s.field_position !== 'SP');
-    const lineupPts = positionPlayerSlots.reduce((sum, slot) => sum + (cardMap[slot.card_id]?.points ?? 0), 0);
-    const benchPts    = benchSlots.reduce((sum, s) => sum + Math.round(pts(s.card_id) * (rosterData?.benchPtsMultiplier ?? 1)), 0);
-    const rotationPts = (ROTATION_ROLES as readonly string[]).reduce((sum, role) => { const r = rotByRole[role]; return r ? sum + pts(r.card_id) : sum; }, 0);
-    const bullpenPts  = bullpenSlots.reduce((sum, r) => sum + pts(r.card_id), 0);
+    const lineupPts = positionPlayerSlots.reduce((sum, slot) => sum + slotCost(slot.card_id, slot.field_position), 0);
+    const benchPts    = benchSlots.reduce((sum, s) => sum + slotCost(s.card_id, 'BE'), 0);
+    const rotationPts = (ROTATION_ROLES as readonly string[]).reduce((sum, role) => { const r = rotByRole[role]; return r ? sum + slotCost(r.card_id, role) : sum; }, 0);
+    const bullpenPts  = bullpenSlots.reduce((sum, r) => sum + slotCost(r.card_id, 'RP'), 0);
     const totalPts    = lineupPts + benchPts + rotationPts + bullpenPts;
 
     // ---- KPI computations ----
@@ -218,7 +225,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
 
     const sections = rosterData ? [
         {
-            label: 'Rotation', total: rotationPts, maxPlayers: rosterData.maxRotation,
+            label: 'Rotation', total: rotationPts, maxPlayers: rosterData.maxRotation, slotPosition: (role: string) => role,
             roles: [...ROTATION_ROLES].slice(0, rosterData?.maxRotation) as string[],
             placeholderLabel: undefined as string | undefined,
             kpis: rotationKpis,
@@ -227,7 +234,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
             onItemClick: onRoleClick && !readOnly ? (role: string) => onRoleClick(role, rotByRole[role] ?? null) : undefined,
         },
         {
-            label: 'Bullpen', total: bullpenPts,
+            label: 'Bullpen', total: bullpenPts, slotPosition: () => 'RP',
             roles: genericRoles(bullpenRowCount, 'RP'),
             placeholderLabel: 'RP',
             kpis: bullpenKpis,
@@ -238,13 +245,13 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
         {
             label: 'Bench',
             total: benchPts,
+            slotPosition: () => 'BE',
             roles: genericRoles(benchRowCount, 'BE'),
             placeholderLabel: 'BE',
             kpis: benchKpis,
             getCard:    (role: string) => { const s = benchSlots[Number(role.slice(2)) - 1]; return s ? cardMap[s.card_id] : null; },
             hasAssignment: (role: string) => !!benchSlots[Number(role.slice(2)) - 1],
             onItemClick: onBenchClick && !readOnly ? (role: string) => onBenchClick(benchSlots[Number(role.slice(2)) - 1] ?? null) : undefined,
-            ptsMultiplier: rosterData?.benchPtsMultiplier,
         },
     ] : [];
 
@@ -339,6 +346,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                                         card={card}
                                         className={`${isPeerHovered ? 'scale-[1.05]' : 'hover:scale-[1.05]'} active:scale-[0.975] transition-transform`}
                                         fieldPosition={pos}
+                                        ptsCost={slotCost(card.card_id, pos)}
                                         detailStat1Category={detailStat1Category}
                                         statBadge={statBadgeMap?.[card.card_id]}
                                         onClick={() => openDetail(card, () => onSlotClick(pos, slot))}
@@ -375,7 +383,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                 })}
             </div>
 
-            {sections.map(({ label, roles, total, kpis, getCard, hasAssignment, onItemClick, maxPlayers, ptsMultiplier, placeholderLabel }) => {
+            {sections.map(({ label, roles, total, kpis, getCard, hasAssignment, onItemClick, maxPlayers, slotPosition, placeholderLabel }) => {
                 const filledCount = roles.filter(r => getCard(r)).length;
                 return (
                     <div key={label} className="border-t border-(--divider)" onClick={onItemClick ? e => e.stopPropagation() : undefined}>
@@ -399,7 +407,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                                                 <CardItemCompactFromCardDatabaseRecord
                                                     card={card}
                                                     className={`${isPeerHovered ? 'scale-[1.025]' : 'hover:scale-[1.025]'} active:scale-[0.975] transition-transform`}
-                                                    ptsMultiplier={ptsMultiplier}
+                                                    ptsCost={slotCost(card.card_id, slotPosition(role))}
                                                     statBadge={statBadgeMap?.[card.card_id]}
                                                     onClick={() => openDetail(card, onItemClick ? () => onItemClick(role) : undefined)}
                                                     actionButton={onItemClick ? {

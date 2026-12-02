@@ -209,6 +209,97 @@ def backfill_variable_speed(
         if refresh_explore and updated_count > 0:
             db.build_card_bot_view()
 
+@app.command("backfill_two_way")
+def backfill_two_way(
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+    player_id_list: Optional[str] = typer.Option(None, "--player_id_list", "-pil", help="Comma-separated bref ids (e.g. 'ruthba01,roganbu99')"),
+    limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Limit how many seasons are written"),
+    delay: float = typer.Option(10.0, "--delay", "-d", help="Seconds to sleep after each Baseball Reference scrape"),
+    dry_run: bool = typer.Option(False, "--dry_run", help="Show what each two-way season needs, without scraping or writing"),
+    stats_from_env: Optional[str] = typer.Option(None, "--stats_from_env", "-sfe", help="Copy each side's stats from this environment's finished backfill (e.g. 'dev') instead of scraping Baseball Reference"),
+    copy_cards: bool = typer.Option(False, "--copy_cards", "-cc", help="With --stats_from_env: also copy that environment's cards for these seasons (and its 2026+ two-way cards) instead of rebuilding them"),
+    refresh_explore: bool = typer.Option(False, "--refresh_explore", "-exp", help="With --copy_cards: refresh the Explore views (card_bot) afterwards"),
+):
+    """Give every season in TwoWaySeasons both archive rows (hitter + pitcher) flagged as two-way.
+
+    Resumable: finished seasons are skipped, so rerun the same command after an interruption.
+    Cards aren't rebuilt here: the command to rebuild them is printed at the end, or --copy_cards copies them.
+    """
+    from contextlib import nullcontext
+    from ...core.archive.two_way_backfill import TwoWaySeasonBackfill, TwoWayBackfillAction
+
+    if stats_from_env and stats_from_env.lower() == env.lower():
+        raise typer.BadParameter("--stats_from_env must be a different environment than --env")
+    if copy_cards and not stats_from_env:
+        raise typer.BadParameter("--copy_cards needs --stats_from_env, the environment to copy cards from")
+    if refresh_explore and not copy_cards:
+        raise typer.BadParameter("--refresh_explore only applies with --copy_cards")
+
+    start_time = time.time()
+    parsed_ids = [pid.strip() for pid in player_id_list.split(',') if pid.strip()] if player_id_list else None
+    source = PostgresDB(is_archive=stats_from_env.lower() == "prod") if stats_from_env else nullcontext()
+    card_copy, cards_copied, card_copy_error = None, 0, None
+    with PostgresDB(is_archive=env.lower() == "prod") as db, source as source_db:
+        backfill = TwoWaySeasonBackfill(db=db, delay=delay, source_db=source_db)
+        result = backfill.run(player_ids=parsed_ids, limit=limit, dry_run=dry_run)
+        if copy_cards:
+            card_copy = backfill.card_copy_plan(result.rebuild_plans)
+            if card_copy.incomplete:
+                card_copy_error = f"{stats_from_env} is missing current-version cards for: {', '.join(card_copy.incomplete[:20])}{' ...' if len(card_copy.incomplete) > 20 else ''}"
+            elif not dry_run and not result.aborted_reason:
+                print(f"\nCopying {len(card_copy.keys)} cards from {stats_from_env}...")
+                cards_copied = backfill.copy_cards(card_copy)
+
+    table = PrettyTable()
+    table.field_names = ["Action", "Seasons"]
+    for action in TwoWayBackfillAction:
+        table.add_row([action.value, result.count(action)])
+    print(table)
+
+    skipped = [plan for plan in result.plans if plan.action == TwoWayBackfillAction.SKIP]
+    if skipped:
+        print("Skipped: " + "; ".join(f"{plan.label} ({plan.reason})" for plan in skipped))
+    if dry_run:
+        for action in (TwoWayBackfillAction.SPLIT, TwoWayBackfillAction.FIX_STATS, TwoWayBackfillAction.FLAG):
+            plans = [plan for plan in result.plans if plan.action == action]
+            if plans:
+                print(f"{action.value}: " + ", ".join(plan.label for plan in plans))
+        print(f"Hitter rows holding pitching stats: {sum(plan.rescrape_hitter for plan in result.plans)}")
+        print(f"Pitcher rows holding hitting stats: {sum(plan.rescrape_pitcher for plan in result.plans)}")
+        if not stats_from_env:
+            print(f"Baseball Reference scrapes: {sum(plan.scrape_count for plan in result.plans if plan.action.is_pending)}")
+        if card_copy:
+            print(f"Cards to copy from {stats_from_env}: {card_copy.season_cards} for two-way seasons + {card_copy.other_two_way_cards} other two-way cards")
+        if card_copy and card_copy.skipped:
+            print("Not copied: " + "; ".join(card_copy.skipped))
+        if card_copy_error:
+            print(f"⚠️  No cards would be copied, {card_copy_error}")
+        return
+
+    print(f"\npitcher_rows_added={result.pitcher_rows_added} split={result.seasons_split} hitter_rows_fixed={result.hitter_rows_fixed} pitcher_rows_fixed={result.pitcher_rows_fixed} flagged={result.seasons_flagged} failed={result.failed} requests={result.requests} ({round((time.time() - start_time) / 60, 1)} min)")
+    if result.failed_ids:
+        print(f"Failed ids (rerun to retry): {', '.join(result.failed_ids)}")
+    if card_copy and card_copy.skipped:
+        print("Cards not copied: " + "; ".join(card_copy.skipped))
+    if card_copy_error:
+        print(f"⚠️  No cards copied, {card_copy_error}")
+    if not copy_cards or card_copy_error or result.aborted_reason:
+        rebuild_command = TwoWaySeasonBackfill.card_rebuild_command(result.rebuild_plans, env=env)
+        if rebuild_command:
+            print(f"\nRebuild these players' cards with:\n  {rebuild_command}")
+    if result.aborted_reason:
+        print(f"⚠️  Stopped early: {result.aborted_reason}")
+        raise typer.Exit(code=1)
+    if card_copy_error:
+        raise typer.Exit(code=1)
+    if copy_cards:
+        print(f"✓ Copied {cards_copied} cards from {stats_from_env}")
+        if refresh_explore:
+            PostgresDB(is_archive=env.lower() == "prod").refresh_explore_views()
+        else:
+            print(f"Refresh Explore to show them: showdown_bot database run -e {env} -exp")
+    print("✅ Done.")
+
 # -------------------------------
 # MARK: - Game Logs
 # -------------------------------

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FaWandMagicSparkles, FaSpinner, FaTriangleExclamation, FaStar, FaLayerGroup, FaFloppyDisk, FaCheck, FaSliders, FaRotateLeft, FaCodeBranch, FaXmark } from 'react-icons/fa6';
-import type { ReleaseEdition, AlgorithmConfig, AlgorithmPlayerTypeDistribution, AlgorithmPreviewResult, AlgorithmSelectionWeights, AlgorithmTeamMinimums, AlgorithmTeamWeighting, WotcSetProfile } from '../../api/releases';
+import type { ReleaseEdition, AlgorithmConfig, AlgorithmPlayerTypeDistribution, AlgorithmPreviewResult, AlgorithmSelectionWeights, AlgorithmTeamMinimums, AlgorithmTeamWeighting, AlgorithmTwoWayPlayers, WotcSetProfile } from '../../api/releases';
 import { fetchAllStarCount, fetchWotcSetProfiles, previewAlgorithm, updateEdition } from '../../api/releases';
 import FormInput from '../customs/FormInput';
 import FormEnabler from '../customs/FormEnabler';
@@ -61,6 +61,11 @@ const TEAM_MINIMUM_FIELDS: { key: keyof AlgorithmTeamMinimums; label: string }[]
 const TEAM_WEIGHTING_OPTIONS: { value: AlgorithmTeamWeighting; label: string }[] = [
     { value: 'EVEN', label: 'Even' },
     { value: 'STRENGTH', label: 'By Team Strength' },
+];
+
+const TWO_WAY_PLAYERS_OPTIONS: { value: AlgorithmTwoWayPlayers; label: string }[] = [
+    { value: 'COMBINED', label: 'One Two-Way Card' },
+    { value: 'SPLIT', label: 'Separate Hitter & Pitcher' },
 ];
 
 const DISTRIBUTION_ROWS: { key: keyof AlgorithmPlayerTypeDistribution; label: string; fillClassName: string }[] = [
@@ -295,6 +300,7 @@ export function AlgorithmBuilder({ releaseId, edition, token, defaultShowdownSet
     const teamWeighting = config.team_weighting ?? 'EVEN';
     const otherEditionsRule = config.other_editions_rule;
     const uniquePlayers = config.unique_players ?? true;
+    const twoWayPlayers = config.two_way_players ?? 'SPLIT';
     const legendMinCareerWar = config.legend_min_career_war ?? null;
     const hasLegends = legendMinCareerWar !== null;
 
@@ -321,6 +327,7 @@ export function AlgorithmBuilder({ releaseId, edition, token, defaultShowdownSet
                 : `${config.min_pa_hitters ?? 200} PA · ${config.min_ip_starters ?? 75} IP SP · ${config.min_ip_relievers ?? 30} IP RP`,
             ...(hasLegends && !isAllStarSet ? [`Legends ${legendMinCareerWar}+ WAR`] : []),
             ...(uniquePlayers ? [] : ['Repeats allowed']),
+            ...(twoWayPlayers === 'SPLIT' ? ['Two-way split'] : []),
             ...(otherEditionsRule === 'ALLOW' ? [] : [otherEditionsRule === 'EXCLUDE' ? 'New players only' : 'New or traded players']),
         ].join(' · '),
         manualPicks: manualPicks.included.length + manualPicks.excluded.length > 0
@@ -504,6 +511,17 @@ export function AlgorithmBuilder({ releaseId, edition, token, defaultShowdownSet
                 />
                 <p className="text-[11px] text-(--text-tertiary) -mt-1">
                     Keeps only a player's best version when the years or sets would give them more than one card.
+                </p>
+                <FormDropdown
+                    label="Two-Way Players"
+                    options={TWO_WAY_PLAYERS_OPTIONS}
+                    selectedOption={twoWayPlayers}
+                    onChange={value => setRules(prev => ({ ...prev, two_way_players: (value as AlgorithmTwoWayPlayers) || 'COMBINED' }))}
+                />
+                <p className="text-[11px] text-(--text-tertiary) -mt-1">
+                    {twoWayPlayers === 'COMBINED'
+                        ? "A two-way player's season (like Ohtani's) is one card with both his hitting and pitching sides. It counts as a hitter in the mix and in point buckets at its total points, and qualifies on either side's minimum."
+                        : 'A two-way player gets his separate hitter and pitcher cards, each picked on its own.'}
                 </p>
             </SettingsGroup>
 

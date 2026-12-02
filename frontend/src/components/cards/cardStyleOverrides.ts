@@ -36,6 +36,7 @@ const IMAGE_FIELD_CONVERTERS: { [K in Exclude<keyof CardStyleSettings, 'disable_
     is_bordered: ['is_bordered', v => v, v => (v as boolean | null) ?? undefined],
     is_dark_mode: ['is_dark_mode', v => v, v => (v as boolean | null) ?? undefined],
     hide_team_logo: ['hide_team_logo', v => v, v => (v as boolean | null) ?? undefined],
+    is_team_colored_chart: ['is_team_colored_chart', v => v, v => (v as boolean | null) ?? undefined],
 };
 
 /** A card's current style as Custom Card Builder style fields — the inverse of `applyCardStyleOverrides`.

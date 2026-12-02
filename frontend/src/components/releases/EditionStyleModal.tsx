@@ -16,6 +16,8 @@ type EditionStyleModalProps = {
     edition: ReleaseEdition;
     /** The edition's cards, for rule condition values and match counts */
     cards: ReleaseCard[];
+    /** The Showdown sets in the edition's scope and cards, for options only some sets have */
+    showdownSets: string[];
     token?: string;
     onClose: () => void;
     onEditionUpdated: (edition: ReleaseEdition) => void;
@@ -24,7 +26,7 @@ type EditionStyleModalProps = {
 /** Edits the default Set/Image style applied to every card in an edition — the same fields as the
  * Custom Card Builder, minus per-card inputs (set number, linked/uploaded images) — and the rules
  * that restyle matching cards on top of it. */
-export function EditionStyleModal({ releaseId, edition, cards, token, onClose, onEditionUpdated }: EditionStyleModalProps) {
+export function EditionStyleModal({ releaseId, edition, cards, showdownSets, token, onClose, onEditionUpdated }: EditionStyleModalProps) {
     const [style, setStyle] = useState<CardStyleSettings>(() => parseEditionStyle(edition.attributes));
     const [rules, setRules] = useState<EditionStyleRule[]>(() => parseEditionStyleRules(edition.attributes));
     const [tab, setTab] = useState<'default' | 'conditional'>('default');
@@ -99,7 +101,7 @@ export function EditionStyleModal({ releaseId, edition, cards, token, onClose, o
                     fullWidth
                 />
                 {tab === 'default'
-                    ? <CardStyleSections values={style} onChange={updateStyle} defaults={CARD_STYLE_DEFAULTS} showSetYear />
+                    ? <CardStyleSections values={style} onChange={updateStyle} defaults={CARD_STYLE_DEFAULTS} showdownSets={showdownSets} showSetYear />
                     : <EditionStyleRules rules={rules} onChange={setRules} cards={cards} editionStyle={style} />}
             </div>
         </Modal>

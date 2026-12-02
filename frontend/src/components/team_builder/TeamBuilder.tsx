@@ -40,6 +40,7 @@ import { FACEOFFS_ENABLED } from '../../api/faceoff';
 import { AdminChallengesView } from './sim/admin/AdminChallengesView';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import BackButton from '../shared/BackButton';
+import { WhatsNewBanner } from '../shared/WhatsNewBanner';
 import { FaPlus, FaSpinner, FaUsers, FaGlobe, FaRankingStar } from 'react-icons/fa6';
 import { fetchChallengeInstance, type ChallengeInstance } from '../../api/sim';
 
@@ -794,6 +795,7 @@ export default function TeamBuilder() {
         <div className="@container w-full relative isolate">
         {/* Card-back pinstripes behind the page header, like the Release Builder list */}
         <PinstripeBackdrop heightClass="h-72" />
+        <WhatsNewBanner screen="teams" />
         <div className="flex flex-col gap-4 py-4 max-w-4xl lg:max-w-7xl mx-auto w-full">
             {/* Header */}
             <div className={`flex items-center ${px} justify-between`}>

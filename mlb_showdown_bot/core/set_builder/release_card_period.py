@@ -46,6 +46,10 @@ class ReleaseCardPeriod:
         self.db = db
 
     def card_for_half(self, card: ShowdownPlayerCard, half: SeasonHalf) -> ShowdownPlayerCard:
+        # A two-way card's sides are built from their own stats, so each gets its half, then they're paired again
+        if card.is_two_way:
+            hitting_side = self.card_for_half(card.model_copy(update={'two_way': None, 'total_points': None}), half)
+            return hitting_side.as_two_way_card(self.card_for_half(card.two_way, half))
         period = card.stats_period
         if period.type != StatsPeriodType.REGULAR_SEASON or period.year_int is None or card.is_wotc:
             raise ReleaseCardPeriodError('Only single-season Showdown Bot cards can be built for half of a season.')
@@ -87,7 +91,7 @@ class ReleaseCardPeriod:
     def snapshot(self, card_id: str, half: SeasonHalf, variable_speed: bool = False) -> dict:
         """The release card snapshot of an archived card for `half`, as manual add snapshots it."""
         rows = self.db.fetch_card_list({'card_id': [card_id], 'limit': 1, 'variable_speed': variable_speed})
-        card = self.db.fetch_cards_for_roster_slots([{'card_id': card_id, 'card_source': 'BOT'}]).get(str(card_id))
+        card = self.db.fetch_cards_for_roster_slots([{'card_id': card_id, 'card_source': 'BOT'}], split_two_way_sides=False).get(str(card_id))
         if not rows or card is None:
             raise ReleaseCardPeriodError('Card not found in the archive.')
         self.apply_to_row(rows[0], card, half, variable_speed)

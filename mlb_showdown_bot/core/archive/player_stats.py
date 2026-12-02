@@ -6,6 +6,7 @@ from datetime import datetime
 
 from ..card.stats.baseball_ref_scraper import BaseballReferenceScraper
 from ..card.showdown_player_card import ShowdownPlayerCard, PlayerType, StatsPeriod, StatsPeriodType
+from .two_way_seasons import TwoWaySeasons
 
 class PlayerSubType(Enum):
 
@@ -20,7 +21,7 @@ class PlayerStats:
 # INIT
 # ------------------------------------------------------------------------
 
-    def __init__(self, year:int, type: PlayerType, data:dict, two_way_players_list:list[str], historical_date:str = None) -> None:
+    def __init__(self, year:int, type: PlayerType, data:dict, historical_date:str = None) -> None:
 
         # FROM BREF
         self.bref_id: str = None
@@ -54,7 +55,7 @@ class PlayerStats:
                 setattr(self, key, value)
 
         # 2 WAY PLAYER TYPE OVERRIDE
-        self.is_two_way: bool = self.bref_id in two_way_players_list
+        self.is_two_way: bool = TwoWaySeasons.is_two_way(self.bref_id, self.year)
         if self.is_two_way and self.player_type == PlayerType.PITCHER:
             self.player_type_override = "(pitcher)"
 
@@ -130,7 +131,9 @@ class PlayerStats:
 
     @property
     def bref_id_and_overrides(self) -> str:
-        type_override = f" {self.player_type_override}" if self.player_type_override else ""
+        # A TWO-WAY HITTER ROW NAMES ITS TYPE, OR A MOSTLY-PITCHER SEASON (EX: BULLET ROGAN) SCRAPES AS A PITCHER
+        type_override_str = self.player_type_override or ("(hitter)" if self.is_two_way else None)
+        type_override = f" {type_override_str}" if type_override_str else ""
         team_override = "" # TODO: ADD INPUT FOR THIS
         return f"{self.bref_id}{type_override}{team_override}"
 

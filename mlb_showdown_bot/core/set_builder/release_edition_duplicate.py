@@ -76,7 +76,7 @@ class ReleaseEditionDuplicator:
         archived_cards = self.db.fetch_cards_for_roster_slots([
             {'card_id': row['card_id'], 'card_source': self.BOT_SOURCE}
             for season_id, row in rows_by_id.items() if halves.get(season_id) and row.get('card_id')
-        ]) if any(halves.values()) else {}
+        ], split_two_way_sides=False) if any(halves.values()) else {}
         period = ReleaseCardPeriod(self.db)
 
         cards, skipped = [], []

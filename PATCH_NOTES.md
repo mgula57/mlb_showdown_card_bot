@@ -2,6 +2,48 @@
 
 What's new in each Showdown Bot release, newest first.
 
+## 4.5.2 Release — Two-Way Cards
+_Released 2026-12-01 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.2)_
+
+This release focuses on two-way player cards, putting them to work in Team Builder and Release Builder, and smoother card search filters.
+
+### Two-Way Cards
+Both hitter and pitcher charts on one image.
+- Search a two-way season (like 2026 Ohtani) in the Custom Card Builder and pick `Two-Way`
+- Custom design on every set: 2000-2005, Classic, and Expanded
+- Player images are blended automatically for both sides, or create your own via the Google Drive integration
+- Parallels and background styles work on two-way cards
+- Two-way cards are marked with a new two-way badge everywhere they appear
+
+### Card Explorer
+- Two-way cards now show in search, next to the separate hitter and pitcher cards
+- New `Two-Way?` filter to show only two-way cards, or leave them out
+- Flip a card between `HIT` and `PITCH`, or swipe it on mobile
+- Card details switch between `Hitting` and `Pitching` for every chart and stat
+- Filter sections now collapse, with a `Popular` section up top and chips showing what you've changed in a closed section
+- A new copy button next to a player's name copies their name, Baseball Reference ID, MLB ID, or the card image
+
+### Team Builder
+- Draft a two-way card into a lineup spot and a pitching spot at the same time
+- Or draft just one side, like Ohtani as a hitter only
+- New `Two-Way Discount` team setting: a points multiplier or a flat points discount for two-way cards
+- Challenges always count a two-way card at its full points
+
+### Release Builder
+- New `Two-Way Players` setting: build one two-way card, or separate hitter and pitcher cards
+- Set algorithm now pick fewer catchers by default, closer to the original sets
+
+### Card Images
+- The year box on 2000-2003 cards now matches the style of each set's own set number box
+- Added option to color match the chart background for 2004/2005 sets.
+
+### Bug Fixes
+- Projected ERA and WHIP on pitcher cards are more accurate (WHIP no longer counts hit batters, and innings include outs on the bases)
+- Pitchers now show games started next to their real stats
+- Fixed stat highlights getting cut off on card images
+
+---
+
 ## 4.5.1 Release — 2027 Offseason
 _Released 2026-11-22 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.1)_
 

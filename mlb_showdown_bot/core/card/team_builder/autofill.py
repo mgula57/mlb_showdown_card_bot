@@ -900,12 +900,18 @@ def _existing_pts_by_bucket(
             return existing_card_points[card_id] or 0
         return cardmap.get(card_id, {}).get('points') or 0
 
+    # A two-way card's slots cost their side's points less the team's two-way discount (Team.slot_cost)
+    slot_by_card = {s.card_id: s for s in team.roster}
+    def cost(card_id: str) -> float:
+        slot = slot_by_card.get(card_id)
+        return team.slot_cost(slot, pts(card_id)) if slot else pts(card_id)
+
     offense_pos = set(OFFENSE_POSITIONS)
     return {
-        'offense':  sum(pts(s.card_id) for s in team.roster if s.roster_position in offense_pos),
+        'offense':  round(sum(cost(s.card_id) for s in team.roster if s.roster_position in offense_pos)),
         'bench':    sum(round(pts(s.card_id) * bench_pts_multiplier) for s in team.roster if s.roster_position == 'BE'),
-        'rotation': sum(pts(p.card_id) for p in team.rotation if p.role.startswith('SP')),
-        'bullpen':  sum(pts(p.card_id) for p in team.rotation if not p.role.startswith('SP')),
+        'rotation': round(sum(cost(p.card_id) for p in team.rotation if p.role.startswith('SP'))),
+        'bullpen':  round(sum(cost(p.card_id) for p in team.rotation if not p.role.startswith('SP'))),
     }
 
 

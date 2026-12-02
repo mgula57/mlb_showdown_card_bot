@@ -2,7 +2,6 @@ import { FaCompass, FaMagnifyingGlass, FaWandMagicSparkles } from 'react-icons/f
 import type { IconType } from 'react-icons';
 
 import { Modal } from '../shared/Modal';
-import { NewBadge } from '../shared/NewBadge';
 import { headingClass } from '../shared/headingStyles';
 
 /** How the drafter adds players: search the card pool freely, or one Guided Draft round at a time. */
@@ -11,9 +10,9 @@ export type DraftMode = 'search' | 'guided';
 /** What the draft-start chooser can hand back — a draft mode, or "run autofill". */
 export type DraftStartChoice = DraftMode | 'autofill';
 
-const START_CHOICES: { value: DraftStartChoice; icon: IconType; title: string; description: string; isNew?: boolean }[] = [
+const START_CHOICES: { value: DraftStartChoice; icon: IconType; title: string; description: string }[] = [
     { value: 'search', icon: FaMagnifyingGlass, title: 'Search & Pick', description: 'Search the full card pool and fill any slot with any card.' },
-    { value: 'guided', icon: FaCompass, title: 'Guided Draft', description: 'Pick from a few similarly priced cards each round — starting with your Ace, Star, and Closer.', isNew: true },
+    { value: 'guided', icon: FaCompass, title: 'Guided Draft', description: 'Pick from a few similarly priced cards each round — starting with your Ace, Star, and Closer.' },
     { value: 'autofill', icon: FaWandMagicSparkles, title: 'Autofill', description: 'Set a strategy and let the bot draft a full roster for you to review.' },
 ];
 
@@ -22,7 +21,7 @@ export function DraftModeChooser({ onChoose, onClose }: { onChoose: (choice: Dra
     return (
         <Modal title="How do you want to draft?" subtitle="You can switch any time from the banner." onClose={onClose} size="md">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-4">
-                {START_CHOICES.map(({ value, icon: Icon, title, description, isNew }) => (
+                {START_CHOICES.map(({ value, icon: Icon, title, description }) => (
                     <button
                         key={value}
                         type="button"
@@ -33,10 +32,7 @@ export function DraftModeChooser({ onChoose, onClose }: { onChoose: (choice: Dra
                             <Icon className="text-[15px]" />
                         </span>
                         <span className="flex flex-col gap-1 min-w-0">
-                            <span className={`flex items-center gap-1.5 ${headingClass('panel')}`}>
-                                {title}
-                                {isNew && <NewBadge />}
-                            </span>
+                            <span className={headingClass('panel')}>{title}</span>
                             <span className="text-[11px] leading-snug text-(--text-secondary)">{description}</span>
                         </span>
                     </button>

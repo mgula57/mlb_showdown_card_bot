@@ -25,6 +25,8 @@ import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
 
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
+import { choiceClass } from '../shared/choiceStyles';
+import { TWO_WAY_DISCOUNT_MODES, clampTwoWayDiscount, twoWayDiscountLabel } from '../../domain/twoWay';
 const TEAM_NAME_MAX_LENGTH = 25;
 
 type PlayerFilters = {
@@ -171,6 +173,8 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
         { label: 'Min Bullpen', value: String(minBullpen) },
         { label: 'Min Bench', value: String(minBench) },
         { label: 'Bench Pts', value: `${team.bench_pts_multiplier ?? 0.2}x` },
+        // Challenge teams never discount two-way cards, so the setting doesn't apply to them
+        ...(isChallengeTeam ? [] : [{ label: 'Two-Way', value: twoWayDiscountLabel(team) }]),
     ];
 
     const playerRestrictionsSummary: SummaryItem[] = (() => {
@@ -299,6 +303,38 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
                     step={0.1}
                     onChange={v => onChange({ bench_pts_multiplier: v })}
                 />
+
+                {/* Two-way cards (one card, a hitting + a pitching slot): a multiplier on their total, or flat PT
+                    off. Not on challenge teams: in a challenge two-way cards cost their full total. */}
+                {!isChallengeTeam && (
+                    <>
+                        <div className="flex flex-col gap-1.5">
+                            <div className={FIELD_LABEL_CLASS}>Two-Way Discount</div>
+                            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Two-way discount type">
+                                {TWO_WAY_DISCOUNT_MODES.map(({ mode, label, defaultValue }) => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        aria-pressed={(team.two_way_discount_mode ?? 'MULTIPLIER') === mode}
+                                        className={choiceClass((team.two_way_discount_mode ?? 'MULTIPLIER') === mode, 'sm')}
+                                        onClick={() => {
+                                            // Switching type resets to that type's no-discount value
+                                            if ((team.two_way_discount_mode ?? 'MULTIPLIER') !== mode) onChange({ two_way_discount_mode: mode, two_way_discount_value: defaultValue });
+                                        }}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <NumberInput
+                            label={(team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT' ? 'Two-Way PT Off' : 'Two-Way PTS Multiplier'}
+                            value={team.two_way_discount_value ?? 1}
+                            step={(team.two_way_discount_mode ?? 'MULTIPLIER') === 'FLAT' ? 10 : 0.05}
+                            onChange={v => onChange({ two_way_discount_value: clampTwoWayDiscount(team.two_way_discount_mode ?? 'MULTIPLIER', v) })}
+                        />
+                    </>
+                )}
                 {rosterError && (
                     <InlineError className="col-span-full">
                         {rosterError}
