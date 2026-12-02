@@ -216,18 +216,24 @@ def backfill_two_way(
     limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Limit how many seasons are written"),
     delay: float = typer.Option(10.0, "--delay", "-d", help="Seconds to sleep after each Baseball Reference scrape"),
     dry_run: bool = typer.Option(False, "--dry_run", help="Show what each two-way season needs, without scraping or writing"),
+    stats_from_env: Optional[str] = typer.Option(None, "--stats_from_env", "-sfe", help="Copy each side's stats from this environment's finished backfill (e.g. 'dev') instead of scraping Baseball Reference"),
 ):
     """Give every season in TwoWaySeasons both archive rows (hitter + pitcher) flagged as two-way.
 
     Resumable: finished seasons are skipped, so rerun the same command after an interruption.
     Cards aren't rebuilt here; the command to rebuild them is printed at the end.
     """
+    from contextlib import nullcontext
     from ...core.archive.two_way_backfill import TwoWaySeasonBackfill, TwoWayBackfillAction
+
+    if stats_from_env and stats_from_env.lower() == env.lower():
+        raise typer.BadParameter("--stats_from_env must be a different environment than --env")
 
     start_time = time.time()
     parsed_ids = [pid.strip() for pid in player_id_list.split(',') if pid.strip()] if player_id_list else None
-    with PostgresDB(is_archive=env.lower() == "prod") as db:
-        result = TwoWaySeasonBackfill(db=db, delay=delay).run(player_ids=parsed_ids, limit=limit, dry_run=dry_run)
+    source = PostgresDB(is_archive=stats_from_env.lower() == "prod") if stats_from_env else nullcontext()
+    with PostgresDB(is_archive=env.lower() == "prod") as db, source as source_db:
+        result = TwoWaySeasonBackfill(db=db, delay=delay, source_db=source_db).run(player_ids=parsed_ids, limit=limit, dry_run=dry_run)
 
     table = PrettyTable()
     table.field_names = ["Action", "Seasons"]

@@ -117,9 +117,18 @@ class TwoWaySeasonBackfill:
         'lg_id', 'team_id', 'team_id_list', 'team_games_played_dict', 'team_override',
     ]
 
-    def __init__(self, db: PostgresDB, delay: float = 10.0) -> None:
+    def __init__(self, db: PostgresDB, delay: float = 10.0, source_db: Optional[PostgresDB] = None) -> None:
+        """
+        Args:
+            db: The archive to backfill.
+            delay: Seconds to sleep after each Baseball Reference scrape.
+            source_db: Another archive that already finished this backfill (ex: dev for a prod run). Each side's
+                stats are copied from its row there instead of scraped from Baseball Reference.
+        """
         self.db = db
-        self.delay = delay
+        self.delay = 0.0 if source_db else delay
+        self.source_db = source_db
+        self._source_rows: dict[str, dict] = {}
 
 # ------------------------------------------------------------------------
 # PLAN
@@ -198,6 +207,8 @@ class TwoWaySeasonBackfill:
             result.plans = [plan for plan in result.plans if not plan.action.is_pending or plan in todo]
         if dry_run or not todo:
             return result
+        if self.source_db:
+            self._source_rows = self._fetch_source_rows(todo)
 
         scrapes_left = sum(plan.scrape_count for plan in todo)
         consecutive_failures = 0
@@ -238,8 +249,24 @@ class TwoWaySeasonBackfill:
 
         return result
 
+    def _fetch_source_rows(self, plans: list[TwoWaySeasonPlan]) -> dict[str, dict]:
+        """Both sides' rows in `source_db` for these seasons, by id, in one query."""
+        ids = [row_id for plan in plans for row_id in (plan.hitter_id, plan.pitcher_id)]
+        rows = self.source_db.execute_query(
+            query="""
+                SELECT id, is_two_way, stats
+                FROM player_season_stats
+                WHERE historical_date IS NULL AND id = ANY(%s)
+            """,
+            filter_values=(ids,),
+        )
+        return {row['id']: row for row in rows}
+
     def _scrape_side(self, plan: TwoWaySeasonPlan, player_type: PlayerType, result: TwoWayBackfillResult) -> dict:
-        """Full Baseball Reference stats for one side of the season, checked to be that side."""
+        """Full stats for one side of the season, checked to be that side. From `source_db` when set, otherwise
+        scraped from Baseball Reference."""
+        if self.source_db:
+            return self._source_side(plan, player_type)
         side = PlayerStats(year=plan.year, type=player_type, data={'bref_id': plan.bref_id, 'name': plan.name})
         for attempt in range(self.MAX_RATE_LIMIT_RETRIES + 1):
             try:
@@ -254,9 +281,23 @@ class TwoWaySeasonBackfill:
                 print(f"    rate limited, waiting {wait:.0f}s (retry {attempt + 1}/{self.MAX_RATE_LIMIT_RETRIES})")
                 sleep(wait)
 
-        stats = side.stats or {}
-        scraped_type = str(stats.get('type') or '').upper()
-        if scraped_type != player_type.name:
+        return self._checked_stats(side.stats, player_type)
+
+    def _source_side(self, plan: TwoWaySeasonPlan, player_type: PlayerType) -> dict:
+        """One side's stats copied from its finished, two-way-flagged row in `source_db`."""
+        row_id = plan.pitcher_id if player_type == PlayerType.PITCHER else plan.hitter_id
+        row = self._source_rows.get(row_id)
+        if row is None or not row['is_two_way']:
+            raise LookupError(f"{row_id} isn't backfilled in the source archive")
+        stats = row['stats']
+        return self._checked_stats(json.loads(stats) if isinstance(stats, str) else stats, player_type)
+
+    @staticmethod
+    def _checked_stats(stats: Optional[dict], player_type: PlayerType) -> dict:
+        """The stats, after checking they're for `player_type` (a side without an override can hold the other side's)."""
+        stats = stats or {}
+        stats_type = str(stats.get('type') or '').upper()
+        if stats_type != player_type.name:
             raise ValueError(f"expected {player_type.value} stats, got '{stats.get('type')}'")
         return stats
 

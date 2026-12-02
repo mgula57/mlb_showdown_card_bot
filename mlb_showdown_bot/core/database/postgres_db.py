@@ -5225,7 +5225,11 @@ class PostgresDB:
             # idx_card_bot_set_rank_points_vs: the same query with `variable_speed`, which sorts on
             # `coalesce(rank_points_vs, rank_points)` (see `_card_list_sort_column`). The expression must match it exactly.
             #
-            # They replace idx_card_bot_set_points(_vs), which matched the pre-two-way points sort.
+            # They replace idx_card_bot_set_points(_vs), which matched the pre-two-way points sort. Those
+            # are NOT dropped here: this build runs before the deploy that switches the sort to rank_points,
+            # and the live code needs them until then. Drop them by hand once the deploy is live:
+            #   DROP INDEX CONCURRENTLY IF EXISTS idx_card_bot_set_points;
+            #   DROP INDEX CONCURRENTLY IF EXISTS idx_card_bot_set_points_vs;
             #
             # idx_card_bot_name_trgm: the `search` filter is `replace(lower(name), '.', '') ILIKE
             # '%text%'`; a leading-wildcard pattern can only be indexed by pg_trgm. The expression
@@ -5239,8 +5243,6 @@ class PostgresDB:
                 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_card_bot_set_rank_points_vs
                     ON card_bot (showdown_set, (coalesce(rank_points_vs, rank_points)) DESC NULLS LAST, bref_id, year, organization, is_small_sample_size);
                 """,
-                "DROP INDEX CONCURRENTLY IF EXISTS idx_card_bot_set_points;",
-                "DROP INDEX CONCURRENTLY IF EXISTS idx_card_bot_set_points_vs;",
                 "CREATE EXTENSION IF NOT EXISTS pg_trgm;",
                 """
                 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_card_bot_name_trgm
