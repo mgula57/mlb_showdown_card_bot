@@ -10077,59 +10077,62 @@ class PostgresDB:
             print("ERROR: NO CONNECTION TO DB")
             return
         
+        rows = []
+        for showdown in showdown_cards:
+            card_data = showdown.as_json()
+
+            # Clean up the data for JSON storage
+            player_id = self._dim_card_player_id(showdown)
+            card_data['player_id'] = player_id
+            card_data['name'] = unidecode(card_data['name'])
+            card_data['id'] = "-".join([player_id, showdown.set.value])
+
+            rows.append((card_data['id'], card_data['player_id'], showdown.set.value, showdown.version, card_data))
+
+        self.upsert_dim_card_rows(rows, batch_size=batch_size)
+
+    def upsert_dim_card_rows(self, rows: list[tuple[str, str, str, str, dict]], batch_size: int = 1000) -> None:
+        """Insert or replace dim_card rows, bumping `modified_date` so the next card_bot refresh picks them up.
+
+        Args:
+            rows: (id, player_id, showdown_set, version, card_data) tuples, e.g. from `upload_to_card_data` or
+                copied from another environment's dim_card.
+            batch_size: Rows written (and committed) per statement.
+        """
+        if self.connection is None:
+            print("ERROR: NO CONNECTION TO DB")
+            return
+
         # ENSURE TABLE IS ALREADY BUILT
         self.create_dim_card_table()
-        
+
         cursor = self.connection.cursor()
-        
         try:
-            
-            # Process cards in batches
-            total_cards = len(showdown_cards)
-            for i in range(0, total_cards, batch_size):
-                batch = showdown_cards[i:i + batch_size]
-                batch_num = (i // batch_size) + 1
-                total_batches = (total_cards + batch_size - 1) // batch_size
-                
-                print(f"Uploading batch {batch_num}/{total_batches} ({len(batch)} cards)...")
-                
-                # Prepare batch data
-                batch_data = []
-                for showdown in batch:
-                    card_data = showdown.as_json()
-
-                    # Clean up the data for JSON storage
-                    player_id = self._dim_card_player_id(showdown)
-                    card_data['player_id'] = player_id
-                    card_data['name'] = unidecode(card_data['name'])
-                    card_data['id'] = "-".join([player_id, showdown.set.value])
-
-                    batch_data.append((card_data['id'], card_data['player_id'], showdown.set.value, showdown.version, card_data))
-
-                # Insert batch
-                insert_query = """
-                    INSERT INTO internal.dim_card (id, player_id, showdown_set, version, card_data) 
-                    VALUES %s
-                    ON CONFLICT (id) 
-                    DO UPDATE SET 
-                        version = EXCLUDED.version,
-                        card_data = EXCLUDED.card_data,
-                        modified_date = NOW()
-                """
-
+            total_rows = len(rows)
+            total_batches = (total_rows + batch_size - 1) // batch_size
+            for i in range(0, total_rows, batch_size):
+                batch = rows[i:i + batch_size]
+                print(f"Uploading batch {(i // batch_size) + 1}/{total_batches} ({len(batch)} cards)...")
                 execute_values(
-                    cursor, 
-                    insert_query, 
-                    batch_data,
+                    cursor,
+                    """
+                        INSERT INTO internal.dim_card (id, player_id, showdown_set, version, card_data)
+                        VALUES %s
+                        ON CONFLICT (id)
+                        DO UPDATE SET
+                            version = EXCLUDED.version,
+                            card_data = EXCLUDED.card_data,
+                            modified_date = NOW()
+                    """,
+                    batch,
                     template=None,
-                    page_size=batch_size
+                    page_size=batch_size,
                 )
-                
                 self.connection.commit()
                 print(f"  ✓ Uploaded {len(batch)} cards")
-            
-            print(f"✓ Successfully uploaded {total_cards} showdown cards to database")
-            
+
+            print(f"✓ Successfully uploaded {total_rows} showdown cards to database")
+
         except Exception as e:
             print(f"ERROR uploading to database: {e}")
             self.connection.rollback()
@@ -10224,16 +10227,23 @@ class PostgresDB:
         """Remove older-version card_bot rows for the given cards' player/set. dim_card holds one row
         per card id (the upsert overwrites its version), but card_bot keys on version, so a rebuild
         under a newer card version would otherwise leave the old row alongside the new one."""
-        if self.connection is None or not showdown_cards:
+        self.delete_superseded_card_bot_rows([(self._dim_card_player_id(card), card.set.value, card.version) for card in showdown_cards])
+
+    def delete_superseded_card_bot_rows(self, card_keys: list[tuple[str, str, str]]) -> None:
+        """Remove card_bot rows for these cards that are on another version (see `delete_superseded_card_versions`).
+
+        Args:
+            card_keys: (dim_card player_id, showdown_set, version) of each card just written.
+        """
+        if self.connection is None or not card_keys:
             return
         two_way_suffix, pitcher_suffix = f"-{TwoWayCardId.TWO_WAY_SUFFIX}", f"-{TwoWayCardId.PITCHER_SUFFIX}"
         keys: set[tuple[str, str, str]] = set()
-        for card in showdown_cards:
-            player_id = self._dim_card_player_id(card)
-            keys.add((player_id, card.set.value, card.version))
+        for player_id, showdown_set, version in card_keys:
+            keys.add((player_id, showdown_set, version))
             # A TWO-WAY CARD'S PITCHING ROW (SEE build_card_bot_view)
             if player_id.endswith(two_way_suffix):
-                keys.add((player_id + pitcher_suffix, card.set.value, card.version))
+                keys.add((player_id + pitcher_suffix, showdown_set, version))
 
         # EXACT ID MATCHES IN BATCHES, SO THE (id, showdown_set, showdown_bot_version) INDEX IS USED
         # AND A LARGE TARGETED REBUILD STAYS UNDER THE STATEMENT TIMEOUT

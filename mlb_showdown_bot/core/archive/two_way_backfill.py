@@ -7,6 +7,9 @@ from typing import Optional
 
 from ..database.postgres_db import PostgresDB
 from ..card.showdown_player_card import PlayerType
+from ..card.two_way_card_id import TwoWayCardId
+from ..card.sets import Set
+from ..version import __version__
 from .player_stats import PlayerStats
 from .two_way_seasons import TwoWaySeasons
 
@@ -82,6 +85,16 @@ class TwoWayBackfillResult:
 
     def count(self, action: TwoWayBackfillAction) -> int:
         return sum(1 for plan in self.plans if plan.action == action)
+
+
+@dataclass
+class TwoWayCardCopyPlan:
+    """The dim_card rows a `--copy_cards` run copies from the source archive."""
+    keys: list[tuple[str, str, str, str]] = field(default_factory=list)  # (id, player_id, showdown_set, version)
+    season_cards: int = 0       # TwoWaySeasons cards (hitter, pitcher and two-way, every set)
+    other_two_way_cards: int = 0  # TWO-WAY CARDS FOR SEASONS OUTSIDE TwoWaySeasons (2026+ MLB API, EX: OHTANI 2026)
+    incomplete: list[str] = field(default_factory=list)  # PLAYER IDS THE SOURCE DOESN'T HAVE IN EVERY SET AT THIS VERSION
+    skipped: list[str] = field(default_factory=list)     # OTHER TWO-WAY CARDS WHOSE STATS ROWS AREN'T IN THE TARGET
 
 
 class TwoWaySeasonBackfill:
@@ -291,6 +304,79 @@ class TwoWaySeasonBackfill:
             raise LookupError(f"{row_id} isn't backfilled in the source archive")
         stats = row['stats']
         return self._checked_stats(json.loads(stats) if isinstance(stats, str) else stats, player_type)
+
+# ------------------------------------------------------------------------
+# COPY CARDS
+# ------------------------------------------------------------------------
+
+    CARD_COPY_BATCH_SIZE = 250
+
+    def card_copy_plan(self, plans: list[TwoWaySeasonPlan]) -> TwoWayCardCopyPlan:
+        """Which of `source_db`'s current-version dim_card rows a card copy writes (read-only).
+
+        Copied: every set's hitter, pitcher and two-way card for these seasons, plus the source's two-way cards
+        for seasons outside TwoWaySeasons (2026+ comes from the MLB API, ex: Ohtani 2026) when the target has
+        both of their stats rows. Copying instead of rebuilding is the same card: the source built it with this
+        code from the same stats (the backfill copied them), and both upsert the same dim_card id.
+        """
+        two_way_suffix, pitcher_suffix = f"-{TwoWayCardId.TWO_WAY_SUFFIX}", f"-{TwoWayCardId.PITCHER_SUFFIX}"
+        season_ids = [row_id for plan in plans for row_id in (plan.hitter_id, plan.pitcher_id, plan.hitter_id + two_way_suffix)]
+        # EVERY TAGGED SEASON, NOT ONLY `plans`: A SEASON LEFT OUT (FAILED OR SKIPPED) ISN'T PICKED UP AS AN "OTHER" CARD
+        tagged_two_way_ids = [f"{year}-{bref_id}{two_way_suffix}" for bref_id, year in TwoWaySeasons.all()]
+        rows = self.source_db.execute_query(
+            query="""
+                SELECT id, player_id, showdown_set, version
+                FROM internal.dim_card
+                WHERE version = %(version)s
+                    AND (player_id = ANY(%(season_ids)s)
+                        OR (right(player_id, length(%(suffix)s)) = %(suffix)s AND NOT player_id = ANY(%(tagged)s)))
+            """,
+            filter_values={'version': __version__, 'season_ids': season_ids, 'suffix': two_way_suffix, 'tagged': tagged_two_way_ids},
+        )
+        copy_plan = TwoWayCardCopyPlan()
+        season_id_set = set(season_ids)
+        season_rows = [row for row in rows if row['player_id'] in season_id_set]
+        other_rows = [row for row in rows if row['player_id'] not in season_id_set]
+
+        # OTHER TWO-WAY CARDS NEED BOTH STATS ROWS IN THE TARGET, OR card_bot CAN'T JOIN THEM
+        other_stats_ids = {row['player_id'][:-len(two_way_suffix)] for row in other_rows}
+        stats_ids_wanted = list(other_stats_ids | {stats_id + pitcher_suffix for stats_id in other_stats_ids})
+        target_stats_ids = {row['id'] for row in self.db.execute_query(
+            query="SELECT id FROM player_season_stats WHERE historical_date IS NULL AND id = ANY(%s)",
+            filter_values=(stats_ids_wanted,),
+        )} if stats_ids_wanted else set()
+        for stats_id in sorted(other_stats_ids):
+            if stats_id not in target_stats_ids or stats_id + pitcher_suffix not in target_stats_ids:
+                copy_plan.skipped.append(f"{stats_id}{two_way_suffix} (stats rows missing in the target)")
+        other_rows = [row for row in other_rows if row['player_id'][:-len(two_way_suffix)] in target_stats_ids
+                      and row['player_id'][:-len(two_way_suffix)] + pitcher_suffix in target_stats_ids]
+
+        set_count = len(Set)
+        sets_by_id: dict[str, int] = {}
+        for row in season_rows:
+            sets_by_id[row['player_id']] = sets_by_id.get(row['player_id'], 0) + 1
+        copy_plan.incomplete = sorted(row_id for row_id in season_id_set if sets_by_id.get(row_id, 0) < set_count)
+        copy_plan.season_cards, copy_plan.other_two_way_cards = len(season_rows), len(other_rows)
+        copy_plan.keys = [(row['id'], row['player_id'], row['showdown_set'], row['version']) for row in season_rows + other_rows]
+        return copy_plan
+
+    def copy_cards(self, copy_plan: TwoWayCardCopyPlan) -> int:
+        """Copy the planned dim_card rows from `source_db` into the target in batches, then remove the target's
+        card_bot rows those cards supersede (other versions), as a targeted card rebuild does. Returns rows copied."""
+        copied = 0
+        for start in range(0, len(copy_plan.keys), self.CARD_COPY_BATCH_SIZE):
+            batch_ids = [key[0] for key in copy_plan.keys[start:start + self.CARD_COPY_BATCH_SIZE]]
+            rows = self.source_db.execute_query(
+                query="SELECT id, player_id, showdown_set, version, card_data FROM internal.dim_card WHERE id = ANY(%s) AND version = %s",
+                filter_values=(batch_ids, __version__),
+            )
+            # execute_query RETURNS [] ON AN ERROR, SO A SHORT BATCH STOPS THE COPY INSTEAD OF SKIPPING CARDS
+            if len(rows) != len(batch_ids):
+                raise RuntimeError(f"expected {len(batch_ids)} cards from the source, got {len(rows)} (batch starting {batch_ids[0]})")
+            self.db.upsert_dim_card_rows([(row['id'], row['player_id'], row['showdown_set'], row['version'], row['card_data']) for row in rows], batch_size=self.CARD_COPY_BATCH_SIZE)
+            copied += len(rows)
+        self.db.delete_superseded_card_bot_rows([(player_id, showdown_set, version) for _, player_id, showdown_set, version in copy_plan.keys])
+        return copied
 
     @staticmethod
     def _checked_stats(stats: Optional[dict], player_type: PlayerType) -> dict:
