@@ -42,6 +42,13 @@ class Team(BaseModel):
                 return showdown_team_match.value
         return None
 
+    def bref_team_for_season(self, year: Optional[int] = None) -> Optional[str]:
+        """The Baseball Reference code the club used that season (1998 Tampa Bay is TBD, not TBR), which is
+        what a card's team override matches against."""
+        year = year or self._season_int
+        bref_team = self.bref_team(year=year)
+        return ShowdownTeam(bref_team).for_year(year).value if bref_team and year else bref_team
+
 class TeamWithColors(Team):
     """Extension of Team model that includes primary and secondary colors for the team. These colors are used for styling purposes in the frontend."""
     

@@ -124,6 +124,8 @@ class ShowdownPlayerCard(BaseModel):
     _photo_framing_set: Optional[Set] = None # SET WHILE RENDERING SOME TWO-WAY LAYOUTS, CROPS THE PLAYER PHOTO LIKE THIS SET'S CARDS
     _shows_photo_background: bool = True # FALSE WHILE RENDERING A TWO-WAY 00/01 CARD, WHICH DROPS THE PHOTO'S BACKGROUND FOR THE TEAM BACKGROUND
     _player_photo_files: tuple[str, ...] = () # LIBRARY FILES THE LAST PLAYER IMAGE LOAD MATCHED (TWO-WAY LAYOUTS DRAW A PHOTO SHARED BY BOTH SIDES ONCE)
+    _player_photo_names: tuple[str, ...] = () # THOSE FILES' NAMES (A DRIVE FILE IS MATCHED BY ID, WHICH SAYS NOTHING ABOUT A "(PITCHER)" TAG)
+    _library_file_names: dict[str, str] = {} # FILE ID -> FILE NAME FOR EVERY LIBRARY FILE THE LAST PLAYER IMAGE LOAD CONSIDERED
     chart: Chart = None
     positions_list: list[Position] = []
     positions_and_defense: dict[Position, int] = {}
@@ -2609,6 +2611,18 @@ class ShowdownPlayerCard(BaseModel):
                                         speed_or_ip=self.ip if self.is_pitcher else self.speed.speed)
         self.points: int = self.points_breakdown.total_points
         self.total_points = self.points + self.two_way.points if self.two_way else None
+
+    def role_stats_error(self, player_type: PlayerType) -> Optional[str]:
+        """Why this card can't be the player's `player_type` card (it came out as the other type, or he has no
+        plate appearances / innings for that role), or None when it can. Checks a hitter/pitcher override,
+        which any player can ask for (ex: Bartolo Colon (Hitter)).
+        """
+        stats = self.stats or {}
+        is_pitcher = player_type == PlayerType.PITCHER
+        has_role_stats = float(stats.get('IP', 0) or 0) > 0 if is_pitcher else float(stats.get('PA', 0) or 0) > 0
+        if self.player_type == player_type and has_role_stats:
+            return None
+        return f"{self.name} has no {'pitching' if is_pitcher else 'hitting'} stats for {self.year}"
 
     def attach_two_way_side(self, pitching_side: 'ShowdownPlayerCard') -> None:
         """Make this (hitting) card a two-way card that also carries the player's pitching side.
@@ -5925,6 +5939,8 @@ class ShowdownPlayerCard(BaseModel):
         self.image.source.library_name = None # RESET, RE-RENDERS START FROM A PREVIOUS BUILD'S CARD JSON
         self._has_breakout_frame = False
         self._player_photo_files = ()
+        self._player_photo_names = ()
+        self._library_file_names = {}
         gdrive_file_versions: dict[str, str] = {}
         drive_client: type[GoogleDriveClient] = GoogleDriveClient
         if player_img_user_uploaded is None:
@@ -5940,6 +5956,7 @@ class ShowdownPlayerCard(BaseModel):
             # ADD SILHOUETTE IF NECESSARY
             non_empty_components = self._downloaded_components(img_components_dict)
             self._player_photo_files = tuple(sorted(str(img_components_dict[component]) for component in non_empty_components))
+            self._player_photo_names = tuple(self._library_file_names.get(file, file) for file in self._player_photo_files)
             if len(non_empty_components) == 0:
                 img_components_dict[PlayerImageComponent.SILHOUETTE] = self._template_img_path(f'SIL-{self.player_classification}')
 
@@ -6493,6 +6510,8 @@ class ShowdownPlayerCard(BaseModel):
 
                 # ADD MATCH RATE SCORE
                 match_scores[img_id] = self._image_name_match_score(img_name=img_name, year=year)
+                if img_id and img_name:
+                    self._library_file_names[str(img_id)] = img_name
 
                 # FILES NAMED THE SAME AFTER THE COMPONENT PREFIX ARE THE SAME PHOTO (EX: BG-1999-Jeter-... AND CUT-1999-Jeter-...)
                 photo_key = os.path.basename(img_name).split('-', 1)[-1]

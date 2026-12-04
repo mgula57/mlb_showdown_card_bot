@@ -920,7 +920,40 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                 )}
             </div>
 
-            <div className="px-4 @6xl:px-8 pt-4 space-y-4">
+            {/* Two-way cards sit their side switch right under the header, so it hugs the name */}
+            <div className={`px-4 @6xl:px-8 ${isTwoWay ? 'pt-1' : 'pt-4'} space-y-4`}>
+
+            {/* Two-way cards (first, under the header): which side the analysis panels describe, and (`enableTwoWayImageToggle`) whether
+                the image shows the two-way card or that side's own card */}
+            {isTwoWay && activeCardData?.card?.two_way && (
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <Tabs
+                        tabs={[
+                            { id: 'hitting', label: `Hitting · ${activeCardData.card.points} PT` },
+                            { id: 'pitching', label: `Pitching · ${activeCardData.card.two_way.points} PT` },
+                        ]}
+                        value={twoWaySideChoice}
+                        onChange={handleTwoWaySideChange}
+                        size="sm"
+                    />
+                    {enableTwoWayImageToggle && (
+                        <div role="group" aria-label="Card image" className="flex items-center gap-1.5">
+                            {TWO_WAY_IMAGE_MODES.map(({ mode, label, title }) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    title={title}
+                                    aria-pressed={twoWayImageMode === mode}
+                                    onClick={() => setTwoWayImageMode(mode)}
+                                    className={choiceClass(twoWayImageMode === mode, 'xs')}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Warnings */}
             {card?.warnings && card.warnings.length > 0 && (
@@ -963,38 +996,6 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
                     text-xs
                 ">
                     {activeCardData.card.notes}
-                </div>
-            )}
-
-            {/* Two-way cards: which side the analysis panels describe, and (`enableTwoWayImageToggle`) whether
-                the image shows the two-way card or that side's own card */}
-            {isTwoWay && activeCardData?.card?.two_way && (
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                    <Tabs
-                        tabs={[
-                            { id: 'hitting', label: `Hitting · ${activeCardData.card.points} PT` },
-                            { id: 'pitching', label: `Pitching · ${activeCardData.card.two_way.points} PT` },
-                        ]}
-                        value={twoWaySideChoice}
-                        onChange={handleTwoWaySideChange}
-                        size="sm"
-                    />
-                    {enableTwoWayImageToggle && (
-                        <div role="group" aria-label="Card image" className="flex items-center gap-1.5">
-                            {TWO_WAY_IMAGE_MODES.map(({ mode, label, title }) => (
-                                <button
-                                    key={mode}
-                                    type="button"
-                                    title={title}
-                                    aria-pressed={twoWayImageMode === mode}
-                                    onClick={() => setTwoWayImageMode(mode)}
-                                    className={choiceClass(twoWayImageMode === mode, 'xs')}
-                                >
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-                    )}
                 </div>
             )}
 

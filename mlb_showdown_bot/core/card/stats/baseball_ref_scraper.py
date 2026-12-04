@@ -24,7 +24,7 @@ from typing import Optional
 # INTERNAL
 from ...shared.team import Team
 from ...shared.player_position import PlayerType
-from ...database.postgres_db import PostgresDB
+from ...database.postgres_db import PostgresDB, PlayerArchive
 from .accolade import Accolade
 from .stats_period import StatsPeriod, StatsPeriodType
 from ..utils.shared_functions import convert_to_numeric, fill_empty_stat_categories, weighted_ip_per_start
@@ -59,6 +59,9 @@ class BaseballReferenceScraper(BaseModel):
     load_time: float = None
     warnings: list[str] = []
 
+    # CLUBS SEEN IN THE FIELDING TABLE'S TEAM ROWS, TO NAME THEM WHEN A TEAM OVERRIDE MATCHES NONE
+    teams_in_fielding_table: list[str] = []
+
 # ------------------------------------------------------------------------
 # INIT
 # ------------------------------------------------------------------------
@@ -75,11 +78,11 @@ class BaseballReferenceScraper(BaseModel):
         if self.team_override is None:
             for team_id in [team.value for team in Team]:
                 team_match = f'({team_id})' in self.name.upper()
-                if team_match and not self.stats_period.is_multi_year and not self.stats_period.is_full_career and (self.stats_period.type != StatsPeriodType.SPLIT or self.stats_period.split is None):
+                if team_match and self.stats_period.supports_team_override:
                     self.team_override = Team(team_id)
 
-        # VALIDATE TEAM OVERRIDE
-        if self.team_override is not None and self.team_override == Team.MLB:
+        # VALIDATE TEAM OVERRIDE. AN EXPLICIT ONE FOLLOWS THE SAME PERIOD RULES AS ONE IN THE NAME
+        if self.team_override is not None and (self.team_override == Team.MLB or not self.stats_period.supports_team_override):
             self.team_override = None
 
         # CHECK FOR BASEBALL REFERENCE ID
@@ -148,6 +151,22 @@ class BaseballReferenceScraper(BaseModel):
           Player data dictionary with stats and metadata.
         """
 
+        stored_stats = self.fetch_stored_player_stats()
+        if stored_stats:
+            return stored_stats
+        
+        # SCRAPE BREF
+        bref_stats = self.scrape_baseball_reference()
+
+        return bref_stats
+
+    def fetch_stored_player_stats(self) -> Optional[dict]:
+        """The player's stats from the local cache or the archive, without scraping Baseball Reference.
+
+        Returns:
+          Player data dictionary, or None when neither has the season.
+        """
+
         start_time = datetime.now()
 
         # CHECK FOR LOCAL CACHE
@@ -167,11 +186,13 @@ class BaseballReferenceScraper(BaseModel):
                 end_time = datetime.now()
                 self.load_time = round((end_time - start_time).total_seconds(),2)
                 return archive_stats
-        
-        # SCRAPE BREF
-        bref_stats = self.scrape_baseball_reference()
 
-        return bref_stats
+        return None
+
+    def fetch_archived_seasons(self) -> list[PlayerArchive]:
+        """Every archived season of the player's type (or type override), for multi-year periods."""
+        with PostgresDB(is_archive=True) as postgres_db:
+            return postgres_db.fetch_all_player_year_stats_from_archive(bref_id=self.baseball_ref_id, type_override=self.player_type_override) or []
 
     def fetch_player_stats_from_archive(self) -> dict:
         """Fetch player data from the archive."""
@@ -698,19 +719,24 @@ class BaseballReferenceScraper(BaseModel):
         fielding_metrics_by_position = self.__positions_table_records(soup_for_homepage_stats=soup_for_homepage_stats, year=year)
 
         positions_dict = {}
+        # A SEASON WITH ONE CLUB HAS NO PARTIAL ROWS: ITS TOTAL ROW IS THAT CLUB'S
+        has_partial_rows = any('partial_table' in position_data.get('class', []) for position_data in fielding_metrics_by_position)
         for position_data in fielding_metrics_by_position:
 
             # FILTER FOR PARTIAL OR FULL RECORDS
             #  - TOTAL ROW FOR FULL YEAR
-            #  - PARTIAL ROW (TEAM SPECIFIC) FOR TEAM OVERRIDE
+            #  - PARTIAL ROW (TEAM SPECIFIC) FOR TEAM OVERRIDE OF A TRADED SEASON
             is_partial_table_row = 'partial_table' in position_data.get('class', [])
-            is_valid_row = (is_partial_table_row) if self.team_override else (not is_partial_table_row)
+            is_valid_row = (is_partial_table_row) if (self.team_override and has_partial_rows) else (not is_partial_table_row)
             if not is_valid_row: continue
 
             # IF TEAM OVERRIDE, CHECK FOR TEAM COLUMN
             if self.team_override:
                 team_name = self.__extract_text_for_element(object=position_data, tag='td', attr_key='data-stat', values=['team_ID', 'team_name_abbr'])
                 if team_name:
+                    is_club_row = team_name != 'TOT' and 'TM' not in team_name
+                    if is_club_row and team_name not in self.teams_in_fielding_table:
+                        self.teams_in_fielding_table.append(team_name)
                     if team_name != self.team_override.value: continue
 
             position_name = self.__extract_text_for_element(object=position_data, tag='td', attr_key='data-stat', values=['pos', 'f_position'])
@@ -1122,6 +1148,11 @@ class BaseballReferenceScraper(BaseModel):
             elif 'DH' in positions_dict.keys():
                 return "Hitter"
             else:
+                if self.team_override:
+                    other_teams = [team for team in self.teams_in_fielding_table if team != self.team_override.value]
+                    played_for = f" (played for {', '.join(other_teams)})" if other_teams else ""
+                    self.error = f"This player didn't play for {self.team_override.value} in {year}{played_for}. Pick another team or set it back to Auto."
+                    raise AttributeError(self.error)
                 if not (self.stats_period.is_multi_year or self.stats_period.is_full_career):
                     self.error = f'This Player Played 0 Games in {year}. Check Player Name and Year'
                     raise AttributeError(self.error)

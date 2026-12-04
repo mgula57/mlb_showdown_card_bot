@@ -9,6 +9,7 @@ class TwoWaySeasons:
         every game in the field or at DH as a start). From the 2026-12-01 two-way audit of the archive.
       - Every season that was already tagged before that audit (Ohtani, Sudhoff, Mercer, Dunn, Howell,
         Hickman), kept as-is even when it misses the bar.
+      - Hand-picked seasons that miss the bar on a technicality, e.g. a pinch-hitting pitcher (Kieschnick 2003).
 
     2026+ seasons come from the MLB API, which flags two-way players itself, so they aren't listed here.
     Archive rows for new entries are filled by `TwoWaySeasonBackfill`.
@@ -199,6 +200,7 @@ class TwoWaySeasons:
         'thurmbo01': (1948,),  # Bob Thurman
         'fieldwi01': (1948,),  # Wilmer Fields
         'smithwi02': (1964,),  # Willie Smith
+        'kiescbr01': (2003,),  # Brooks Kieschnick (mostly a pinch hitter, so short of 20 field/DH games)
         'ohtansh01': (2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025),  # Shohei Ohtani
         'lorenmi01': (2019,),  # Michael Lorenzen
     }

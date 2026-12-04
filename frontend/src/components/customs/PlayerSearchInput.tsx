@@ -16,7 +16,8 @@ import { Plate } from '../shared/Plate';
 
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { choiceClass } from '../shared/choiceStyles';
-import { PLAYER_VERSION_LABELS, versionFormFields, type PlayerVersion } from '../../domain/twoWay';
+import { PLAYER_VERSION_LABELS, type PlayerVersion } from '../../domain/twoWay';
+import { typeChoiceFormFields } from '../../domain/playerOverrides';
 import { mergeTwoWayRows, isTwoWayRow, playerTypeKey, type PlayerSearchRow } from './playerSearch';
 export type PlayerSearchSelection = {
     name: string;
@@ -394,25 +395,17 @@ export function PlayerSearchInput({
         setIsOpen(false);
         setSelectedIndex(-1);
 
-        const typeOverride = option.player_type_override ? ` ${option.player_type_override.toUpperCase()}` : '';
-
-        if (isTwoWayRow(row)) {
-            onChange({
-                ...versionFormFields(option.name, version),
-                year: option.year.toString(),
-                player_id: option.player_id.toString(),
-            });
-            return;
-        }
-
-        // Call onChange with the selected option
+        // The name stays plain: the type goes out in its own field
+        const rowType = option.player_type_override?.toUpperCase().replace(/[()]/g, '');
         onChange({
-            name: `${option.name}${typeOverride}`,
+            name: option.name,
             year: option.year.toString(),
             player_id: option.player_id.toString(),
-            player_type_override: option.player_type_override ? option.player_type_override.toUpperCase().replace("(", "").replace(")", "") : undefined,
+            ...(isTwoWayRow(row)
+                ? typeChoiceFormFields(version)
+                : { player_type_override: rowType || undefined }),
         });
-        
+
     };
 
     const handleClear = () => {

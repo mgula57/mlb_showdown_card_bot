@@ -498,7 +498,8 @@ def fetch_teams_for_season(season_id: str):
         league_id = request.args.get('league_id', None)  # Optional filter for league_id
 
         teams = _mlb_stats_api.teams.get_teams(season=season_id, sport_id=sport_id, league_id=league_id)
-        teams_data = [team.model_dump() for team in teams]
+        # bref_team_id: THE CLUB'S CODE THAT SEASON, USED BY THE CARD BUILDER'S TEAM OVERRIDE
+        teams_data = [team.model_dump() | {'bref_team_id': team.bref_team_for_season()} for team in teams]
         return jsonify({'teams': teams_data}), 200
 
     except Exception as e:

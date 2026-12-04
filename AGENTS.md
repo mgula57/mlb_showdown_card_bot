@@ -106,7 +106,7 @@ All blueprints are registered under `/api` in `app.py`:
 | Blueprint | File | Key routes |
 |-----------|------|-----------|
 | `cards_bp` | `api/cards.py` | `POST /build_custom_card`, `POST /build_cards` |
-| `search_bp` | `api/search.py` | `GET /players/search` |
+| `search_bp` | `api/search.py` | `GET /players/search`, `/players/clubs` |
 | `card_db_bp` | `api/card_db.py` | `GET /cards/search`, `/cards/card`, `/teams/data` |
 | `seasons_bp` | `api/seasons.py` | `GET /seasons/list`, `/seasons/<id>/...` |
 | `schedule_bp` | `api/schedule.py` | `GET /schedule`, `/game/<pk>/boxscore` |
