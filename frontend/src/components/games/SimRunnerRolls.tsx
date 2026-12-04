@@ -21,8 +21,8 @@ import { useDieToss } from "../../hooks/useDieToss";
 import { HandDie } from "./DiePrompt";
 import { RollFaceoff, type FaceoffSideContent } from "./RollFaceoff";
 import { MiniDie, RollSum } from "./RollMirrors";
+import { BASE_NAMES } from "./plateAppearanceSteps";
 
-const BASE_NAMES: Record<number, string> = { 1: "1st", 2: "2nd", 3: "3rd", 4: "Home" };
 const DEFENSE_LABELS: Record<RunnerRoll["kind"], string> = { steal: "Arm", advance: "OF", double_play: "IF" };
 
 /** A throw on the bases before its die is rolled. */

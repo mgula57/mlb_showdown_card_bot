@@ -2,7 +2,7 @@
  * @fileoverview Reading a live game's state for the screen: whose turn it is, who's at the plate and
  * on the mound right now, and what a player's pending moves are.
  */
-import type { LiveAction, LiveGame, LiveGameState, LiveSeat, LiveSide, RollKind } from "../../../api/liveGame";
+import type { LiveAction, LiveDecision, LiveGame, LiveGameState, LiveSeat, LiveSide, RollKind, RunnerOption } from "../../../api/liveGame";
 import type { SimTimelineLiveEdge } from "../../../domain/adapters/fromSim";
 import type { PlayerRef } from "../../../domain/game";
 import type { PendingRunnerThrow } from "../../games/SimRunnerRolls";
@@ -31,7 +31,8 @@ export function liveEdgeOf(state: LiveGameState): SimTimelineLiveEdge | undefine
     const pending = state.pending;
     // Past the pitch roll the matchup is locked in, whoever's up next by the lineup.
     const batter = pending?.hitter_id ?? state.sides[sides.batting].due_up_id;
-    const awaiting = pending?.roll === "swing" || pending?.roll === "advance" ? pending.roll : null;
+    // A send is decided with the ball in play on the field, as a send's throw is rolled.
+    const awaiting = pending?.decision === "send" ? "advance" : pending?.roll === "swing" || pending?.roll === "advance" ? pending.roll : null;
     return {
         inning: state.situation.inning,
         isTop: state.situation.is_top,
@@ -91,11 +92,23 @@ export function describeQueued(action: LiveAction, names: Record<string, string>
     const name = (id?: string | null) => (id && names[id]) || "Player";
     if (action.kind === "pinch_hit") return `${name(action.player_id)} pinch hits for ${name(action.for_player_id)}`;
     if (action.kind === "pitching_change") return `${name(action.player_id)} comes in to pitch`;
+    if (action.kind === "steal") return `${listNames((action.player_ids ?? []).map(name))} ${(action.player_ids ?? []).length > 1 ? "steal" : "steals"} on the pitch`;
     return "";
 }
 
+/** "Smith", "Smith and Jones". */
+export const listNames = (names: string[]): string => names.join(" and ");
+
+/** The rolls of the d20 a runner is safe on: out when `defense` + roll > `target`. */
+export const safeRolls = (option: Pick<RunnerOption, "defense" | "target">): number =>
+    Math.min(Math.max(option.target - option.defense, 0), 20);
+
+/** Runners picked from `options` who can't go because the runner ahead of them isn't going. */
+export const blockedRunners = (options: RunnerOption[], picked: Set<string>): RunnerOption[] =>
+    options.filter((option) => picked.has(option.runner_id) && option.blocked_by && !picked.has(option.blocked_by));
+
 /** The Manager panel's tabs. */
-export type SubPickerMode = "pitcher" | "pinch";
+export type SubPickerMode = "pitcher" | "pinch" | "steal";
 
 /** Which move the Manager panel opens on: the one this club can make right now, a pitching change
  *  while it's in the field and a pinch hitter while it's at bat. */
@@ -107,8 +120,14 @@ export function defaultPickerMode(game: LiveGame): SubPickerMode {
 
 export type LiveTurn = { label: string; isWaiting: boolean };
 
-/** Each roll as a turn: "Your throw", "Waiting on the Yankees to throw". */
-const TURN_VERB: Record<RollKind, string> = { pitch: "pitch", swing: "swing", steal: "throw", advance: "throw" };
+/** Each roll or call as a turn: "Your throw", "Waiting on the Yankees to throw". */
+const TURN_VERB: Record<RollKind | LiveDecision, string> = { pitch: "pitch", swing: "swing", steal: "throw", advance: "throw", send: "send runners", throw_at: "pick a throw" };
+
+/** Whose turn it is, for a call this player makes. */
+const DECISION_TURN_LABEL: Record<LiveDecision, string> = { send: "Send runners or hold them", throw_at: "Pick your throw" };
+
+/** What the next-move button says for each call. */
+export const DECISION_BUTTON_LABEL: Record<LiveDecision, string> = { send: "Send", throw_at: "Throw" };
 
 /** What the next-move button says for each roll. */
 export const ROLL_BUTTON_LABEL: Record<RollKind, string> = { pitch: "Pitch", swing: "Swing", steal: "Throw", advance: "Throw" };
@@ -117,7 +136,12 @@ export const ROLL_BUTTON_LABEL: Record<RollKind, string> = { pitch: "Pitch", swi
 export function liveTurnLabel(game: LiveGame): LiveTurn | null {
     const pending = game.state && !game.state.is_final ? game.state.pending : null;
     if (!pending) return null;
-    const verb = TURN_VERB[pending.roll];
+    const verb = TURN_VERB[pending.decision ?? pending.roll ?? "pitch"];
+    if (pending.decision) {
+        return game.my_sides.includes(pending.side)
+            ? { label: DECISION_TURN_LABEL[pending.decision], isWaiting: false }
+            : { label: `Waiting on ${teamName(game, pending.side)} to ${verb}`, isWaiting: true };
+    }
     if (isRollingFor(game)) return { label: `Roll the ${verb} for ${teamName(game, pending.side)}`, isWaiting: false };
     if (isMyTurn(game)) return { label: `Your ${verb}`, isWaiting: false };
     return { label: `Waiting on ${teamName(game, pending.side)} to ${verb}`, isWaiting: true };

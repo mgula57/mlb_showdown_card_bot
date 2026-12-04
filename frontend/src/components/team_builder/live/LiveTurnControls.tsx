@@ -7,13 +7,13 @@
  *    (`BoardCornerButton`): the Manager button, which opens this club's moves (`LiveSubPanel`), and
  *    the next-move button (`LiveActionButton`), which rolls the same die the field offers.
  */
-import { FaClipboardList, FaDiceD20, FaForward } from "react-icons/fa6";
+import { FaClipboardList, FaDiceD20, FaForward, FaPersonRunning } from "react-icons/fa6";
 
 import type { LiveGame } from "../../../api/liveGame";
 import BoardCornerButton from "../../games/BoardCornerButton";
 import { CAPS_LABEL_CLASS } from "../../shared/fieldStyles";
 import { InlineError } from "../../shared/InlineError";
-import { actingSide, isMyTurn, ROLL_BUTTON_LABEL, type LiveTurn } from "./liveGameState";
+import { actingSide, DECISION_BUTTON_LABEL, isMyTurn, ROLL_BUTTON_LABEL, sidesInPlay, type LiveTurn } from "./liveGameState";
 
 export type { SubPickerMode } from "./liveGameState";
 
@@ -56,12 +56,25 @@ export function ManagerButton({ game, onOpen }: { game: LiveGame; onOpen: () => 
     );
 }
 
+/** While this club is at bat and the other is about to pitch, with a runner who can go: opens the
+ *  Manager panel's Steal tab. Gone once a steal is called for this pitch. */
+export function StealButton({ game, onOpen }: { game: LiveGame; onOpen: () => void }) {
+    const state = game.state;
+    const side = actingSide(game);
+    if (!state || state.is_final || !side || sidesInPlay(state)?.batting !== side) return null;
+    const mine = state.sides[side];
+    if (!mine.steal_options?.length || mine.queued.some((action) => action.kind === "steal")) return null;
+    return <BoardCornerButton icon={<FaPersonRunning size={18} />} label="Steal" onClick={onOpen} ariaLabel="Call a steal on the next pitch" />;
+}
+
 type Props = {
     game: LiveGame;
     /** False while the last play is still animating: the next roll waits for it to finish. */
     isCaughtUp: boolean;
     isSubmitting: boolean;
     onRoll: () => void;
+    /** Opens the baserunning call the game waits on from this player (send runners, pick a throw). */
+    onDecide: () => void;
     /** Set while the at-bat waits on strategy cards: the button passes instead of rolling. */
     pass?: { isMyCall: boolean; onPass: () => void } | null;
 };
@@ -71,7 +84,7 @@ type Props = {
  *  a runner stealing or sent for an extra base (the same die the field offers), and the same for a
  *  side on autopilot, the sim's seat included, so every die is thrown from a button; otherwise it
  *  says to wait, so the spot never jumps. */
-export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRoll, pass }: Props) {
+export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRoll, onDecide, pass }: Props) {
     const state = game.state;
     if (!state || state.is_final || !actingSide(game)) return null;
 
@@ -89,8 +102,22 @@ export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRol
     }
 
     const pending = state.pending;
-    const canRoll = !!pending && isMyTurn(game);
-    const label = canRoll ? ROLL_BUTTON_LABEL[pending.roll] : "Wait";
+    // A call is made only by the club it belongs to; a side on autopilot leaves its calls to the sim.
+    if (pending?.decision) {
+        const canDecide = game.my_sides.includes(pending.side);
+        return (
+            <BoardCornerButton
+                icon={<FaPersonRunning size={18} />}
+                label={canDecide ? DECISION_BUTTON_LABEL[pending.decision] : "Wait"}
+                onClick={onDecide}
+                variant={canDecide ? "primary" : "secondary"}
+                disabled={!canDecide || !isCaughtUp || isSubmitting}
+                ariaLabel={canDecide ? (pending.decision === "send" ? "Send runners or hold them" : "Pick the runner to throw at") : "Waiting on the other club"}
+            />
+        );
+    }
+    const canRoll = !!pending?.roll && isMyTurn(game);
+    const label = canRoll && pending?.roll ? ROLL_BUTTON_LABEL[pending.roll] : "Wait";
 
     return (
         <BoardCornerButton
@@ -100,7 +127,7 @@ export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRol
             onClick={onRoll}
             variant={canRoll ? "primary" : "secondary"}
             disabled={!canRoll || !isCaughtUp || isSubmitting}
-            ariaLabel={canRoll ? `Roll ${pending.roll}` : "Waiting on the other club"}
+            ariaLabel={canRoll ? `Roll ${pending?.roll}` : "Waiting on the other club"}
         />
     );
 }

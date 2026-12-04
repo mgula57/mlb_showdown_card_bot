@@ -7,6 +7,9 @@ import type { AdvantageSide } from "../../domain/play";
 import type { RunnerRoll } from "../../domain/timeline";
 import type { PendingRunnerThrow } from "./SimRunnerRolls";
 
+/** Bases by number, as a play names them: "Steal 2nd", "Extra base to Home". */
+export const BASE_NAMES: Record<number, string> = { 1: "1st", 2: "2nd", 3: "3rd", 4: "Home" };
+
 export type PlateAppearanceStepKind = RunnerRoll["kind"] | "pitch" | "swing";
 
 /** `current` is the first step not yet made: the roll the game is on (or waiting on). */
@@ -26,7 +29,6 @@ export type PlateAppearanceStep = {
     swingResult?: string;
 };
 
-const BASE_NAMES: Record<number, string> = { 2: "2nd", 3: "3rd", 4: "Home" };
 const THROW_LABELS: Record<RunnerRoll["kind"], string> = { steal: "Steal", advance: "Extra Base", double_play: "Double Play" };
 
 const throwLabel = (kind: RunnerRoll["kind"], base: number) =>

@@ -10,7 +10,7 @@ from .models import NEUTRAL_MANAGER, ManagerPreference, league_steal_factor
 from .narration import PlateAppearanceNarrator
 from .player import SimPitcher, SimPlayer
 from .result import Result
-from .runners import Runner
+from .runners import Runner, Runners
 from .stats import StatCategory, Stats
 
 
@@ -85,7 +85,10 @@ class Roll:
 
 class PlateAppearance:
 
-    def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, platoon_roll_adjustment: int = _DEFAULT_PLATOON_ROLL_ADJUSTMENT, year: Optional[int] = None, random_roll_adjustments: bool = True, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None) -> None:
+    def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, platoon_roll_adjustment: int = _DEFAULT_PLATOON_ROLL_ADJUSTMENT, year: Optional[int] = None, random_roll_adjustments: bool = True, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None,
+                 choose_steals: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
+                 choose_sends: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
+                 choose_throw_target: Optional[Callable[[RollKind, list['Roll']], Optional[str]]] = None) -> None:
         self.state = PlateAppearanceState.PITCH
         self.hitter = hitter
         self.pitcher = pitcher
@@ -110,6 +113,11 @@ class PlateAppearance:
         self.throw_gate = throw_gate
         # THE THROW BEING WAITED ON (RUNNER, BASE, DEFENSE AND TARGET; NO ROLL YET) WHILE `throw_gate` HOLDS PLAY.
         self.awaiting_throw: Optional[Roll] = None
+        # A MANAGER'S BASERUNNING CALLS (SEE `GameController.choose_steals` / `choose_sends` /
+        # `choose_throw_target`). LEFT OUT, OR ANSWERING None, THE SIM'S OWN LOGIC DECIDES.
+        self.choose_steals = choose_steals
+        self.choose_sends = choose_sends
+        self.choose_throw_target = choose_throw_target
         self.pitch = Roll()
         self.swing = Roll()
         self.double_play_roll = None
@@ -227,13 +235,25 @@ class PlateAppearance:
                 self.runners_scored = []
 
     def check_and_execute_steal(self, catcher: SimPlayer) -> None:
+        catcher_arm = catcher.defense_for_position_slot(PositionSlot.CA) if catcher else 0
+        # ASKED BEFORE THE 1B+ STEAL SO A MANAGER'S CALL IS ALWAYS READ IN THE PLATE APPEARANCE IT
+        # WAS MADE FOR, EVEN WHEN THE 1B+ TAKES ITS PLACE.
+        options = self.steal_options(self.runners, catcher_arm)
+        chosen_ids = self.choose_steals(options) if self.choose_steals is not None and options else None
+
         if self.check_and_execute_single_plus_steal():
+            return
+
+        if chosen_ids is not None:
+            chosen = self.runnable([option for option in options if option.runner.id in chosen_ids], self.runners)
+            if chosen:
+                self._run_on_one_throw(RollKind.STEAL, chosen, self.steal_attempts)
+                self.bases_snapshot_after_steal = [(r.id, r.name, r.base) for r in self.runners.runners]
             return
 
         if self.runners.count() < 1 or self.runners.bases_occupied == [3]:
             return
 
-        catcher_arm = catcher.defense_for_position_slot(PositionSlot.CA) if catcher else 0
         runner_on_first = self.runners.runner_for_base(1)
         runner_on_second = self.runners.runner_for_base(2)
         for runner in [runner_on_first, runner_on_second]:
@@ -314,6 +334,15 @@ class PlateAppearance:
             # NO OPPORTUNITY FOR ADVANCE
             return
 
+        if self.choose_sends is not None:
+            options = self.send_options(outfield_defense)
+            chosen_ids = self.choose_sends(options) if options else None
+            if chosen_ids is not None:
+                chosen = self.runnable([option for option in options if option.runner.id in chosen_ids], self.runners)
+                if chosen:
+                    self._run_on_one_throw(RollKind.ADVANCE, chosen, self.advance_attempts)
+                return
+
         runner_on_second = self.runners.runner_for_base(2) if not self.swing.result == Result.DOUBLE else None
         runner_on_third = self.runners.runner_for_base(3)
         for runner in [runner_on_second, runner_on_third]:
@@ -351,6 +380,83 @@ class PlateAppearance:
             self.throw_gate(kind)
             self.awaiting_throw = None
         return self.__random_dice_roll()
+
+    # ------------------------------------------------------------------
+    # A MANAGER'S BASERUNNING CALLS (TABLETOP RULES): ANY RUNNER WHO CAN GO MAY GO, THE DEFENSE
+    # THROWS AT ONE OF THEM, AND EVERY OTHER RUNNER IS SAFE.
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def steal_options(runners: Runners, catcher_arm: int) -> list[Roll]:
+        """The runners who may steal now: on 1st or 2nd, with the base ahead open or its runner able
+        to go too (a double steal). Stealing 3rd adds +5 to the catcher's throw, kept as -5 on the
+        runner's target the way the sim's own steals have it. Home is never stolen."""
+        candidates = [runner for runner in (runners.runner_for_base(2), runners.runner_for_base(1)) if runner is not None]
+        options = [
+            Roll(runner=runner, base=runner.base, defense=catcher_arm, target=runner.speed + (-5 if runner.base == 2 else 0))
+            for runner in candidates
+        ]
+        return PlateAppearance.runnable(options, runners)
+
+    def send_options(self, outfield_defense: int) -> list[Roll]:
+        """The runners who may try for an extra base on this ball in play: anyone on 2nd or 3rd
+        but the batter. Target is his Speed, +5 going home, +5 with 2 outs before the swing."""
+        two_out_bonus = 5 if self.outs_start == 2 else 0
+        candidates = [runner for runner in (self.runners.runner_for_base(3), self.runners.runner_for_base(2)) if runner is not None and runner.id != self.hitter.id]
+        options = [
+            Roll(runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + (5 if runner.base == 3 else 0) + two_out_bonus)
+            for runner in candidates
+        ]
+        return self.runnable(options, self.runners)
+
+    @staticmethod
+    def runnable(options: list[Roll], runners: Runners) -> list[Roll]:
+        """`options` whose runner can actually move up: the base ahead is home, open, or held by a
+        runner who is also going. Lead runners first."""
+        going: set[str] = set()
+        kept: list[Roll] = []
+        for option in sorted(options, key=lambda o: -o.base):
+            ahead = runners.runner_for_base(option.base + 1) if option.base < 3 else None
+            if ahead is None or ahead.id in going:
+                going.add(option.runner.id)
+                kept.append(option)
+        return kept
+
+    def _run_on_one_throw(self, kind: RollKind, chosen: list[Roll], attempts: list[Roll]) -> None:
+        """Run every runner in `chosen` (lead runner first) on a single throw: the fielding club
+        picks who it throws at, the die decides him, and everyone else moves up safely."""
+        target = chosen[0]
+        if len(chosen) > 1:
+            target_id = self.choose_throw_target(kind, chosen) if self.choose_throw_target is not None else None
+            target = next((option for option in chosen if option.runner.id == target_id), None) or self._likeliest_out(chosen)
+
+        dice_roll = self._throw_roll(kind, target)
+        thrown_out = (target.defense + dice_roll) > target.target
+
+        for option in chosen:  # LEAD RUNNER FIRST, SO NOBODY MOVES ONTO A BASE STILL TAKEN
+            runner = option.runner
+            is_out = option is target and thrown_out
+            attempts.append(Roll(
+                roll=dice_roll if option is target else 0, result=Result.OUT if is_out else Result.SAFE,
+                runner=runner, base=option.base, defense=option.defense, target=option.target,
+            ))
+            if is_out:
+                self.outs += 1
+                self.runners.remove_runner(runner.base)
+            elif kind == RollKind.ADVANCE and runner.base == 3:
+                # A RUN SCORED ON A SEND STANDS EVEN WHEN THE THROW RETIRES SOMEONE ELSE FOR THE THIRD OUT.
+                self.runs_scored += 1
+                self.update_pitcher_runs_dict(pitcher_id=runner.pitcher_id)
+                self.runners_scored.append(runner)
+                self.scored_on_advance.append(runner)
+                self.runners.remove_runner(runner.base)
+            else:
+                self.runners.advance_runner(runner.base)
+
+    @staticmethod
+    def _likeliest_out(chosen: list[Roll]) -> Roll:
+        """The sim's pick of who to throw at: the runner easiest to retire, the lead runner on a tie."""
+        return min(chosen, key=lambda option: (option.target - option.defense, -option.base))
 
     def probability_of_advance(self, defense:int, speed:int, runner_bonus:int = 0):
         return max(0, (speed + runner_bonus - defense) / 20.0)

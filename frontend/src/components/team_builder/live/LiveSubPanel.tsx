@@ -17,11 +17,13 @@ import { CAPS_LABEL_CLASS } from "../../shared/fieldStyles";
 import { RightPanel } from "../../shared/RightPanel";
 import { Tabs } from "../../shared/Tabs";
 import { describeQueued } from "./liveGameState";
+import { StealPicker } from "./LiveRunnerCalls";
 import type { SubPickerMode } from "./LiveTurnControls";
 
 const MODE_TABS: { id: SubPickerMode; label: string }[] = [
     { id: "pitcher", label: "Pitching change" },
     { id: "pinch", label: "Pinch hit" },
+    { id: "steal", label: "Steal" },
 ];
 
 type Props = {
@@ -70,6 +72,7 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
     const pick = (action: LiveAction) => { onPick(action); close(); };
 
     const relievers = mine.available_reliever_ids.filter((id) => !queued.has(id));
+    const stealOptions = mine.steal_options ?? [];
     const bench = mine.bench_ids.filter((id) => !queued.has(id));
     const pitcherName = names[mine.pitcher_id] ?? "Your pitcher";
     const fatigueNote = isFielding && (mine.pitcher_fatigue > 0
@@ -81,7 +84,7 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
             isOpen={mode !== null}
             onClose={close}
             title="Manager"
-            subtitle={mode === "pinch" ? "He bats when that spot comes up." : `Replaces ${pitcherName} before your next pitch.`}
+            subtitle={mode === "pinch" ? "He bats when that spot comes up." : mode === "steal" ? "Runners go on the next pitch." : `Replaces ${pitcherName} before your next pitch.`}
         >
             <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
@@ -104,6 +107,15 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
                 </div>
 
                 {mode && <Tabs tabs={MODE_TABS} value={mode} onChange={onModeChange} fullWidth />}
+
+                {mode === "steal" && (
+                    mine.queued.some((action) => action.kind === "steal")
+                        ? <EmptyState size="inline">The steal is on for the next pitch.</EmptyState>
+                        : stealOptions.length === 0
+                            ? <EmptyState size="inline">No one can steal right now. Runners can go on 1st or 2nd while the other club is about to pitch.</EmptyState>
+                            // Keyed on the runners, so a new set of them starts from the lead runner again
+                            : <StealPicker key={stealOptions.map((o) => o.runner_id).join()} side={side} options={stealOptions} isSubmitting={isSubmitting} onPick={pick} />
+                )}
 
                 {mode === "pitcher" && (
                     relievers.length === 0

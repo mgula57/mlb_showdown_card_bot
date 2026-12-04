@@ -22,13 +22,19 @@ export type LiveSide = "away" | "home";
 export type RollKind = "pitch" | "swing" | "steal" | "advance";
 /** A throw on the bases. */
 export type ThrowKind = Extract<RollKind, "steal" | "advance">;
-export type LiveActionKind = "roll" | "pitching_change" | "pinch_hit" | "autopilot";
+/** `steal` is queued by the club at bat before a pitch; `send` (the club at bat sends runners or holds
+ *  them) and `throw_at` (the defense picks who it throws at) are calls the game waits on. */
+export type LiveActionKind = "roll" | "pitching_change" | "pinch_hit" | "autopilot" | "steal" | "send" | "throw_at";
+/** A baserunning call the game waits on. */
+export type LiveDecision = Extract<LiveActionKind, "send" | "throw_at">;
 
 export type LiveAction = {
     side: LiveSide;
     kind: LiveActionKind;
     roll?: RollKind | null;
     player_id?: string | null;
+    /** `steal` / `send`: the runners going. An empty send holds everyone. */
+    player_ids?: string[] | null;
     for_player_id?: string | null;
     enabled?: boolean | null;
     by_timeout?: boolean;
@@ -45,9 +51,27 @@ export type LiveGameSettings = {
     every_roll_by_hand?: boolean;
 };
 
+/** A runner who can go: the base he'd leave and the throw's test (out when `defense` + roll >
+ *  `target`). `blocked_by` is the runner on the base ahead, who has to go too. */
+export type RunnerOption = {
+    runner_id: string;
+    runner: string;
+    base: number;
+    defense: number;
+    target: number;
+    blocked_by?: string | null;
+};
+
+/** The turn the game waits on: a roll, or (`decision`) a baserunning call. */
 export type PendingRoll = {
     side: LiveSide;
-    roll: RollKind;
+    /** Null while the game waits on a call rather than a die. */
+    roll?: RollKind | null;
+    decision?: LiveDecision | null;
+    /** `throw_at`: whether the runners are stealing or trying for an extra base. */
+    throw_kind?: ThrowKind | null;
+    /** The runners the call is about. */
+    options?: RunnerOption[];
     /** Set on every roll after the pitch: the matchup is locked in. */
     pitcher_id?: string | null;
     hitter_id?: string | null;
@@ -76,6 +100,8 @@ export type LiveSideState = {
     due_up_id: string;
     at_bat_id?: string | null;
     queued: LiveAction[];
+    /** The club at bat, while the defense is about to pitch: the runners who can steal on it. */
+    steal_options?: RunnerOption[];
 };
 
 export type LiveGameState = {

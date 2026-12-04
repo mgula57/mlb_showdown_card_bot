@@ -84,13 +84,47 @@ def roll(state: LiveMatchState) -> LiveAction:
     return LiveAction(side=state.pending.side, kind=LiveActionKind.ROLL, roll=state.pending.roll)
 
 
+def move(state: LiveMatchState) -> LiveAction:
+    """The turn the game waits on: its roll, or a baserunning call (send every runner who can go,
+    throw at the first one)."""
+    pending = state.pending
+    if pending.decision == LiveActionKind.SEND:
+        return LiveAction(side=pending.side, kind=LiveActionKind.SEND, player_ids=[o.runner_id for o in pending.options])
+    if pending.decision == LiveActionKind.THROW_AT:
+        return LiveAction(side=pending.side, kind=LiveActionKind.THROW_AT, player_id=pending.options[0].runner_id)
+    return roll(state)
+
+
+def batting_side(state: LiveMatchState) -> LiveSide:
+    return AWAY if state.situation.is_top else HOME
+
+
 def play_out(live: LiveMatch, actions: list[LiveAction]) -> tuple[list[LiveAction], LiveMatchState]:
-    """Make every roll the game asks for until it's over."""
+    """Make every roll and call the game asks for until it's over."""
     state = live.replay(actions)
     while not state.is_final:
-        actions = [*actions, roll(state)]
+        actions = [*actions, move(state)]
         state = live.replay(actions)
     return actions, state
+
+
+def first_state(test, seeds=range(1, 80), steal: bool = False) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
+    """The first game state (by seed) where `test(state)` holds, with the actions that got there.
+    `steal` sends every runner who can steal on each pitch along the way."""
+    for seed in seeds:
+        live, actions = match(seed=seed), []
+        state = live.replay(actions)
+        while not state.is_final:
+            if test(state):
+                return live, actions, state
+            options = state.sides[batting_side(state)].steal_options
+            if steal and options and not state.sides[batting_side(state)].queued:
+                actions = [*actions, LiveAction(side=batting_side(state), kind=LiveActionKind.STEAL, player_ids=[o.runner_id for o in options])]
+                state = live.replay(actions)
+                continue
+            actions = [*actions, move(state)]
+            state = live.replay(actions)
+    raise AssertionError("no game reached that state")
 
 
 def refused(live: LiveMatch, actions: list[LiveAction], action: LiveAction) -> bool:
@@ -124,17 +158,9 @@ def test_turns() -> None:
     check("a final carries both box scores", final.game.home_box_score is not None and final.game.away_box_score is not None)
 
 
-def first_throw(kind: RollKind, seeds=range(1, 60)) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
+def first_throw(kind: RollKind) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
     """The first game (by seed) that stops on `kind`, with the actions that got it there."""
-    for seed in seeds:
-        live, actions = match(seed=seed), []
-        state = live.replay(actions)
-        while not state.is_final:
-            if state.pending.roll == kind:
-                return live, actions, state
-            actions = [*actions, roll(state)]
-            state = live.replay(actions)
-    raise AssertionError(f"no game stopped on a {kind.value} throw")
+    return first_state(lambda state: state.pending.roll == kind, steal=kind == RollKind.STEAL)
 
 
 def test_throws() -> None:
@@ -158,7 +184,70 @@ def test_throws() -> None:
     steals = sum(len(e.steal_rolls) for e in final.game.log)
     advances = sum(len(e.advance_rolls) for e in final.game.log)
     check("one steal throw per steal attempt", steals == sum(1 for a in actions if a.roll == RollKind.STEAL), f"{steals} attempts")
+    check("a club that never calls a steal never steals", steals == 0, f"{steals} steals")
     check("one extra-base throw per send", advances == sum(1 for a in actions if a.roll == RollKind.ADVANCE), f"{advances} sends")
+
+
+def test_baserunning() -> None:
+    print("\nBASERUNNING CALLS")
+
+    # A STEAL IS QUEUED BY THE CLUB AT BAT WHILE THE DEFENSE IS ABOUT TO PITCH, AND RUNS ON THAT PITCH.
+    live, actions, state = first_state(lambda st: st.pending.roll == RollKind.PITCH and bool(st.sides[batting_side(st)].steal_options))
+    batting = batting_side(state)
+    options = state.sides[batting].steal_options
+    check("the club at bat sees who can steal", all(o.base in (1, 2) for o in options), str(options))
+    check("the defense can't call a steal", refused(live, actions, LiveAction(side=batting.other, kind=LiveActionKind.STEAL, player_ids=[options[0].runner_id])))
+    blocked = next((o for o in options if o.blocked_by), None)
+    if blocked:
+        check("a runner can't steal into a base still taken", refused(live, actions, LiveAction(side=batting, kind=LiveActionKind.STEAL, player_ids=[blocked.runner_id])))
+    lead = max(options, key=lambda o: o.base)
+    steal = LiveAction(side=batting, kind=LiveActionKind.STEAL, player_ids=[lead.runner_id])
+    queued = live.apply(actions, steal)
+    check("the steal waits in the queue", any(a.kind == LiveActionKind.STEAL for a in queued.sides[batting].queued))
+    check("a second steal on the same pitch is refused", refused(live, [*actions, steal], steal))
+    thrown = live.replay([*actions, steal, roll(state)])
+    check("the pitch brings the catcher's throw on him", thrown.pending.roll == RollKind.STEAL and thrown.pending.runner_id == lead.runner_id and thrown.pending.side == batting.other, str(thrown.pending))
+    after = live.replay([*actions, steal, roll(state), roll(thrown)])
+    check("and the queue is empty again", not after.sides[batting].queued)
+
+    # SENDS: THE CLUB AT BAT DECIDES AFTER A BALL IN PLAY.
+    live, actions, state = first_state(lambda st: st.pending.decision == LiveActionKind.SEND)
+    pending = state.pending
+    batting = batting_side(state)
+    check("the club at bat makes the send", pending.side == batting, str(pending))
+    check("the swing is shown while it decides", state.play_in_progress is not None and state.play_in_progress.swing_roll == pending.swing_roll)
+    check("only runners on 2nd and 3rd can go", all(o.base in (2, 3) for o in pending.options) and pending.hitter_id not in {o.runner_id for o in pending.options}, str(pending.options))
+    check("the defense can't make it", refused(live, actions, LiveAction(side=batting.other, kind=LiveActionKind.SEND, player_ids=[])))
+    held = live.replay([*actions, LiveAction(side=batting, kind=LiveActionKind.SEND, player_ids=[])])
+    check("holding everyone throws no one out", held.pending is None or held.pending.roll != RollKind.ADVANCE, str(held.pending))
+
+    # TWO RUNNERS GO: THE DEFENSE PICKS ONE TO THROW AT, AND THE OTHER IS SAFE.
+    live, actions, state = first_state(lambda st: st.pending.decision == LiveActionKind.SEND and len(st.pending.options) == 2, seeds=range(1, 400))
+    batting = batting_side(state)
+    lead = next(o for o in state.pending.options if o.base == 3)
+    trail = next(o for o in state.pending.options if o.base == 2)
+    check("the trailing runner is blocked by the lead runner", trail.blocked_by == lead.runner_id)
+    check("he can't go alone", refused(live, actions, LiveAction(side=batting, kind=LiveActionKind.SEND, player_ids=[trail.runner_id])))
+    two_outs = state.situation.outs == 2
+    check("going home adds 5 (and 5 more with 2 outs)", lead.target - trail.target == 5, f"{lead.target} vs {trail.target}")
+    send = LiveAction(side=batting, kind=LiveActionKind.SEND, player_ids=[lead.runner_id, trail.runner_id])
+    actions = [*actions, send]
+    state = live.replay(actions)
+    check("the defense picks its throw", state.pending.decision == LiveActionKind.THROW_AT and state.pending.side == batting.other and len(state.pending.options) == 2, str(state.pending))
+    check("the club at bat can't pick it", refused(live, actions, LiveAction(side=batting, kind=LiveActionKind.THROW_AT, player_id=trail.runner_id)))
+    actions = [*actions, LiveAction(side=batting.other, kind=LiveActionKind.THROW_AT, player_id=trail.runner_id)]
+    state = live.replay(actions)
+    check("the throw goes at the runner picked", state.pending.roll == RollKind.ADVANCE and state.pending.runner_id == trail.runner_id, str(state.pending))
+    state = live.replay([*actions, roll(state)])
+    play = next(e for e in reversed(state.game.log) if any(r.runner_id.endswith(trail.runner_id) or r.runner_id == trail.runner_id for r in e.advance_rolls))
+    check("one throw, at him", len(play.advance_rolls) == 1)
+    check("and the lead runner scores", any(r.id.endswith(lead.runner_id) for r in play.scored), str(play.scored))
+    check("with or without 2 outs", isinstance(two_outs, bool))
+
+    # A CLUB ON AUTOPILOT LEAVES ITS CALLS TO THE SIM.
+    on = [LiveAction(side=s, kind=LiveActionKind.AUTOPILOT, enabled=True) for s in LiveSide]
+    _, final = play_out(match(seed=3), on)
+    check("on autopilot nobody waits on a call", final.is_final)
 
 
 def test_replay() -> None:
@@ -369,13 +458,14 @@ def create(user: str, body: dict) -> tuple[int, dict]:
 
 
 def play_through_api(game_id: str, players: dict[str, str]) -> tuple[dict, int]:
-    """Roll whatever the game waits on, as whoever plays that seat, until it's final."""
+    """Make whatever roll or call the game waits on, as whoever plays that seat, until it's final."""
     _, data = call(live_api.get_live_game, user=next(iter(players.values())), live_game_id=game_id)
     moves = 0
     while data["state"]["pending"] is not None and moves < 400:
         pending = data["state"]["pending"]
+        action = move(LiveMatchState.model_validate(data["state"])).model_dump(mode="json", exclude_none=True)
         status, data = call(live_api.post_live_game_action, method="POST", user=players[pending["side"]], live_game_id=game_id,
-                            body={"expected_seq": data["state"]["seq"], "action": {"side": pending["side"], "kind": "roll", "roll": pending["roll"]}})
+                            body={"expected_seq": data["state"]["seq"], "action": action})
         if status != 200:
             check("every roll in turn is accepted", False, f"{status} {data}")
             break
@@ -527,6 +617,7 @@ if __name__ == "__main__":
     test_turns()
     test_replay()
     test_throws()
+    test_baserunning()
     test_moves()
     test_autopilot()
     test_api()

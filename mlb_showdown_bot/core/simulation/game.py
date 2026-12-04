@@ -271,7 +271,11 @@ class Game:
                 hitter = pinch_hitter
             plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=(pitcher.fatigue_penalty(inning) if controller.applies_fatigue(team_pitching) else 0), was_last_result_single_plus=(single_plus_inning is inning), manager=team_hitting.manager, platoon_roll_adjustment=platoon_roll_adjustment, year=self.date.year, random_roll_adjustments=random_roll_adjustments,
                 # THE FIELDING CLUB THROWS ON EVERY STEAL AND EXTRA-BASE SEND, SO A PLAYED GAME WAITS ON IT THERE.
-                throw_gate=lambda kind, team=team_pitching, half=inning: controller.before_roll(kind, team, half))
+                throw_gate=lambda kind, team=team_pitching, half=inning: controller.before_roll(kind, team, half),
+                # A MANAGER'S BASERUNNING CALLS: THE OFFENSE SENDS RUNNERS, THE DEFENSE PICKS WHO IT THROWS AT.
+                choose_steals=lambda options, team=team_hitting: controller.choose_steals(team, options),
+                choose_sends=lambda options, team=team_hitting: controller.choose_sends(team, options),
+                choose_throw_target=lambda kind, options, team=team_pitching: controller.choose_throw_target(team, kind, options))
 
             self.current_plate_appearance = plate_appearance
 
@@ -375,7 +379,8 @@ class Game:
                 if plate_appearance.advance_attempts else None
             ),
             steal_rolls=[self._runner_roll_log(r) for r in plate_appearance.steal_attempts if r.roll],
-            advance_rolls=[self._runner_roll_log(r) for r in plate_appearance.advance_attempts],
+            # A RUNNER WHO WENT WITHOUT A THROW AT HIM (ANOTHER RUNNER DREW IT) HAS NO ROLL TO SHOW.
+            advance_rolls=[self._runner_roll_log(r) for r in plate_appearance.advance_attempts if r.roll],
             double_play_roll=self._runner_roll_log(plate_appearance.double_play_roll) if plate_appearance.double_play_roll and plate_appearance.double_play_roll.runner else None,
         )
 

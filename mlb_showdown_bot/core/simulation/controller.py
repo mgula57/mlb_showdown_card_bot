@@ -55,6 +55,26 @@ class GameController:
         """Called just before `team` rolls `kind`. A played game stops here until that player rolls."""
         return None
 
+    # BASERUNNING CALLS. EACH `options` IS A LIST OF `plate_appearance.Roll`S WITH NO DIE YET: THE
+    # RUNNER, THE BASE HE'D LEAVE, AND THE THROW'S TEST (OUT WHEN `defense` + THE ROLL > `target`).
+    # NONE FROM ANY OF THEM HANDS THE CALL TO THE SIM'S OWN MANAGER, WHICH NEVER SENDS MORE THAN
+    # ONE RUNNER AT A TIME.
+
+    def choose_steals(self, team: 'SimTeam', options: list) -> Optional[list[str]]:
+        """Ids of the runners `team` (at bat) sends to steal before the pitch, from `options`.
+        An empty list steals no one."""
+        return None
+
+    def choose_sends(self, team: 'SimTeam', options: list) -> Optional[list[str]]:
+        """Ids of the runners `team` (at bat) sends for an extra base after the ball is in play.
+        An empty list holds everyone."""
+        return None
+
+    def choose_throw_target(self, team: 'SimTeam', kind: RollKind, options: list) -> Optional[str]:
+        """The id of the one runner `team` (in the field) throws at when more than one is running.
+        The rest are safe."""
+        return None
+
 
 class AutoController(GameController):
     """The sim's own manager, for both clubs."""

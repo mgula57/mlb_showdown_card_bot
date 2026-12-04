@@ -35,8 +35,9 @@ import { Heading } from "../../shared/Heading";
 import { InlineError } from "../../shared/InlineError";
 import { actingSide, controllerLabel, defaultPickerMode, liveTurnLabel, isMyTurn, LIVE_SIDES, liveEdgeOf, pendingThrowOf, teamName, type SubPickerMode } from "./liveGameState";
 import LiveCardImagesProvider from "./LiveCardImages";
+import { LiveRunnerCallPanel } from "./LiveRunnerCalls";
 import LiveSubPanel from "./LiveSubPanel";
-import LiveActionButton, { LiveTurnStatus, ManagerButton } from "./LiveTurnControls";
+import LiveActionButton, { LiveTurnStatus, ManagerButton, StealButton } from "./LiveTurnControls";
 import LiveStrategyPrototype from "./LiveStrategyPrototype";
 import { useLiveCardView } from "./useLiveCardView";
 import { useLiveTeamMoves } from "./useLiveTeamMoves";
@@ -136,10 +137,14 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
     // Only a roll on its way makes its die hop; a sub or autopilot toggle leaves the dice still
     const [isRolling, setIsRolling] = useState(false);
     const roll = () => {
-        if (!pending) return;
+        if (!pending?.roll) return;
         setIsRolling(true);
         submit({ side: pending.side, kind: "roll", roll: pending.roll }).finally(() => setIsRolling(false));
     };
+    // A send or a throw this player owes opens its panel once the field has caught up, until they
+    // close it (by the seq it was closed at); the next-move button opens it again.
+    const isMyCall = !!pending?.decision && game.my_sides.includes(pending.side);
+    const [callClosedAt, setCallClosedAt] = useState<number | null>(null);
     const openManager = () => setPicker(defaultPickerMode(game));
     const toggleAutopilot = (enabled: boolean) => { if (side) submit({ side, kind: "autopilot", enabled }); };
     // The pitch held for the swing. `GameStage` throws it and times its winner from when it shows.
@@ -219,14 +224,19 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                     }
                                     boxScorePanels={<SimBoxScorePanels game={activeView} cardMap={cardMap} onCardSelect={stage.setSelectedCard} isLoadingCards={isLoadingCards} isShowingModal={stage.selectedCard !== null} />}
                                     boardAction={side && !state.is_final && (
-                                        <LiveActionButton game={game} isCaughtUp={isCaughtUp} isSubmitting={isSubmitting} onRoll={roll} pass={strategy.pass} />
+                                        <LiveActionButton game={game} isCaughtUp={isCaughtUp} isSubmitting={isSubmitting} onRoll={roll} onDecide={() => setCallClosedAt(null)} pass={strategy.pass} />
                                     )}
                                     // A strategy window speaks for the turn until it closes.
                                     boardTurn={strategy.island ?? islandTurn}
-                                    boardTools={!state.is_final && <ManagerButton game={game} onOpen={openManager} />}
+                                    boardTools={!state.is_final && (
+                                        <>
+                                            <StealButton game={game} onOpen={() => setPicker("steal")} />
+                                            <ManagerButton game={game} onOpen={openManager} />
+                                        </>
+                                    )}
                                     teamAnnouncements={[...teamMoveAnnouncements, ...strategy.announcements]}
                                     strategy={strategy.slots}
-                                    rollPrompt={pending && isCaughtUp && !strategy.isHoldingRoll ? {
+                                    rollPrompt={pending?.roll && isCaughtUp && !strategy.isHoldingRoll ? {
                                         kind: pending.roll,
                                         onRoll: myTurn ? roll : undefined,
                                         isBusy: isRolling,
@@ -240,6 +250,13 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                     isHandThrown={!state.is_final || playbackState.cursor >= timeline.liveIndex - 1}
                                     teamControllers={teamControllers}
                                 >
+                                    <LiveRunnerCallPanel
+                                        pending={isMyCall ? pending : null}
+                                        isOpen={isMyCall && isCaughtUp && callClosedAt !== state.seq}
+                                        isSubmitting={isSubmitting}
+                                        onClose={() => setCallClosedAt(state.seq)}
+                                        onSubmit={submit}
+                                    />
                                     {side && mine && (
                                         <LiveSubPanel
                                             mode={picker}
