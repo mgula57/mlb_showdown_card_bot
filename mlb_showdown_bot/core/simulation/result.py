@@ -27,7 +27,9 @@ class Result(Enum):
     
     @property
     def is_advanceable(self):
-        return self.name in ['FB'] or self.is_hit
+        """Results after which runners may try for an extra base. Triples and homers clear the
+        bases, so the only player left is the batter, who never gets an extra-base attempt."""
+        return self.name in ['FB', 'SINGLE', 'SINGLE_PLUS', 'DOUBLE']
     
     @property
     def count_as_pa(self):

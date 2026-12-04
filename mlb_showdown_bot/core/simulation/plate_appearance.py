@@ -320,10 +320,9 @@ class PlateAppearance:
             if runner:
                 is_base_open = self.runners.runner_for_base(runner.base + 1) is None
                 if is_base_open:
-                    match runner.base:
-                        case 2: runner_bonus = -5
-                        case 3: runner_bonus = (10 if self.outs_start == 2 else 5)
-                        case _: runner_bonus = 0
+                    # RULEBOOK TARGET: THE RUNNER'S SPEED, +5 IF HE'S GOING HOME, +5 MORE IF THERE
+                    # WERE 2 OUTS BEFORE THE SWING.
+                    runner_bonus = (5 if runner.base == 3 else 0) + (5 if self.outs_start == 2 else 0)
 
                     probability_of_safe = self.probability_of_advance(defense=outfield_defense, speed=runner.speed, runner_bonus=runner_bonus)
                     if probability_of_safe >= threshold:
