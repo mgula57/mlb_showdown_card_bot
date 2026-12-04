@@ -2,6 +2,23 @@
 
 What's new in each Showdown Bot release, newest first.
 
+## 4.5.3 Release — Card Overrides
+_Released 2026-12-03 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.3)_
+
+- New `Overrides` menu in the Custom Card Builder, under the player search
+- Use `Type` to build any player as a `Hitter`, `Pitcher`, or `Two-Way` card, like Bartolo Colon's 2016 hitting card or a position player's mop-up innings
+- Use `Team` to build a traded player's card from just one club's stats, like Max Scherzer's 2023 Rangers card, picking from the clubs he played for that season
+- Typing "(Pitcher)" or "(TEX)" after a name still works: it moves into the `Overrides` menu for you
+- Hitter and pitcher overrides on older seasons now load faster
+- On two-way cards, the hitting/pitching switch in card details now sits right under the player's name
+
+### Bug Fixes
+- Two-way cards with a photo for only one side now show the default silhouette on the other side instead of leaving it empty
+- Two-way cards now put a shared photo on the player's main role (Bartolo Colon's pitching side), not whichever side is worth more points
+- Picking a type the player has no stats for (like Mike Trout as a pitcher) now explains what went wrong
+
+---
+
 ## 4.5.2 Release — Two-Way Cards
 _Released 2026-12-01 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.2)_
 
