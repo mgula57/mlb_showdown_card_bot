@@ -179,9 +179,31 @@ class TwoWayLayout:
 
     @property
     def shared_photo_side(self) -> ShowdownPlayerCard:
-        """The side that keeps a shared photo in layouts that give each side its own spot: the side worth more
-        points, the player's main role (the hitter on a tie)."""
-        return self.pitcher if self.pitcher.points > self.hitter.points else self.hitter
+        """The side that keeps a shared photo in layouts that give each side its own spot: the role the photo
+        shows. A "(Pitcher)"/"(Hitter)" tag in its file name says so. An untagged photo shows the player's main
+        role, the side that faced more batters (Bartolo Colon's pitching, a position player's hitting; the hitter
+        on a tie). Points can't say: a one-inning reliever side can outscore the hitting side."""
+        photo_names = ' '.join(self.hitter._player_photo_names).upper()
+        if '(PITCHER)' in photo_names:
+            return self.pitcher
+        if '(HITTER)' in photo_names:
+            return self.hitter
+        def batters_faced(card: ShowdownPlayerCard) -> float:
+            return float((card.stats or {}).get('PA', 0) or 0)  # A PITCHER'S PA IS BATTERS FACED
+        return self.pitcher if batters_faced(self.pitcher) > batters_faced(self.hitter) else self.hitter
+
+    def silhouette_layers(self, card: ShowdownPlayerCard) -> list[PlayerImageLayer]:
+        """The side's generic silhouette, the one its regular card gets without a photo, framed like that card
+        and built in the side's color. No glow: it's added after scaling, like the photos'."""
+        original_glow = card.image.glow_multiplier
+        card.image.glow_multiplier = 0
+        try:
+            with self.side_colored(card):
+                silhouette_path = card._template_img_path(f'SIL-{card.player_classification}')
+                layers = card._automated_player_image_layers(component_img_urls_dict={PlayerImageComponent.SILHOUETTE: silhouette_path})
+        finally:
+            card.image.glow_multiplier = original_glow
+        return [layer for layer in layers if not layer.is_card_art]
 
     # ---------- CANVAS ----------
 
@@ -402,18 +424,12 @@ class SplitLayout0001(TwoWayLayout):
         self.angle = math.degrees(math.atan2(self.SEAM_END_Y - self.SEAM_START, self.width))
         card_image = self._backgrounds()
         card_image.alpha_composite(self._card_art(self.hitter_layers.art_under, self.pitcher_layers.art_under))
-        # A PHOTO BOTH SIDES SHARE IS DRAWN ONCE, IN THE MAIN SIDE'S HALF. THE OTHER HALF KEEPS ITS TEAM BACKGROUND
-        is_hitter_photo_shown, is_pitcher_photo_shown = (
-            (self.shared_photo_side is self.hitter, self.shared_photo_side is self.pitcher) if self.is_photo_shared else (True, True)
-        )
-        if is_hitter_photo_shown:
-            card_image.alpha_composite(self._hitter_photo())
+        card_image.alpha_composite(self._hitter_photo())
         # ART OVER THE PLAYER GOES UNDER THE DIVIDER, SO THE PITCHER'S HALF CAN'T COVER IT
         card_image.alpha_composite(self._card_art(self.hitter_layers.art_over, self.pitcher_layers.art_over))
         divider_bar = self._divider_bar()
         card_image.alpha_composite(divider_bar)
-        if is_pitcher_photo_shown:
-            card_image.alpha_composite(self._pitcher_photo())
+        card_image.alpha_composite(self._pitcher_photo())
         holiday_frame = self.holiday_frame()
         if holiday_frame:
             # OVER BOTH PHOTOS LIKE A REGULAR CARD, BUT UNDER THE DIVIDER BAR (PART OF THE CARD'S FRAME)
@@ -541,12 +557,20 @@ class SplitLayout0001(TwoWayLayout):
 
     def _hitter_photo(self) -> Image.Image:
         """Hitter tucked behind the divider (clipped to the top half)."""
-        photo = self._player_layer(self.hitter, self.hitter_layers.photo, self.HITTER_PHOTO_XY)
+        photo = self._player_layer(self.hitter, self._half_photo_layers(self.hitter), self.HITTER_PHOTO_XY)
         return self.clipped(photo, self.half_mask(below=False))
 
     def _pitcher_photo(self) -> Image.Image:
         """Pitcher in the bottom half, cap breaking just over the divider."""
-        return self._player_layer(self.pitcher, self.pitcher_layers.photo, self.PITCHER_PHOTO_XY)
+        return self._player_layer(self.pitcher, self._half_photo_layers(self.pitcher), self.PITCHER_PHOTO_XY)
+
+    def _half_photo_layers(self, card: ShowdownPlayerCard) -> list[PlayerImageLayer]:
+        """The side's cutout. A photo both sides matched (ex: a player with a cutout for one side only) is drawn
+        once, in the main side's half, and the other half gets its side's silhouette instead of sitting empty."""
+        photo = (self.hitter_layers if card is self.hitter else self.pitcher_layers).photo  # LOADS THE PHOTO FILES FIRST
+        if self.is_photo_shared and card is not self.shared_photo_side:
+            return self.silhouette_layers(card)
+        return photo
 
     def _player_layer(self, card: ShowdownPlayerCard, photo_layers: list[PlayerImageLayer], xy: tuple[int, int]) -> Image.Image:
         """The side's photo layers scaled by PHOTO_SCALE and pasted with their canvas origin at `xy`,

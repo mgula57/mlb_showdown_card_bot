@@ -339,6 +339,11 @@ class StatsPeriod(BaseModel):
         if self.type == StatsPeriodType.POSTSEASON:
             self.split = self.postseason_round.value if self.postseason_round else None
 
+        # A TEAM OVERRIDE ISOLATES ONE CLUB'S PART OF A SINGLE SEASON. MULTI-YEAR PERIODS USE `team_selection` INSTEAD
+        # (AN UNKNOWN CODE PARSES TO Team.MLB, WHICH ISN'T A CLUB)
+        if not self.supports_team_override or self.team_override == Team.MLB:
+            self.team_override = None
+
         self.display_text = self._display_text()
         
 
@@ -565,6 +570,13 @@ class StatsPeriod(BaseModel):
         Returns True if the player type override is set to hitter.
         """
         return self.player_type_override and self.player_type_override == PlayerType.HITTER
+
+    @property
+    def supports_team_override(self) -> bool:
+        """
+        Returns True if a team override (ex: Max Scherzer (TEX)) can apply: one season, not a split (split tables have no team rows).
+        """
+        return not (self.is_multi_year or self.is_full_career) and not (self.type == StatsPeriodType.SPLIT and self.split)
 
     @property
     def is_mlb(self) -> bool:

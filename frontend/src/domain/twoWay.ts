@@ -65,27 +65,6 @@ export const PLAYER_VERSION_LABELS: Record<PlayerVersion, string> = {
     PITCHER: 'Pitcher',
 };
 
-/** The backend reads a hitter/pitcher choice from a "(HITTER)"/"(PITCHER)" suffix on the name */
-const TYPE_SUFFIX_PATTERN = /\s*\((hitter|hitting|pitcher|pitching)\)/gi;
-
-/** Form fields for a version. Two-way keeps the HITTER override (the hitting side is the main card)
- *  and a plain name, since the backend builds each side with its own suffix. */
-export const versionFormFields = (name: string, version: PlayerVersion): { name: string; player_type_override: string; two_way: boolean } => {
-    const baseName = name.replace(TYPE_SUFFIX_PATTERN, '').trim();
-    return {
-        name: version === 'TWO_WAY' ? baseName : `${baseName} (${version})`,
-        player_type_override: version === 'PITCHER' ? 'PITCHER' : 'HITTER',
-        two_way: version === 'TWO_WAY',
-    };
-};
-
-/** The form's version. Null for a hand-typed name with no version picked yet (the backend picks the type). */
-export const versionFromForm = (form: { player_type_override?: string | null; two_way?: boolean }): PlayerVersion | null => {
-    if (form.two_way) return 'TWO_WAY';
-    const override = form.player_type_override?.toUpperCase();
-    return override === 'PITCHER' || override === 'HITTER' ? override : null;
-};
-
 // ----------------------------------
 // Team rosters
 // ----------------------------------
