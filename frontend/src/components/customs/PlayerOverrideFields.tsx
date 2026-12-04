@@ -77,13 +77,12 @@ export default function PlayerOverrideFields({
     }, [playerLookupKey]);
     const playedFor = (playerClubs?.key === playerLookupKey ? playerClubs?.clubs : null) ?? [];
 
-    // Only his clubs, with games played. Without a match (name not archived, or shared by two
-    // players), every club that season.
-    const clubNames = new Map((clubs ?? []).map(club => [club.bref_team_id!, club.name]));
+    // Only his clubs, by club code with games played. Without a match (name not archived, or shared
+    // by two players), every club that season.
     const clubOptions: { value: string; label: string }[] = playedFor.length
-        ? playedFor.map(club => ({ value: club.team, label: `${clubNames.get(club.team) ?? club.team} · ${club.games} G` }))
+        ? playedFor.map(club => ({ value: club.team, label: `${club.team} · ${club.games} G` }))
         : (clubs ?? [])
-            .map(club => ({ value: club.bref_team_id!, label: club.name }))
+            .map(club => ({ value: club.bref_team_id!, label: club.bref_team_id! }))
             .sort((a, b) => a.label.localeCompare(b.label));
     // A club typed into the name ("(TEX)") before the list loads, or that the list doesn't have
     if (teamOverride && !clubOptions.some(option => option.value === teamOverride)) {
