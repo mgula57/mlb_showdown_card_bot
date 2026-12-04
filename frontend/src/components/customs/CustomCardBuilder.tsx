@@ -76,7 +76,10 @@ import { track } from '../../analytics/track';
 import {
     supportsTwoWay, twoWayExcludedParallels, TWO_WAY_IMAGE_SOURCES,
 } from '../../domain/twoWay';
-import { nameOverrides, supportsTeamOverride, typeChoiceFromForm, PLAYER_TYPE_LABELS } from '../../domain/playerOverrides';
+import {
+    nameOverrides, supportsTeamOverride, typeChoiceFromForm, PLAYER_TYPE_LABELS,
+    hasSeenNameSuffixNotice, markNameSuffixNoticeSeen, movedSuffixesText,
+} from '../../domain/playerOverrides';
 import PlayerOverrideFields from './PlayerOverrideFields';
 // ----------------------------------
 // MARK: - Form Interface
@@ -816,9 +819,19 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
 
     // Create a helper function to handle name changes
     // Resets the player_id if the name is changed manually
+    const [movedSuffixesNotice, setMovedSuffixesNotice] = useState<string | null>(null);
+    const dismissMovedSuffixesNotice = () => {
+        markNameSuffixNoticeSeen();
+        setMovedSuffixesNotice(null);
+    };
+
     const handleNameChange = (newName: string | null) => {
         // A typed "(Pitcher)" or "(TEX)" moves into the overrides menu
-        const { name, player_type_override, team_override } = nameOverrides(newName || "");
+        const parsedName = nameOverrides(newName || "");
+        const { name, player_type_override, team_override } = parsedName;
+        // Long-time users type suffixes: the first time one vanishes, say where it went
+        const movedSuffixes = movedSuffixesText(parsedName);
+        if (movedSuffixes && !hasSeenNameSuffixNotice()) setMovedSuffixesNotice(movedSuffixes);
         setForm(prevForm => {
             return {
                 ...prevForm,
@@ -1398,6 +1411,8 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                 onTeamChange={(team_override) => setForm({ ...form, team_override })}
                                                 playerId={form.player_id || null}
                                                 playerName={form.name}
+                                                movedSuffixesNotice={movedSuffixesNotice}
+                                                onMovedSuffixesNoticeDismiss={dismissMovedSuffixesNotice}
                                             />
 
                                         </FormSection>

@@ -80,3 +80,25 @@ export const nameOverrides = (name: string): { name: string; player_type_overrid
     // Only trim when something came off, so a name being typed keeps its trailing space
     return { name: typeMatch || teamMatch ? plainName.trim() : name, player_type_override, team_override };
 };
+
+// ----------------------------------
+// One-time notice
+// ----------------------------------
+
+const NAME_SUFFIX_NOTICE_KEY = 'customCardBuilder.nameSuffixNoticeSeen';
+
+/** Whether the builder has already explained that a typed suffix moves into Overrides */
+export const hasSeenNameSuffixNotice = (): boolean => {
+    try { return localStorage.getItem(NAME_SUFFIX_NOTICE_KEY) === '1'; } catch { return true; }
+};
+
+export const markNameSuffixNoticeSeen = (): void => {
+    try { localStorage.setItem(NAME_SUFFIX_NOTICE_KEY, '1'); } catch { /* private mode: shows again next visit */ }
+};
+
+/** The suffixes a name gave up, as typed-looking text: '"(Pitcher)" and "(TEX)"'. Null when none. */
+export const movedSuffixesText = ({ player_type_override, team_override }: ReturnType<typeof nameOverrides>): string | null => {
+    const typeLabel = player_type_override === 'PITCHER' || player_type_override === 'HITTER' ? PLAYER_TYPE_LABELS[player_type_override] : null;
+    const moved = [typeLabel, team_override].filter(Boolean).map(suffix => `"(${suffix})"`);
+    return moved.length ? moved.join(' and ') : null;
+};

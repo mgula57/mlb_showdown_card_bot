@@ -9,6 +9,7 @@ import { FaChevronDown } from 'react-icons/fa6';
 import FormDropdown from './FormDropdown';
 import { InfoTooltip } from '../shared/InfoTooltip';
 import { NewBadge } from '../shared/NewBadge';
+import { Coachmark } from '../shared/Coachmark';
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { choiceClass } from '../shared/choiceStyles';
 import { fetchPlayerSeasonClubs, fetchSeasonClubs, type PlayerSeasonClub, type Team } from '../../api/mlbAPI';
@@ -30,12 +31,16 @@ type PlayerOverrideFieldsProps = {
     /** Picked player's id, else the typed name: lists the clubs he played for that season first */
     playerId: string | null;
     playerName: string;
+    /** Suffixes just moved out of the name ('"(Pitcher)"'), shown once as a tip on this menu */
+    movedSuffixesNotice: string | null;
+    onMovedSuffixesNoticeDismiss: () => void;
 };
 
 const AUTO_TEAM = '';
 
 export default function PlayerOverrideFields({
     typeChoice, isTwoWaySetSupported, onTypeChange, season, teamOverride, onTeamChange, playerId, playerName,
+    movedSuffixesNotice, onMovedSuffixesNoticeDismiss,
 }: PlayerOverrideFieldsProps) {
 
     // Shown while closed, so an override never goes unseen. Opens on load when one is set.
@@ -44,8 +49,11 @@ export default function PlayerOverrideFields({
         teamOverride,
     ].filter(Boolean).join(' · ');
     const [isOpen, setIsOpen] = useState(() => !!activeSummary);
+    // The one-time tip holds the menu open so it points at what moved
+    const isPanelOpen = isOpen || !!movedSuffixesNotice;
+    const [toggleElement, setToggleElement] = useState<HTMLButtonElement | null>(null);
     // Clubs only load once the menu is open, so the builder doesn't look them up for every name
-    const lookupSeason = isOpen ? season : null;
+    const lookupSeason = isPanelOpen ? season : null;
 
     // The season's clubs, keyed by season so a slow answer for an old year never applies
     const [seasonClubs, setSeasonClubs] = useState<{ season: string; clubs: Team[] } | null>(null);
@@ -93,20 +101,32 @@ export default function PlayerOverrideFields({
         <div className="col-span-full space-y-3">
             <button
                 type="button"
-                onClick={() => setIsOpen(open => !open)}
-                aria-expanded={isOpen}
+                ref={setToggleElement}
+                onClick={() => setIsOpen(!isPanelOpen)}
+                aria-expanded={isPanelOpen}
                 className="group flex w-full items-center gap-1.5 text-left cursor-pointer"
             >
                 <span className={`${FIELD_LABEL_CLASS} inline-flex items-center gap-1.5 group-hover:text-(--text-secondary)`}>
                     Overrides <NewBadge />
                 </span>
-                {!isOpen && activeSummary && (
+                {!isPanelOpen && activeSummary && (
                     <span title={activeSummary} className="min-w-0 truncate text-[11px] font-semibold text-(--text-secondary)">{activeSummary}</span>
                 )}
-                <FaChevronDown className={`ml-auto shrink-0 text-[10px] text-(--text-tertiary) opacity-60 group-hover:opacity-100 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                <FaChevronDown className={`ml-auto shrink-0 text-[10px] text-(--text-tertiary) opacity-60 group-hover:opacity-100 transition-transform ${isPanelOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            {isOpen && (<>
+            {movedSuffixesNotice && (
+                <Coachmark
+                    anchor={toggleElement}
+                    placement="top"
+                    title="Overrides have a menu now"
+                    onDismiss={() => { setIsOpen(true); onMovedSuffixesNoticeDismiss(); }}
+                >
+                    {movedSuffixesNotice} moved out of the name and into Overrides. Set Type (Hitter, Pitcher, Two-Way) and Team here from now on.
+                </Coachmark>
+            )}
+
+            {isPanelOpen && (<>
                 <div className="space-y-1">
                     <div className={`${FIELD_LABEL_CLASS} inline-flex items-center gap-1.5`}>
                         Type
