@@ -678,6 +678,9 @@ export type StatsPeriod = {
     /** How the card's team is chosen when stats span multiple teams */
     team_selection?: string | null;
 
+    /** One club's part of a single season (ex: "TEX"), picked in the builder's Team override */
+    team_override?: string | null;
+
     /** Summary of the stats period */
     display_text?: string | null;
     disable_display_text_on_card?: boolean | null;

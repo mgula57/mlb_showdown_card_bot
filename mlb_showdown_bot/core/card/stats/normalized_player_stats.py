@@ -401,6 +401,9 @@ class PlayerStatsNormalizer:
         player_type = PlayerStatsNormalizer._mlb_api_determine_player_type(player.primary_position, stats_period)
         player_type_override = stats_period.player_type_override if stats_period else None
         team_gpd = PlayerStatsNormalizer._extract_team_games_played_dict(player, stats_period)
+        team_override = stats_period.team_override if stats_period else None
+        if team_override and team_gpd and team_override.value not in team_gpd:
+            raise ValueError(f"{player.full_name} didn't play for {team_override.value} in {stats_period.year} (played for {', '.join(team_gpd)}). Pick another team or set it back to Auto.")
         normalized_data = {
             # Identity
             'primary_datasource': Datasource.MLB_API,
@@ -556,6 +559,26 @@ class PlayerStatsNormalizer:
         return (split.season, split.split.code if split.split else None, position.get('abbreviation', None))
 
     @staticmethod
+    def _is_excluded_split(split: StatSplit, splits: List[StatSplit], stats_period: Optional[StatsPeriod]) -> bool:
+        """True if a split doesn't count toward the card.
+
+        With a team override (ex: Max Scherzer (TEX)) only that club's rows count: the season total and other
+        clubs' rows are dropped. Stat types with no per-team rows (only a total) are kept as they are.
+        Otherwise a traded season counts its total row, not its per-team rows.
+        """
+        team_override = stats_period.team_override if stats_period else None
+        if team_override and any(s.team for s in splits):
+            return PlayerStatsNormalizer._split_bref_team_id(split) != team_override.value
+        return PlayerStatsNormalizer._is_team_split_with_overall_row(split, splits)
+
+    @staticmethod
+    def _split_bref_team_id(split: StatSplit) -> Optional[str]:
+        """The Baseball Reference team id of a split's club, or None for a total row"""
+        if not (split.team and split.team.abbreviation):
+            return None
+        return PlayerStatsNormalizer._convert_to_bref_team_id(split.team.abbreviation, year=split.season)
+
+    @staticmethod
     def _is_team_split_with_overall_row(split: StatSplit, splits: List[StatSplit]) -> bool:
         """True if this is a per-team split and an overall (team-less) split exists for the same season.
         Mid-season trades produce one row per team plus a total row; the per-team rows should be skipped.
@@ -665,8 +688,8 @@ class PlayerStatsNormalizer:
             # Check for position data
             stats = split.stat
 
-            # IF A SEASON HAS PER-TEAM SPLITS AND AN OVERALL SPLIT (TRADE), TAKE THE OVERALL SPLIT
-            if PlayerStatsNormalizer._is_team_split_with_overall_row(split, fielding_stat_splits):
+            # TRADED SEASON: THE OVERALL SPLIT, OR ONLY THE OVERRIDE TEAM'S SPLIT
+            if PlayerStatsNormalizer._is_excluded_split(split, fielding_stat_splits, stats_period):
                 continue
 
             # SKIP NON-TOTAL SPLITS WHEN A MINOR LEAGUE TOTAL ROW EXISTS
@@ -800,8 +823,8 @@ class PlayerStatsNormalizer:
                     if not (split.split and split.split.code == splits_filter):
                         continue
 
-                # IF A SEASON HAS PER-TEAM SPLITS AND AN OVERALL SPLIT (TRADE), TAKE THE OVERALL SPLIT
-                if PlayerStatsNormalizer._is_team_split_with_overall_row(split, splits):
+                # TRADED SEASON: THE OVERALL SPLIT, OR ONLY THE OVERRIDE TEAM'S SPLIT
+                if PlayerStatsNormalizer._is_excluded_split(split, splits, stats_period):
                     continue
 
                 # SKIP NON-TOTAL SPLITS WHEN A MINOR LEAGUE TOTAL ROW EXISTS
@@ -992,6 +1015,9 @@ class PlayerStatsNormalizer:
         """
         if not team_games_played:
             return None
+        team_override = stats_period.team_override if stats_period else None
+        if team_override and team_override.value in team_games_played:
+            return team_override.value
         team_selection = stats_period.team_selection if stats_period else TeamSelection.GAMES_PLAYED
         match team_selection:
             case TeamSelection.LAST_TEAM:
@@ -1072,6 +1098,7 @@ class PlayerStatsNormalizer:
         stat_name_mapping = PlayerStatsNormalizer._map_mlb_api_stats_to_bref()
         stat_type_mapping = PlayerStatsNormalizer._stat_datatype_dict()
 
+        team_override = stats_period.team_override if stats_period else None
         game_logs: List['GameLog'] = []
         for split in game_log_splits:
             stats = split.stat
@@ -1080,7 +1107,9 @@ class PlayerStatsNormalizer:
             
             game_date = split.date
             game_pk = split.game.get('gamePk', None) if split.game else None
-            team_id = PlayerStatsNormalizer._convert_to_bref_team_id(split.team.abbreviation, year=split.season) if split.team and split.team.abbreviation else None
+            team_id = PlayerStatsNormalizer._split_bref_team_id(split)
+            if team_override and team_id != team_override.value:
+                continue # ANOTHER CLUB'S GAME
             lg_id = split.team.league.abbreviation if split.team and split.team.league else None
             stats_normalized = {}
             for key, value in stats.items():

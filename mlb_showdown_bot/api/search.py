@@ -550,3 +550,26 @@ def search_players():
     finally:
         if _db is not None:
             _db.close_connection()
+
+@search_bp.route('/players/clubs', methods=["GET"])
+def player_season_clubs():
+    """The clubs a player appeared for in one season, for the Custom Card Builder's Team override.
+    Query args: `year` (required), and `player_id` (bref or MLB id) or `name`.
+    Returns {"clubs": [{"team": "NYM", "games": 19}, ...]}, or {"clubs": null} when unknown."""
+
+    year = request.args.get('year', '').strip()
+    if not (year.isdigit() and len(year) == 4):
+        return jsonify({'error': 'year must be a single season'}), 400
+
+    from mlb_showdown_bot.core.database.postgres_db import PostgresDB
+    try:
+        with PostgresDB(is_archive=True) as db:
+            clubs = db.fetch_player_season_clubs(
+                year=int(year),
+                player_id=request.args.get('player_id'),
+                name=request.args.get('name'),
+            )
+    except Exception as e:
+        print(f"Error fetching player clubs: {e}")
+        clubs = None
+    return jsonify({'clubs': clubs})

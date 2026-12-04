@@ -610,8 +610,9 @@ class PostgresDB:
           year: Year input by the user. Showdown archive does not support multi-year.
           bref_id: Unique ID for the player defined by bref.
           team_override: User override for filtering to a specific team. (ex: Max Scherzer (TEX))
-          type_override: User override for specifing player type (ex: Shohei Ohtani (Pitcher)). Only pitcher rows
-            carry it in their ID. A hitter override reads the unsuffixed row, and only if that row is a hitter's.
+          type_override: User override for specifing player type (ex: Shohei Ohtani (Pitcher)). Only a two-way
+            player's pitching row carries it in its ID. Otherwise the override reads the unsuffixed row, and only
+            if that row is the same type (a pitcher's row for a pitcher override, a hitter's for a hitter override).
           split: Split name (if applicable)
 
         Returns:
@@ -635,17 +636,20 @@ class PostgresDB:
         
         if team_override:
             team_override = f"({team_override.value})"
-        type_suffix = f"({type_override.value})" if type_override == PlayerType.PITCHER else None
-        id_components = [str(year), bref_id, team_override, type_suffix, historical_date]
-        concat_str_list = [component for component in id_components if component is not None]
-        player_stats_id: str = "-".join(concat_str_list).lower()
+        # A TWO-WAY PLAYER'S PITCHING ROW IS SUFFIXED. ANY OTHER PITCHER'S ONLY ROW IS UNSUFFIXED, SO FALL BACK TO IT
+        def archive_id(type_suffix: Optional[str]) -> str:
+            id_components = [str(year), bref_id, team_override, type_suffix, historical_date]
+            return "-".join([component for component in id_components if component is not None]).lower()
+        pitcher_row_id = archive_id(f"({PlayerType.PITCHER.value})") if type_override == PlayerType.PITCHER else None
+        candidate_ids = [row_id for row_id in [pitcher_row_id, archive_id(None)] if row_id]
 
-        query = sql.SQL("SELECT * FROM {table} WHERE {column} = %s ORDER BY modified_date DESC;") \
+        query = sql.SQL("SELECT * FROM {table} WHERE {column} IN %s ORDER BY modified_date DESC;") \
                     .format(
                         table=sql.Identifier("player_season_stats"),
                         column=sql.Identifier("id")
                     )
-        query_results_list = self.execute_query(query=query, filter_values=(player_stats_id, ))
+        query_results_list = self.execute_query(query=query, filter_values=(tuple(candidate_ids), ))
+        query_results_list.sort(key=lambda row: candidate_ids.index(row['id']))
         
         if len(query_results_list) == 0:
             return default_return_tuple
@@ -656,10 +660,10 @@ class PostgresDB:
         if len(first_player_archive.stats) == 0:
             return default_return_tuple
 
-        # A PITCHER'S ONLY ROW IS UNSUFFIXED TOO, SO DON'T HAND ITS STATS TO A HITTER REQUEST
-        if type_override == PlayerType.HITTER:
+        # THE UNSUFFIXED ROW IS THE PLAYER'S USUAL TYPE: DON'T HAND A PITCHER'S STATS TO A HITTER REQUEST, OR THE REVERSE
+        if type_override and first_result_dict['id'] != pitcher_row_id:
             row_types = [first_player_archive.player_type, first_player_archive.stats.get('type') or PlayerType.HITTER.value]
-            if any(str(row_type).upper() != PlayerType.HITTER.name for row_type in row_types):
+            if any(str(row_type).upper() != type_override.name for row_type in row_types):
                 return default_return_tuple
         
         end_time = datetime.now()
@@ -790,6 +794,48 @@ class PostgresDB:
                     )
         filters = (tuple(players_stats_ids), )
         return self.execute_query(query=query, filter_values=filters)
+
+    def fetch_player_season_clubs(self, year:int, player_id:Optional[str] = None, name:Optional[str] = None) -> Optional[list[dict]]:
+        """The clubs a player appeared for in one season, in the order he played for them, from the stats archive.
+        Feeds the Custom Card Builder's Team override, so it only reads the whole-season rows.
+
+        Args:
+          year: Season.
+          player_id: Baseball Reference id ("scherma01") or MLB id ("453286"). Used over name when given.
+          name: Player name as typed. Case, accents, periods and a "(Pitcher)" style suffix are ignored.
+
+        Returns:
+          List of {'team': club code, 'games': games played for it}, or None when the player isn't
+          archived for the season or the name matches more than one player.
+        """
+
+        player_id = (player_id or '').strip()
+        normalized_name = re.sub(r'\s*\((hitter|hitting|pitcher|pitching)\)', '', unidecode(name or ''), flags=re.IGNORECASE).lower().replace('.', '').strip()
+        if player_id.isdigit():
+            player_condition, player_value = sql.SQL("mlb_id = %s"), int(player_id)
+        elif player_id:
+            player_condition, player_value = sql.SQL("bref_id = %s"), player_id
+        elif normalized_name:
+            player_condition, player_value = sql.SQL("unaccent(replace(lower(name), '.', '')) = %s"), normalized_name
+        else:
+            return None
+
+        query = sql.SQL("""
+            SELECT bref_id, team_id_list, team_games_played_dict
+            FROM player_season_stats
+            WHERE year = %s AND historical_date IS NULL AND team_override IS NULL AND {player_condition}
+        """).format(player_condition=player_condition)
+        rows = self.execute_query(query=query, filter_values=(year, player_value))
+        if not rows or len({row['bref_id'] for row in rows}) > 1:
+            return None
+
+        # A two-way season has a row per side: merge them, keeping the most games seen for each club
+        club_games: dict[str, int] = {}
+        for row in rows:
+            games_by_club = row['team_games_played_dict'] or {}
+            for club in row['team_id_list'] or games_by_club.keys():
+                club_games[club] = max(club_games.get(club, 0), int(games_by_club.get(club) or 0))
+        return [{'team': club, 'games': games} for club, games in club_games.items()] or None
 
     def fetch_random_player_stats_from_archive(self, year_input:str = None, era:str = None, edition:str = None) -> PlayerArchive:
         """Fetch a random player's stats from the database given certain parameters

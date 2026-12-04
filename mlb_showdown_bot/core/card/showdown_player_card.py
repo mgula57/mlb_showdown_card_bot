@@ -2610,6 +2610,18 @@ class ShowdownPlayerCard(BaseModel):
         self.points: int = self.points_breakdown.total_points
         self.total_points = self.points + self.two_way.points if self.two_way else None
 
+    def role_stats_error(self, player_type: PlayerType) -> Optional[str]:
+        """Why this card can't be the player's `player_type` card (it came out as the other type, or he has no
+        plate appearances / innings for that role), or None when it can. Checks a hitter/pitcher override,
+        which any player can ask for (ex: Bartolo Colon (Hitter)).
+        """
+        stats = self.stats or {}
+        is_pitcher = player_type == PlayerType.PITCHER
+        has_role_stats = float(stats.get('IP', 0) or 0) > 0 if is_pitcher else float(stats.get('PA', 0) or 0) > 0
+        if self.player_type == player_type and has_role_stats:
+            return None
+        return f"{self.name} has no {'pitching' if is_pitcher else 'hitting'} stats for {self.year}"
+
     def attach_two_way_side(self, pitching_side: 'ShowdownPlayerCard') -> None:
         """Make this (hitting) card a two-way card that also carries the player's pitching side.
 
