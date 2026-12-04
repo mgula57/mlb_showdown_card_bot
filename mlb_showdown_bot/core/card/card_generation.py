@@ -415,8 +415,8 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
                 has_stored_stats = bool(bref_stored_stats)
             if not has_stored_stats:
                 expected_source = Datasource.MLB_API
-                with PostgresDB(is_archive=True) as db:
-                    resolved_mlb_id = (db.fetch_mlb_ids_from_bref_ids([baseball_reference_stats.baseball_ref_id]) or {}).get(baseball_reference_stats.baseball_ref_id)
+                # BREF ID -> MLB ID, FALLING BACK TO A NAME SEARCH FOR A PLAYER THE ID MAP DOESN'T HAVE
+                resolved_mlb_id = resolve_mlb_id(build_mlb_api(kwargs), name=baseball_reference_stats.baseball_ref_id, name_original=kwargs.get('name_original'))
                 baseball_reference_stats = None
                 bref_archive_list = None
 
@@ -528,6 +528,9 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
                             )
                         # INJECT INTO NORMALIZED STATS
                         position_stats = [PositionStats.from_fangraphs_fielding_stats(FieldingStats(**pos_stats)) for pos_stats in fielding_stats_list]
+                        # TEAM OVERRIDE: FANGRAPHS IS SEASON-WIDE, SO KEEP ONLY THE CLUB'S POSITIONS AND SHARE OF IT
+                        if stats_period.team_override:
+                            position_stats = normalized_player_stats.club_scoped_defense(position_stats)
                         normalized_player_stats.inject_defensive_stats_list(position_stats_list=position_stats, source=Datasource.FANGRAPHS)
                         has_pulled_fangraphs_defense = len(position_stats) > 0
                     except Exception as e:
@@ -539,7 +542,9 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
                             normalized_player_stats.warnings.append(defense_empty_warning)
 
                 # IF FANGRAPHS FAILS, USE STATCAST DEFENSE IF AVAILABLE
-                if not has_pulled_fangraphs_defense and normalized_player_stats.type == PlayerType.HITTER and stats_period.is_mlb and stats_period.is_during_statcast_era:
+                # (NOT FOR A TEAM OVERRIDE: STATCAST'S OAA IS SEASON-WIDE WITH NO GAMES PER POSITION TO SCALE IT BY)
+                if not has_pulled_fangraphs_defense and normalized_player_stats.type == PlayerType.HITTER and stats_period.is_mlb and stats_period.is_during_statcast_era \
+                        and not stats_period.team_override:
                     statcast_api_client = StatcastAPIClient()
                     oaa_dict = statcast_api_client.fetch_defense_for_player(stats_period=stats_period, mlb_player_id=player_data.id)
                     normalized_player_stats.inject_statcast_oaa(oaa_stats=oaa_dict)

@@ -183,7 +183,7 @@ class TwoWayLayout:
         shows. A "(Pitcher)"/"(Hitter)" tag in its file name says so. An untagged photo shows the player's main
         role, the side that faced more batters (Bartolo Colon's pitching, a position player's hitting; the hitter
         on a tie). Points can't say: a one-inning reliever side can outscore the hitting side."""
-        photo_names = ' '.join(self.hitter._player_photo_files).upper()
+        photo_names = ' '.join(self.hitter._player_photo_names).upper()
         if '(PITCHER)' in photo_names:
             return self.pitcher
         if '(HITTER)' in photo_names:

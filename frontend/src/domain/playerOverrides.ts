@@ -81,6 +81,19 @@ export const nameOverrides = (name: string): { name: string; player_type_overrid
     return { name: typeMatch || teamMatch ? plainName.trim() : name, player_type_override, team_override };
 };
 
+/** A trailing parenthetical, finished or still being typed: " (TEX)", " (TE", " (" */
+const TRAILING_PARENTHETICAL_PATTERN = /\s*\([^)]*\)?\s*$/;
+
+/**
+ * Whether two typed names are the same player, ignoring a suffix still being typed. Typing " (TEX)" after
+ * "Bartolo Colon" (already moved to Pitcher) passes through "Bartolo Colon (", "Bartolo Colon (TE"... and
+ * none of those should clear the overrides the name already gave up.
+ */
+export const isSamePlayerName = (a: string, b: string): boolean => {
+    const base = (name: string) => name.replace(TRAILING_PARENTHETICAL_PATTERN, '').trim().toLowerCase();
+    return base(a).length > 0 && base(a) === base(b);
+};
+
 // ----------------------------------
 // One-time notice
 // ----------------------------------

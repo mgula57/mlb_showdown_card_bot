@@ -78,7 +78,7 @@ import {
 } from '../../domain/twoWay';
 import {
     nameOverrides, supportsTeamOverride, typeChoiceFromForm, PLAYER_TYPE_LABELS,
-    hasSeenNameSuffixNotice, markNameSuffixNoticeSeen, movedSuffixesText,
+    hasSeenNameSuffixNotice, markNameSuffixNoticeSeen, movedSuffixesText, isSamePlayerName,
 } from '../../domain/playerOverrides';
 import PlayerOverrideFields from './PlayerOverrideFields';
 // ----------------------------------
@@ -833,13 +833,16 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         const movedSuffixes = movedSuffixesText(parsedName);
         if (movedSuffixes && !hasSeenNameSuffixNotice()) setMovedSuffixesNotice(movedSuffixes);
         setForm(prevForm => {
+            // Reset player_id and overrides when the player changes. Adding a suffix to the same name keeps them,
+            // so typing " (TEX)" after a moved "(Pitcher)" doesn't drop the Pitcher type
+            const isSamePlayer = isSamePlayerName(name, prevForm.name);
             return {
                 ...prevForm,
                 name,
-                player_id: null, // Reset player_id and overrides when name changes
-                player_type_override,
-                team_override: team_override ?? null,
-                two_way: false,
+                player_id: isSamePlayer ? prevForm.player_id : null,
+                player_type_override: player_type_override ?? (isSamePlayer ? prevForm.player_type_override : undefined),
+                team_override: team_override ?? (isSamePlayer ? prevForm.team_override : null),
+                two_way: isSamePlayer && !player_type_override ? prevForm.two_way : false,
             };
         });
     };

@@ -256,6 +256,26 @@ class NormalizedPlayerStats(BaseModel):
 
         self.defense_datasource = source
 
+    def club_scoped_defense(self, position_stats_list: List['PositionStats']) -> List['PositionStats']:
+        """A team override's (ex: Max Scherzer (TEX)) part of season-wide defense (Fangraphs has no per-club rows).
+        Keeps only the positions he played for the club (`positions`, already club-filtered) at the club's games,
+        and scales the counting metrics (TZR, DRS, OAA, UZR) and innings by the club's share of his games there.
+        """
+        club_positions = self.positions or {}
+        scoped: List[PositionStats] = []
+        for pos_stats in position_stats_list or []:
+            club_pos_stats = club_positions.get(pos_stats.position)
+            if club_pos_stats is None or not pos_stats.g:
+                continue
+            share = min(club_pos_stats.g / pos_stats.g, 1.0)
+            scale = lambda value: None if value is None else value * share
+            scoped.append(pos_stats.model_copy(update={
+                'g': club_pos_stats.g,
+                'innings': scale(pos_stats.innings),
+                'tzr': scale(pos_stats.tzr), 'drs': scale(pos_stats.drs), 'oaa': scale(pos_stats.oaa), 'uzr': scale(pos_stats.uzr),
+            }))
+        return scoped
+
     def inject_statcast_oaa(self, oaa_stats: Dict[str, float]) -> None:
         """Injects statcast Outs Above Average (OAA) defensive stats into existing PositionStats. This is used to merge the two sources of defensive metrics since they often have different coverage."""
         if not oaa_stats or len(oaa_stats) == 0:
@@ -1046,8 +1066,13 @@ class PlayerStatsNormalizer:
     def _convert_to_bref_team_id(team_id: str, year: Optional[str | int] = None) -> str:
         """Converts an MLB API team abbreviation to its Baseball Reference team id, delegating to
         Team.map_from_mlb_api_team so defunct franchises (e.g. 1953-65 Milwaukee) resolve
-        correctly when the stat split's `year` is passed."""
-        return ShowdownTeam.map_from_mlb_api_team(team_id, year=year).value
+        correctly when the stat split's `year` is passed. With a year, the code is the one the club used
+        that season (1998 Tampa Bay is TBD, not TBR), like Baseball Reference and the Team override menu."""
+        team = ShowdownTeam.map_from_mlb_api_team(team_id, year=year)
+        try:
+            return team.for_year(int(year)).value
+        except (TypeError, ValueError):
+            return team.value
 
     @staticmethod
     def _extract_league_id(mlb_player: MLBStatsApi_Player, stats_period: StatsPeriod) -> Optional[str]:
@@ -1433,18 +1458,32 @@ class PlayerStatsNormalizer:
         if not pitching_stat_splits or len(pitching_stat_splits) == 0:
             return None
         
+        starter_splits = [split for split in pitching_stat_splits if split.split and split.split.code == 'sp' and split.stat]
+
+        # TEAM OVERRIDE: ONLY THE CLUB'S STARTS. WITH NO PER-TEAM ROWS, A TRADED PITCHER'S SEASON-WIDE RATIO WOULD MIX IN
+        # THE OTHER CLUB'S STARTS, SO LEAVE IT OUT AND LET THE CARD ESTIMATE IP/GS FROM THE CLUB'S OWN IP, G AND GS
+        if stats_period and stats_period.team_override:
+            if not any(split.team for split in starter_splits):
+                team_games_played = PlayerStatsNormalizer._extract_team_games_played_dict(mlb_player, stats_period) or {}
+                return None if len(team_games_played) > 1 else PlayerStatsNormalizer._ip_per_gs(starter_splits)
+            starter_splits = [split for split in starter_splits if not PlayerStatsNormalizer._is_excluded_split(split, starter_splits, stats_period)]
+
+        return PlayerStatsNormalizer._ip_per_gs(starter_splits)
+
+    @staticmethod
+    def _ip_per_gs(starter_splits: List[StatSplit]) -> Optional[float]:
+        """Innings per start across 'sp' stat splits, or None with no starts"""
         total_ip_list = []
         total_gs = 0
-        for split in pitching_stat_splits:
-            if split.split and split.split.code == 'sp' and split.stat:
-                games_started = split.stat.get('gamesStarted', 0)
-                innings_pitched_str = split.stat.get('inningsPitched', '0')
-                try:
-                    ip_float = float(innings_pitched_str)
-                except:
-                    ip_float = 0.0
-                total_gs += games_started
-                total_ip_list.append(ip_float)
+        for split in starter_splits:
+            games_started = split.stat.get('gamesStarted', 0)
+            innings_pitched_str = split.stat.get('inningsPitched', '0')
+            try:
+                ip_float = float(innings_pitched_str)
+            except:
+                ip_float = 0.0
+            total_gs += games_started
+            total_ip_list.append(ip_float)
         total_ip = total_innings_pitched(total_ip_list)
         if total_gs > 0:
             return round(total_ip / total_gs, 1) # Rounded to 1 to match bref
