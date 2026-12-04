@@ -233,7 +233,8 @@ class TwoWayCardGenerator:
             image_libraries=self.image_libraries,
             client=self.client,
             name=f"{base_name} {self.SIDE_NAME_SUFFIXES[player_type]}",
-            # A SIDE THE ARCHIVE DOESN'T HAVE (EX: COLON'S HITTING) COMES FROM THE MLB API, NOT A BREF SCRAPE
+            # A SIDE THE ARCHIVE DOESN'T HAVE (EX: COLON'S HITTING) COMES FROM THE MLB API, NOT A BREF SCRAPE.
+            # THE SIDE'S TYPE OVERRIDE ALREADY ASKS FOR THIS; IT'S EXPLICIT SO THE TWO-WAY BUILD NEVER DEPENDS ON IT
             avoid_bref_scrape=True,
             **side_inputs,
         )
@@ -342,7 +343,7 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
 
         # THE TWO-WAY REQUEST FLAG ISN'T A CARD INPUT: THE CARD'S OWN `two_way` FIELD HOLDS THE PITCHING SIDE
         kwargs.pop('two_way', None)
-        # SET BY TwoWayCardGenerator: A SEASON BREF WOULD HAVE TO SCRAPE COMES FROM THE MLB API INSTEAD
+        # A SEASON BREF WOULD HAVE TO SCRAPE COMES FROM THE MLB API INSTEAD (SET BY TwoWayCardGenerator; TYPE OVERRIDES TOO, BELOW)
         avoid_bref_scrape = bool(kwargs.pop('avoid_bref_scrape', False))
 
         # RAISE ERROR IF YEAR IS NOT PROVIDED BY USER OR SHUFFLE
@@ -395,19 +396,29 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
             if resolved_mlb_id:
                 expected_source = Datasource.MLB_API
 
-        # SKIP A LIVE BREF SCRAPE WHEN ASKED (BREF RATE LIMITS): A CACHED OR ARCHIVED SEASON STAYS ON BREF,
-        # ANY OTHER SEASON IS PULLED FROM THE MLB API. SPLITS AND MULTI-YEAR PERIODS ONLY WORK ON BREF.
+        # SKIP A LIVE BREF SCRAPE (BREF RATE LIMITS) FOR TWO-WAY SIDES AND HITTER/PITCHER OVERRIDES: SEASONS THE
+        # CACHE OR ARCHIVE HAS STAY ON BREF, ANYTHING ELSE IS PULLED FROM THE MLB API. SPLITS ONLY WORK ON BREF.
+        avoid_bref_scrape = avoid_bref_scrape or stats_period.player_type_override is not None
         baseball_reference_stats: Optional[BaseballReferenceScraper] = None
         bref_stored_stats: Optional[dict] = None
-        if avoid_bref_scrape and expected_source == Datasource.BREF \
-                and not stats_period.is_multi_year and stats_period.type != StatsPeriodType.SPLIT:
+        bref_archive_list: Optional[list[PlayerArchive]] = None
+        if avoid_bref_scrape and expected_source == Datasource.BREF and stats_period.type != StatsPeriodType.SPLIT:
             baseball_reference_stats = BaseballReferenceScraper(stats_period=stats_period, **kwargs)
-            bref_stored_stats = baseball_reference_stats.fetch_stored_player_stats()
-            if not bref_stored_stats:
+            if stats_period.is_multi_year:
+                # EVERY SEASON IN THE PERIOD HAS TO BE ARCHIVED (A CAREER: ANY), OR THE MISSING ONES WOULD BE SCRAPED
+                bref_archive_list = [] if baseball_reference_stats.ignore_archive else baseball_reference_stats.fetch_archived_seasons()
+                archived_years = {archive.year for archive in bref_archive_list}
+                has_stored_stats = len(archived_years) > 0 if stats_period.is_full_career \
+                                    else set(stats_period.year_list or []).issubset(archived_years)
+            else:
+                bref_stored_stats = baseball_reference_stats.fetch_stored_player_stats()
+                has_stored_stats = bool(bref_stored_stats)
+            if not has_stored_stats:
                 expected_source = Datasource.MLB_API
                 with PostgresDB(is_archive=True) as db:
                     resolved_mlb_id = (db.fetch_mlb_ids_from_bref_ids([baseball_reference_stats.baseball_ref_id]) or {}).get(baseball_reference_stats.baseball_ref_id)
                 baseball_reference_stats = None
+                bref_archive_list = None
 
         # CHECK FOR YEAR IN THE FUTURE AND WBC
         edition_raw = kwargs.get('edition', None)
@@ -481,6 +492,10 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
                 normalized_player_stats = PlayerStatsNormalizer.from_mlb_api(player=player_data, stats_period=stats_period)
 
                 if normalized_player_stats is None or normalized_player_stats.PA is None or normalized_player_stats.PA == 0:
+                    # A HITTER/PITCHER OVERRIDE FOR A ROLE HE NEVER PLAYED (EX: MIKE TROUT (PITCHER)) GETS THE SAME MESSAGE AS ON BREF
+                    if stats_period.player_type_override:
+                        role = 'pitching' if stats_period.player_type_override == PlayerType.PITCHER else 'hitting'
+                        raise Exception(f"{player_data.full_name} has no {role} stats for {kwargs.get('year', '')}. Set Type back to Auto, or pick the other type.")
                     raise Exception(f"No stats found for player and year combination.")
 
                 # MLB API DOES NOT HAVE REQUIRED DEFENSIVE METRICS
@@ -564,11 +579,8 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
 
                 # FOR MULTI-YEAR CARDS, FIRST CHECK ARCHIVE DB
                 if baseball_reference_stats.stats_period.is_multi_year and not baseball_reference_stats.ignore_archive:
-                    with PostgresDB(is_archive=True) as db:
-                        player_archive_list: list[PlayerArchive] = db.fetch_all_player_year_stats_from_archive(
-                            bref_id=baseball_reference_stats.baseball_ref_id,
-                            type_override=baseball_reference_stats.player_type_override
-                        ) or []
+                    player_archive_list: list[PlayerArchive] = bref_archive_list if bref_archive_list is not None \
+                                                                else baseball_reference_stats.fetch_archived_seasons()
 
                     # FILTER TO YEARS IN STATS PERIOD
                     # STATS JSON ONLY HOLDS THE FINAL TEAM + SEASON TOTAL G, SO CARRY OVER THE ROW'S PER-TEAM GAMES FOR TEAM SELECTION

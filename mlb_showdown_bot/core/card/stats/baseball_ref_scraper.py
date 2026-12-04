@@ -24,7 +24,7 @@ from typing import Optional
 # INTERNAL
 from ...shared.team import Team
 from ...shared.player_position import PlayerType
-from ...database.postgres_db import PostgresDB
+from ...database.postgres_db import PostgresDB, PlayerArchive
 from .accolade import Accolade
 from .stats_period import StatsPeriod, StatsPeriodType
 from ..utils.shared_functions import convert_to_numeric, fill_empty_stat_categories, weighted_ip_per_start
@@ -188,6 +188,11 @@ class BaseballReferenceScraper(BaseModel):
                 return archive_stats
 
         return None
+
+    def fetch_archived_seasons(self) -> list[PlayerArchive]:
+        """Every archived season of the player's type (or type override), for multi-year periods."""
+        with PostgresDB(is_archive=True) as postgres_db:
+            return postgres_db.fetch_all_player_year_stats_from_archive(bref_id=self.baseball_ref_id, type_override=self.player_type_override) or []
 
     def fetch_player_stats_from_archive(self) -> dict:
         """Fetch player data from the archive."""
