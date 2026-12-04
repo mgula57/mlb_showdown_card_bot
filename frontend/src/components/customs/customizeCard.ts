@@ -33,7 +33,8 @@ export const formInputsFromCard = (card: ShowdownBotCard): Partial<CustomCardFor
     const inputs: Partial<CustomCardFormState> = {
         name: card.name,
         player_id: (isMlbApiYear && card.mlb_id ? String(card.mlb_id) : card.bref_id) || null,
-        player_type_override: card.player_type_override?.toUpperCase(),
+        player_type_override: card.two_way ? undefined : card.player_type_override?.toUpperCase(),
+        team_override: period?.team_override ?? undefined,
         two_way: card.two_way ? true : undefined,
         year,
         stats_period_type: statsPeriodType,

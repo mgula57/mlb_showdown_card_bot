@@ -74,10 +74,13 @@ import { PinstripeBackdrop } from '../shared/PinstripeBackdrop';
 import { smoothScrollBehavior } from '../../hooks/usePrefersReducedMotion';
 import { track } from '../../analytics/track';
 import {
-    supportsTwoWay, twoWayExcludedParallels, versionFormFields, versionFromForm,
-    PLAYER_VERSION_LABELS, TWO_WAY_IMAGE_SOURCES, TWO_WAY_SETS_LABEL, type PlayerVersion,
+    supportsTwoWay, twoWayExcludedParallels, TWO_WAY_IMAGE_SOURCES,
 } from '../../domain/twoWay';
-import { choiceClass } from '../shared/choiceStyles';
+import {
+    nameOverrides, supportsTeamOverride, typeChoiceFromForm, PLAYER_TYPE_LABELS,
+    hasSeenNameSuffixNotice, markNameSuffixNoticeSeen, movedSuffixesText, isSamePlayerName,
+} from '../../domain/playerOverrides';
+import PlayerOverrideFields from './PlayerOverrideFields';
 // ----------------------------------
 // MARK: - Form Interface
 // ----------------------------------
@@ -87,7 +90,8 @@ export interface CustomCardFormState {
     // Name and Year
     name: string; // ex: "Mike Trout"
     player_id?: string | null; // ex: "troutmi01"
-    player_type_override?: string; // ex: "Hitter" or "Pitcher"
+    player_type_override?: string; // ex: "HITTER" or "PITCHER". Any player, not only two-way players
+    team_override?: string | null; // ex: "TEX". One club's part of a single season (see supportsTeamOverride)
     year: string; // ex: "2023"
     stats_period_type: string; // e.g. "REGULAR"
     start_date?: string | null; // e.g. "2023-05-01"
@@ -95,7 +99,7 @@ export interface CustomCardFormState {
     split?: string | null; // e.g. "First Half". For POST periods, the postseason round code (e.g. "W")
     league: string; // e.g. "MLB" or "MILB"
     team_selection?: string; // e.g. "GAMES_PLAYED". Only applies to multi-year stats periods (CAREER, ranges, combos)
-    two_way?: boolean; // Builds one card with both the hitting and pitching sides (two-way players only)
+    two_way?: boolean; // Builds one card with both the hitting and pitching sides (any player with both)
 
     // Set
     expansion: string; // e.g. "BS"
@@ -139,6 +143,7 @@ export const FORM_DEFAULTS: CustomCardFormState = {
     name: "", 
     player_id: null,
     player_type_override: undefined,
+    team_override: null,
     year: "", 
     stats_period_type: "REGULAR", 
     start_date: null, 
@@ -182,7 +187,7 @@ type FormSectionName = 'Player' | 'Set' | 'Image' | 'Chart';
 
 /** The form fields each section's reset button restores to `FORM_DEFAULTS` */
 const FORM_SECTION_FIELDS: Record<FormSectionName, (keyof CustomCardFormState)[]> = {
-    Player: ['name', 'player_id', 'player_type_override', 'year', 'stats_period_type', 'start_date', 'end_date', 'split', 'league', 'team_selection', 'two_way'],
+    Player: ['name', 'player_id', 'player_type_override', 'team_override', 'year', 'stats_period_type', 'start_date', 'end_date', 'split', 'league', 'team_selection', 'two_way'],
     Set: ['expansion', 'set_number', 'edition', 'add_one_to_set_year', 'set_year', 'show_year_text', 'disable_display_text_on_card'],
     Image: [
         'image_source', 'image_parallel', 'image_parallel_coloring', 'image_coloring', 'image_glow_multiplier', 'image_url', 'image_upload',
@@ -190,6 +195,10 @@ const FORM_SECTION_FIELDS: Record<FormSectionName, (keyof CustomCardFormState)[]
     ],
     Chart: ['chart_version', 'era', 'is_variable_speed_00_01', 'stat_normalizer'],
 };
+
+/** Only the fields that have a value, so spreading them never clears others */
+const definedFields = <T extends object>(fields: T): Partial<T> =>
+    Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
 /** Whether a year string spans multiple seasons (CAREER, ranges like "2000-2004", or combos like "2006+2014") */
 const isMultiYearInput = (year: string): boolean => {
@@ -226,7 +235,9 @@ const loadFormSettings = (): CustomCardFormState => {
             if (regress_small_sample_to_replacement && !parsedSettings.stat_normalizer) parsedSettings.stat_normalizer = 'REPLACEMENT_LEVEL';
             // Merge with defaults to ensure all required fields exist. Set Year stays out: this storage
             // is shared with the standalone builder, which has no field to clear it.
-            return { ...FORM_DEFAULTS, ...parsedSettings, set_year: null };
+            // Names saved before the overrides menu can still carry a "(Pitcher)"/"(TEX)" suffix
+            const { name, ...suffixOverrides } = nameOverrides(parsedSettings.name ?? '');
+            return { ...FORM_DEFAULTS, ...parsedSettings, ...definedFields(suffixOverrides), name, set_year: null };
         }
     } catch (error) {
         console.warn('Failed to load form settings:', error);
@@ -317,8 +328,9 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
     )
     const isMultiYear = isMultiYearInput(form.year);
 
-    // Two-way: offered for players the search returns as both a hitter and a pitcher. A search pick
-    // says so directly; a hand-typed name is looked up (debounced), keyed so a stale answer never applies.
+    // Type: any player can be built as a hitter, pitcher or two-way card. Players the search knows as
+    // two-way (both a hitter and a pitcher that season) default to Two-Way: a search pick says so
+    // directly; a hand-typed name is looked up (debounced), keyed so a stale answer never applies.
     const typedPlayerKey = form.player_type_override || form.two_way ? null : `${form.name.trim().toLowerCase()}|${form.year.trim()}`;
     const [typedTwoWayLookup, setTypedTwoWayLookup] = useState<{ key: string; isTwoWay: boolean } | null>(null);
     useEffect(() => {
@@ -327,17 +339,20 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         const timer = setTimeout(() => {
             fetchIsTwoWayPlayer(form.name, form.year, controller.signal)
                 .then(isTwoWay => setTypedTwoWayLookup({ key: typedPlayerKey, isTwoWay }))
-                .catch(() => { /* aborted or offline: no Version choice */ });
+                .catch(() => { /* aborted or offline: stays Auto */ });
         }, 600);
         return () => { clearTimeout(timer); controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [typedPlayerKey]);
     const isTypedTwoWayPlayer = !!typedPlayerKey && typedTwoWayLookup?.key === typedPlayerKey && typedTwoWayLookup.isTwoWay;
-    const isTwoWayPlayer = !!form.player_type_override || !!form.two_way || isTypedTwoWayPlayer;
     const isTwoWaySetSupported = supportsTwoWay(effectiveShowdownSet);
-    // A two-way player typed by hand with no version picked defaults to Two-Way
-    const playerVersion = versionFromForm(form) ?? (isTypedTwoWayPlayer && isTwoWaySetSupported ? 'TWO_WAY' : null);
-    const isTwoWayBuild = playerVersion === 'TWO_WAY' && isTwoWaySetSupported;
+    // Auto on a known two-way player means Two-Way
+    const formTypeChoice = typeChoiceFromForm(form);
+    const playerTypeChoice = formTypeChoice === 'AUTO' && isTypedTwoWayPlayer && isTwoWaySetSupported ? 'TWO_WAY' : formTypeChoice;
+    const isTwoWayBuild = playerTypeChoice === 'TWO_WAY' && isTwoWaySetSupported;
+    // Team: only sent while the stats period can use it
+    const isTeamOverrideSupported = supportsTeamOverride(form);
+    const teamOverride = isTeamOverrideSupported ? form.team_override || null : null;
     const excludedParallels = isTwoWayBuild ? twoWayExcludedParallels(effectiveShowdownSet) : [];
 
     const [imageUploadPreview, setImageUploadPreview] = useState<string | null>(null);
@@ -465,7 +480,8 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
             case 'player':
                 if (form.name) summaries.push({ label: 'Name', value: form.name });
                 if (form.year) summaries.push({ label: 'Year', value: form.year });
-                if (isTwoWayBuild) summaries.push({ value: 'Two-Way' });
+                if (playerTypeChoice !== 'AUTO') summaries.push({ label: 'Type', value: PLAYER_TYPE_LABELS[playerTypeChoice] });
+                if (teamOverride) summaries.push({ label: 'Team', value: teamOverride });
                 if (form.stats_period_type !== FORM_DEFAULTS.stats_period_type) {
                     summaries.push(optionSummaryItem(statsPeriodOptions, form.stats_period_type));
                 }
@@ -544,6 +560,13 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
             // Prepare payload based on image source
             let finalPayload = { ...card_payload };
             finalPayload.two_way = !!card_payload.two_way && isTwoWaySetSupported;
+            // Two-way builds each side with its own type; a team override only fits a single-season period
+            if (finalPayload.two_way || !finalPayload.player_type_override) delete finalPayload.player_type_override;
+            if (card_payload.team_override && supportsTeamOverride(card_payload)) {
+                finalPayload.team_override = card_payload.team_override;
+            } else {
+                delete finalPayload.team_override;
+            }
 
             // Team selection only applies to multi-year stats periods. For single-year cards the
             // dropdown is hidden, so default to the player's last team (and force it, so a stale
@@ -712,7 +735,8 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
             ...form,
             name: '((RANDOM))',
             player_id: null, // Reset player_id when shuffled
-            player_type_override: undefined, // Reset player_type_override when shuffled
+            player_type_override: undefined, // Reset overrides when shuffled
+            team_override: null,
             two_way: false,
         };
 
@@ -795,14 +819,30 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
 
     // Create a helper function to handle name changes
     // Resets the player_id if the name is changed manually
+    const [movedSuffixesNotice, setMovedSuffixesNotice] = useState<string | null>(null);
+    const dismissMovedSuffixesNotice = () => {
+        markNameSuffixNoticeSeen();
+        setMovedSuffixesNotice(null);
+    };
+
     const handleNameChange = (newName: string | null) => {
+        // A typed "(Pitcher)" or "(TEX)" moves into the overrides menu
+        const parsedName = nameOverrides(newName || "");
+        const { name, player_type_override, team_override } = parsedName;
+        // Long-time users type suffixes: the first time one vanishes, say where it went
+        const movedSuffixes = movedSuffixesText(parsedName);
+        if (movedSuffixes && !hasSeenNameSuffixNotice()) setMovedSuffixesNotice(movedSuffixes);
         setForm(prevForm => {
+            // Reset player_id and overrides when the player changes. Adding a suffix to the same name keeps them,
+            // so typing " (TEX)" after a moved "(Pitcher)" doesn't drop the Pitcher type
+            const isSamePlayer = isSamePlayerName(name, prevForm.name);
             return {
                 ...prevForm,
-                name: newName || "",
-                player_id: null, // Reset player_id when name changes
-                player_type_override: undefined, // Reset player_type_override when name changes
-                two_way: false,
+                name,
+                player_id: isSamePlayer ? prevForm.player_id : null,
+                player_type_override: player_type_override ?? (isSamePlayer ? prevForm.player_type_override : undefined),
+                team_override: team_override ?? (isSamePlayer ? prevForm.team_override : null),
+                two_way: isSamePlayer && !player_type_override ? prevForm.two_way : false,
             };
         });
     };
@@ -1253,6 +1293,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                     year: selection.year,
                                                     player_id: selection.player_id,
                                                     player_type_override: selection.player_type_override,
+                                                    team_override: null,
                                                     two_way: !!selection.two_way,
                                                 })}
                                                 offerTwoWay
@@ -1317,37 +1358,10 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                 label="Year*"
                                                 value={form.year}
                                                 className='col-span-full'
-                                                onChange={(value) => setForm({ ...form, year: value || '' })}
+                                                // A club from one season may not exist in another
+                                                onChange={(value) => setForm({ ...form, year: value || '', team_override: null })}
                                                 isClearable={true}
                                             />
-
-                                            {/* Two-way players: which card to build (also picked on the search row) */}
-                                            {isTwoWayPlayer && (
-                                                <div className="col-span-full space-y-1">
-                                                    <div className={`${FIELD_LABEL_CLASS} inline-flex items-center gap-1.5`}>
-                                                        Version <NewBadge />
-                                                        <InfoTooltip text="Two-Way builds one card with both the player's hitting and pitching sides. Points are the two sides added together." />
-                                                    </div>
-                                                    <div className="flex gap-1" role="group" aria-label="Card version">
-                                                        {(['TWO_WAY', 'HITTER', 'PITCHER'] as PlayerVersion[]).map(version => {
-                                                            const isUnavailable = version === 'TWO_WAY' && !isTwoWaySetSupported;
-                                                            return (
-                                                                <button
-                                                                    key={version}
-                                                                    type="button"
-                                                                    disabled={isUnavailable}
-                                                                    title={isUnavailable ? `Two-way cards are available for the ${TWO_WAY_SETS_LABEL} sets` : undefined}
-                                                                    aria-pressed={playerVersion === version}
-                                                                    onClick={() => setForm({ ...form, ...versionFormFields(form.name, version) })}
-                                                                    className={choiceClass(playerVersion === version, 'sm', 'flex-1')}
-                                                                >
-                                                                    {PLAYER_VERSION_LABELS[version]}
-                                                                </button>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                </div>
-                                            )}
 
                                             {isMultiYear && (
                                                 <FormDropdown
@@ -1390,6 +1404,19 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                             />
 
                                             {renderStatsPeriodInputs()}
+
+                                            <PlayerOverrideFields
+                                                typeChoice={playerTypeChoice}
+                                                isTwoWaySetSupported={isTwoWaySetSupported}
+                                                onTypeChange={(fields) => setForm({ ...form, ...fields })}
+                                                season={isTeamOverrideSupported ? form.year.trim() : null}
+                                                teamOverride={teamOverride}
+                                                onTeamChange={(team_override) => setForm({ ...form, team_override })}
+                                                playerId={form.player_id || null}
+                                                playerName={form.name}
+                                                movedSuffixesNotice={movedSuffixesNotice}
+                                                onMovedSuffixesNoticeDismiss={dismissMovedSuffixesNotice}
+                                            />
 
                                         </FormSection>
 

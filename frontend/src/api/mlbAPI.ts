@@ -37,6 +37,50 @@ export const fetchSplits = async (season: string): Promise<SituationCode[]> => {
     return splits;
 };
 
+// Season Clubs Cache (browser memory, lives for the page session)
+const _seasonClubsCache = new Map<string, Team[]>();
+
+/** A season's MLB clubs, each with the Baseball Reference code it used that year (`bref_team_id`),
+ *  which is what a card's team override takes. */
+export const fetchSeasonClubs = async (season: string): Promise<Team[]> => {
+    const cached = _seasonClubsCache.get(season);
+    if (cached) return cached;
+
+    const response = await fetch(`${API_BASE}/seasons/${encodeURIComponent(season)}/teams?sport_id=1`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch clubs for season ${season}: ${response.statusText}`);
+    }
+    const data = await response.json();
+    const clubs = (data.teams as Team[]).filter(team => !!team.bref_team_id);
+    _seasonClubsCache.set(season, clubs);
+    return clubs;
+};
+
+/** A club a player appeared for in one season, from the stats archive */
+export type PlayerSeasonClub = { team: string; games: number };
+
+const _playerSeasonClubsCache = new Map<string, PlayerSeasonClub[] | null>();
+
+/** The clubs a player appeared for in one season, in the order he played for them. Looks him up by
+ *  `playerId` (Baseball Reference or MLB id) when known, otherwise by name. Null when the archive
+ *  doesn't have him that season or the name matches more than one player. */
+export const fetchPlayerSeasonClubs = async (
+    { season, playerId, name }: { season: string; playerId?: string | null; name: string },
+    signal?: AbortSignal,
+): Promise<PlayerSeasonClub[] | null> => {
+    const params = new URLSearchParams({ year: season, ...(playerId ? { player_id: playerId } : { name: name.trim() }) });
+    const key = params.toString().toLowerCase();
+    if (_playerSeasonClubsCache.has(key)) return _playerSeasonClubsCache.get(key)!;
+
+    const response = await fetch(`${API_BASE}/players/clubs?${params}`, { signal });
+    if (!response.ok) {
+        throw new Error(`Failed to fetch clubs for player in ${season}: ${response.statusText}`);
+    }
+    const clubs = ((await response.json()).clubs ?? null) as PlayerSeasonClub[] | null;
+    _playerSeasonClubsCache.set(key, clubs);
+    return clubs;
+};
+
 export const fetchSeasons = async (): Promise<Season[]> => {
     const response = await fetch(`${API_BASE}/seasons/list`);
     if (!response.ok) {
@@ -526,6 +570,9 @@ export interface Team {
 
     primary_color?: string;
     secondary_color?: string;
+
+    /** Baseball Reference code the club used that season (1998 Tampa Bay is TBD). Only on `/seasons/<id>/teams` */
+    bref_team_id?: string | null;
 }
 
 export interface Record {
