@@ -5,7 +5,7 @@ import { cardSecondaryStyle, getContrastTextColor } from "../../functions/colors
 import { formatYear } from "../../functions/formatters";
 import { FaCaretDown, FaCaretUp, FaHatWizard, FaMinus, FaWandMagicSparkles } from "react-icons/fa6";
 import { SetBadge } from '../shared/SetBadge';
-import { defenseAtPosition } from "../shared/DefenseUtils";
+import { defenseAtPosition, fieldingAtPosition } from "../shared/DefenseUtils";
 import CardIcon from "./card_elements/CardIcon";
 import AdvantageBadge from "./card_elements/AdvantageBadge";
 import ChartVersionBadge from "./card_elements/ChartVersionBadge";
@@ -159,7 +159,8 @@ function getDefenseDisplay(card: ShowdownBotCardCompact | null | undefined, fiel
     if (card.is_pitcher) return `IP ${liveIp ?? card.ip ?? 0}`;
     if (fieldPosition === 'DH') return 'DH';
 
-    const defAtPos = defenseAtPosition(card.positions_and_defense, fieldPosition || '');
+    // Out of position (any hitter can play first) reads as the penalty: "1B-1"
+    const defAtPos = fieldingAtPosition(card.positions_and_defense, fieldPosition || '');
     if (defAtPos !== null) return `${fieldPosition}${defAtPos >= 0 ? '+' : ''}${defAtPos}`;
     return defenseAtPosition(card.positions_and_defense, fieldPosition || '') || card.positions_and_defense_string || 'N/A';
 }

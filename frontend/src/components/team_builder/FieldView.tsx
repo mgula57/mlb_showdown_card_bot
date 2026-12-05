@@ -4,7 +4,7 @@ import { ROTATION_ROLES } from '../../api/userTeams';
 import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { CardItemCompactFromCardDatabaseRecord, type CardItemStatBadge } from '../cards/CardItemCompact';
 import { FaPlus, FaPencil, FaArrowsUpDownLeftRight } from 'react-icons/fa6';
-import { defenseAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
+import { fieldingAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
 import { orderedBullpen, twoWayPtsMultipliers } from '../../domain/roster';
 import { rosterSlotCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
@@ -131,7 +131,7 @@ function sumGroupDefense(positions: readonly string[], slotByPosition: Record<st
     for (const pos of positions) {
         const slot = slotByPosition[pos];
         const card = slot ? cardMap[slot.card_id] : null;
-        const val = defenseAtPosition(card?.positions_and_defense, pos) || 0;
+        const val = fieldingAtPosition(card?.positions_and_defense, pos) || 0;
         total += val;
     }
     return total;
@@ -183,7 +183,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     // Catcher Arm
     const cSlot = slotByPosition['C'];
     const cCard = cSlot ? cardMap[cSlot.card_id] : null;
-    const armC = defenseAtPosition(cCard?.positions_and_defense, 'C');
+    const armC = fieldingAtPosition(cCard?.positions_and_defense, 'C');
     const colorArmC = armC ? (armC > 7 ? 'text-(--green)' : armC > 3 ? 'text-(--warning)' : 'text-(--red)') : 'text-primary';
 
     const pts = (cardId: string) => cardMap[cardId]?.points ?? 0;

@@ -1,8 +1,9 @@
 /**
  * @fileoverview The Manager panel: a live game's club moves, in a `RightPanel` so the board stays
- * in view. Autopilot, how the pitcher is holding up and what's queued sit on top; under them, tabs
- * for a pitching change (a reliever) and a pinch hitter (a bench player and the batter he hits for).
- * Picking queues the move; it takes effect at the next point it can (see
+ * in view. Autopilot, how the pitcher is holding up, what's queued and what the other club has
+ * announced sit on top; under them, tabs for a pitching change (a reliever), a pinch hitter (a bench
+ * player and the batter he hits for), and while at bat a pinch runner and a steal, and a defensive
+ * change. Picking queues the move; it takes effect at the next point it can (see
  * `core/simulation/live_game.py`).
  */
 import { useState } from "react";
@@ -10,21 +11,31 @@ import { FaRobot } from "react-icons/fa6";
 
 import type { LiveAction, LiveSide, LiveSideState } from "../../../api/liveGame";
 import type { ShowdownBotCardAPIResponse } from "../../../api/showdownBotCard";
-import { CardItemFromCard, CardItemSkeleton } from "../../cards/CardItem";
 import { choiceClass } from "../../shared/choiceStyles";
 import { EmptyState } from "../../shared/EmptyState";
 import { CAPS_LABEL_CLASS } from "../../shared/fieldStyles";
 import { RightPanel } from "../../shared/RightPanel";
 import { Tabs } from "../../shared/Tabs";
-import { describeQueued } from "./liveGameState";
+import { BACKUP_INNING, backupNote, currentDefense, describeQueued } from "./liveGameState";
+import { DefenseEditor, PlayerList } from "./LiveLineupCalls";
 import { StealPicker } from "./LiveRunnerCalls";
 import type { SubPickerMode } from "./LiveTurnControls";
 
-const MODE_TABS: { id: SubPickerMode; label: string }[] = [
-    { id: "pitcher", label: "Pitching change" },
+const MODE_TABS: { id: SubPickerMode; label: string; shortLabel?: string; isAtBatOnly?: boolean }[] = [
+    { id: "pitcher", label: "Pitching change", shortLabel: "Pitcher" },
     { id: "pinch", label: "Pinch hit" },
-    { id: "steal", label: "Steal" },
+    { id: "run", label: "Pinch run", isAtBatOnly: true },
+    { id: "steal", label: "Steal", isAtBatOnly: true },
+    { id: "defense", label: "Defense" },
 ];
+
+const SUBTITLE: Record<SubPickerMode, string> = {
+    pitcher: "",
+    pinch: "He bats when that spot comes up.",
+    run: "He goes in before the next pitch.",
+    steal: "Runners go on the next pitch.",
+    defense: "Goes in when you next take the field or change pitchers.",
+};
 
 type Props = {
     /** Null keeps the panel closed. */
@@ -32,6 +43,8 @@ type Props = {
     onModeChange: (mode: SubPickerMode) => void;
     side: LiveSide;
     mine: LiveSideState;
+    /** The other club, for the moves it has announced. */
+    theirs: LiveSideState;
     names: Record<string, string>;
     cardMap: Record<string, ShowdownBotCardAPIResponse>;
     /** This club is in the field, so its pitcher's fatigue is worth a note. */
@@ -50,33 +63,52 @@ function defaultTarget(mine: LiveSideState): string | undefined {
     return mine.lineup_ids[(index + 1) % mine.lineup_ids.length];
 }
 
-function PlayerList({ ids, cardMap, onPick }: { ids: string[]; cardMap: Props["cardMap"]; onPick: (id: string) => void }) {
+/** Pick one name from a row of them. */
+function NamePicker({ label, ids, value, names, isDisabled, onPick }: {
+    label: string; ids: string[]; value?: string; names: Record<string, string>;
+    isDisabled?: (id: string) => string | undefined; onPick: (id: string) => void;
+}) {
     return (
-        <div className="@container flex flex-col gap-2">
-            {ids.map((id) => {
-                const card = cardMap[id]?.card;
-                return card
-                    ? <CardItemFromCard key={id} card={card} className="w-full" onClick={() => onPick(id)} />
-                    : <CardItemSkeleton key={id} className="w-full" />;
-            })}
+        <div className="flex flex-col gap-2">
+            <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>{label}</span>
+            <div className="flex flex-wrap gap-1.5">
+                {ids.map((id) => {
+                    const why = isDisabled?.(id);
+                    return (
+                        <button key={id} type="button" disabled={!!why} title={why} onClick={() => onPick(id)} className={choiceClass(id === value, "sm")}>
+                            {names[id] ?? "Player"}
+                        </button>
+                    );
+                })}
+            </div>
         </div>
     );
 }
 
-export default function LiveSubPanel({ mode, onModeChange, side, mine, names, cardMap, isFielding, isSubmitting, onPick, onToggleAutopilot, onClose }: Props) {
+export default function LiveSubPanel({ mode, onModeChange, side, mine, theirs, names, cardMap, isFielding, isSubmitting, onPick, onToggleAutopilot, onClose }: Props) {
     const [target, setTarget] = useState<string | undefined>(undefined);
-    const queued = new Set(mine.queued.map((action) => action.player_id));
-    const forId = target && mine.lineup_ids.includes(target) && target !== mine.at_bat_id ? target : defaultTarget(mine);
+    const [runFor, setRunFor] = useState<string | undefined>(undefined);
+    const queued = new Set(mine.queued.flatMap((action) => [action.player_id, ...(action.defense ?? []).filter((a) => a.player_id !== a.for_player_id).map((a) => a.player_id)]));
+    const unbatted = new Set(mine.unbatted_ids ?? []);
+    const canBatFor = (id: string) => mine.lineup_ids.includes(id) && id !== mine.at_bat_id && !unbatted.has(id);
+    const forId = target && canBatFor(target) ? target : [defaultTarget(mine)].find((id) => id && canBatFor(id));
+    const runners = mine.runner_ids ?? [];
+    const runnerId = runFor && runners.includes(runFor) ? runFor : runners[runners.length - 1];
 
-    const close = () => { setTarget(undefined); onClose(); };
+    const close = () => { setTarget(undefined); setRunFor(undefined); onClose(); };
     const pick = (action: LiveAction) => { onPick(action); close(); };
 
     const relievers = mine.available_reliever_ids.filter((id) => !queued.has(id));
     const stealOptions = mine.steal_options ?? [];
     const bench = mine.bench_ids.filter((id) => !queued.has(id));
+    const backups = new Set(mine.backup_ids ?? []);
+    const pinchHitters = bench.filter((id) => mine.backups_can_pinch_hit || !backups.has(id));
+    const waitingBackups = bench.length - pinchHitters.length;
+    const tabs = MODE_TABS.filter((tab) => !tab.isAtBatOnly || !isFielding);
+    const announced = theirs.queued.filter((action) => action.kind === "pinch_hit" || action.kind === "pinch_run");
     const pitcherName = names[mine.pitcher_id] ?? "Your pitcher";
     const fatigueNote = isFielding && (mine.pitcher_fatigue > 0
-        ? `${pitcherName} is past his IP: −${mine.pitcher_fatigue} Control`
+        ? `${pitcherName} is tired: −${mine.pitcher_fatigue} on every pitch`
         : mine.pitcher_is_tired ? `${pitcherName} is tiring` : null);
 
     return (
@@ -84,7 +116,7 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
             isOpen={mode !== null}
             onClose={close}
             title="Manager"
-            subtitle={mode === "pinch" ? "He bats when that spot comes up." : mode === "steal" ? "Runners go on the next pitch." : `Replaces ${pitcherName} before your next pitch.`}
+            subtitle={mode && mode !== "pitcher" ? SUBTITLE[mode] : `Replaces ${pitcherName} before your next pitch.`}
         >
             <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
@@ -104,9 +136,14 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
                             {mine.queued.map((action, i) => <li key={i}>Up next: {describeQueued(action, names)}</li>)}
                         </ul>
                     )}
+                    {announced.length > 0 && (
+                        <ul className="space-y-0.5 text-[12px] text-(--text-secondary)">
+                            {announced.map((action, i) => <li key={i}>They've announced: {describeQueued(action, names)}</li>)}
+                        </ul>
+                    )}
                 </div>
 
-                {mode && <Tabs tabs={MODE_TABS} value={mode} onChange={onModeChange} fullWidth />}
+                {mode && <Tabs tabs={tabs} value={mode} onChange={onModeChange} fullWidth size="sm" />}
 
                 {mode === "steal" && (
                     mine.queued.some((action) => action.kind === "steal")
@@ -124,26 +161,61 @@ export default function LiveSubPanel({ mode, onModeChange, side, mine, names, ca
                 )}
                 {mode === "pinch" && (
                     <div className="flex flex-col gap-4">
-                        <div className="flex flex-col gap-2">
-                            <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>Bat for</span>
-                            <div className="flex flex-wrap gap-1.5">
-                                {mine.lineup_ids.map((id) => (
-                                    <button
-                                        key={id}
-                                        type="button"
-                                        disabled={id === mine.at_bat_id}
-                                        onClick={() => setTarget(id)}
-                                        className={choiceClass(id === forId, "sm")}
-                                    >
-                                        {names[id] ?? "Player"}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        {bench.length === 0
-                            ? <EmptyState size="inline">No one left on the bench.</EmptyState>
-                            : <PlayerList ids={bench} cardMap={cardMap} onPick={(id) => forId && pick({ side, kind: "pinch_hit", player_id: id, for_player_id: forId })} />}
+                        <NamePicker
+                            label="Bat for"
+                            ids={mine.lineup_ids}
+                            value={forId}
+                            names={names}
+                            isDisabled={(id) => id === mine.at_bat_id ? "He's at the plate" : unbatted.has(id) ? "A starter bats once before anyone hits for him" : undefined}
+                            onPick={setTarget}
+                        />
+                        {unbatted.size > 0 && <p className="text-[12px] text-(--text-tertiary)">A starter has to bat once before anyone hits for him.</p>}
+                        {waitingBackups > 0 && <p className="text-[12px] text-(--text-tertiary)">{backupNote(waitingBackups, "pinch hit", `the ${BACKUP_INNING}th (the bottom of the 6th at home)`)}</p>}
+                        {pinchHitters.length === 0
+                            ? <EmptyState size="inline">No one on the bench can pinch hit now.</EmptyState>
+                            : <PlayerList ids={pinchHitters} cardMap={cardMap} onPick={(id) => forId && pick({ side, kind: "pinch_hit", player_id: id, for_player_id: forId })} />}
                     </div>
+                )}
+                {mode === "run" && (
+                    runners.length === 0
+                        ? <EmptyState size="inline">No one to run for. A pinch runner goes in for a runner on base while the other club is about to pitch.</EmptyState>
+                        : (
+                            <div className="flex flex-col gap-4">
+                                <NamePicker
+                                    label="Run for"
+                                    ids={runners}
+                                    value={runnerId}
+                                    names={names}
+                                    isDisabled={(id) => mine.queued.some((a) => a.kind === "pinch_run" && a.for_player_id === id) ? "A pinch runner is already set for him" : undefined}
+                                    onPick={setRunFor}
+                                />
+                                {bench.length === 0
+                                    ? <EmptyState size="inline">No one left on the bench.</EmptyState>
+                                    : <PlayerList ids={bench} cardMap={cardMap} onPick={(id) => runnerId && pick({ side, kind: "pinch_run", player_id: id, for_player_id: runnerId })} />}
+                            </div>
+                        )
+                )}
+                {mode === "defense" && (
+                    mine.queued.some((action) => action.kind === "defense")
+                        ? <EmptyState size="inline">Your defensive change goes in when you next take the field or change pitchers.</EmptyState>
+                        : (
+                            <div className="flex flex-col gap-3">
+                                {!mine.backups_can_field && backups.size > 0 && (
+                                    <p className="text-[12px] text-(--text-tertiary)">{backupNote(backups.size, "take the field", `the ${BACKUP_INNING}th`)}</p>
+                                )}
+                                <DefenseEditor
+                                    // Starts again from the lineup whenever it changes
+                                    key={`${mine.lineup_ids.join()}:${Object.values(mine.positions ?? {}).join()}`}
+                                    mine={{ ...mine, bench_ids: bench }}
+                                    names={names}
+                                    initial={currentDefense(mine)}
+                                    submitLabel="Make the change"
+                                    requireChange
+                                    isSubmitting={isSubmitting}
+                                    onSubmit={(defense) => pick({ side, kind: "defense", defense })}
+                                />
+                            </div>
+                        )
                 )}
             </div>
         </RightPanel>

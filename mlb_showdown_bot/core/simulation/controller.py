@@ -1,8 +1,8 @@
 """Who makes a game's decisions: the seam between the play loop and whoever is managing each club.
 
 `Game.simulate` asks its controller at each point where a manager would act: whether to change
-pitchers, whether to pinch hit, and (for a game people play) when to roll each die. `AutoController`, the default, gives
-the answers the sim always has, so seasons, takeovers and Faceoffs are unchanged by this seam. A game
+pitchers, whether to pinch hit or pinch run, how to set the defense, and (for a game people play)
+when to roll each die. `AutoController`, the default, gives the answers the sim always has, so seasons, takeovers and Faceoffs are unchanged by this seam. A game
 two people play passes a controller that answers from their recorded actions instead
 (`core/simulation/live_game.py`), and the engine stays the one engine for every kind of game.
 """
@@ -14,6 +14,7 @@ from .inning import Inning
 from .player import SimPitcher, SimPlayer
 
 if TYPE_CHECKING:
+    from .defense import DefenseAssignment
     from .team import SimTeam
 
 
@@ -49,6 +50,26 @@ class GameController:
 
     def choose_pinch_hitter(self, team: 'SimTeam', due_up: SimPlayer, inning: Inning) -> Optional[SimPlayer]:
         """A bench player to bat for `due_up`, or None to let him hit. The sim's manager never pinch hits."""
+        return None
+
+    def answer_pitching_change(self, team: 'SimTeam', due_up: SimPlayer, inning: Inning) -> Optional[SimPlayer]:
+        """After the defense changes pitchers, the club at bat may pinch hit again (for `due_up`, a
+        pinch hitter just sent up included): a bench player, or None to let him hit."""
+        return None
+
+    def choose_pinch_runners(self, team: 'SimTeam', inning: Inning) -> list[tuple[SimPlayer, SimPlayer]]:
+        """(bench player, runner he replaces) for each pinch runner `team` (at bat) puts in before
+        the next batter. The sim's manager never pinch runs."""
+        return []
+
+    def choose_defense(self, team: 'SimTeam', inning: Inning) -> Optional[list['DefenseAssignment']]:
+        """A defensive change (`defense.DefenseAssignment`s for the whole lineup) as `team` takes the
+        field or changes pitchers, or None to stand pat."""
+        return None
+
+    def fix_defense(self, team: 'SimTeam', inning: Inning, suggested: list['DefenseAssignment'], problems: list[str]) -> Optional[list['DefenseAssignment']]:
+        """`team` is taking the field without a legal defense (after a pinch hitter or runner): the
+        lineup it fields instead, or None for the sim manager's `suggested` one."""
         return None
 
     def before_roll(self, kind: RollKind, team: 'SimTeam', inning: Inning) -> None:

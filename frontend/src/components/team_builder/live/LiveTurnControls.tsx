@@ -13,7 +13,16 @@ import type { LiveGame } from "../../../api/liveGame";
 import BoardCornerButton from "../../games/BoardCornerButton";
 import { CAPS_LABEL_CLASS } from "../../shared/fieldStyles";
 import { InlineError } from "../../shared/InlineError";
-import { actingSide, DECISION_BUTTON_LABEL, isMyTurn, ROLL_BUTTON_LABEL, sidesInPlay, type LiveTurn } from "./liveGameState";
+import type { LiveDecision } from "../../../api/liveGame";
+import { actingSide, DECISION_BUTTON_LABEL, isLineupDecision, isMyTurn, ROLL_BUTTON_LABEL, sidesInPlay, type LiveTurn } from "./liveGameState";
+
+/** What the next-move button reads out for each call. */
+const DECISION_ARIA_LABEL: Record<LiveDecision, string> = {
+    send: "Send runners or hold them",
+    throw_at: "Pick the runner to throw at",
+    answer_change: "Pinch hit after the pitching change, or let the batter hit",
+    set_defense: "Set your defense to take the field",
+};
 
 export type { SubPickerMode } from "./liveGameState";
 
@@ -73,7 +82,8 @@ type Props = {
     isCaughtUp: boolean;
     isSubmitting: boolean;
     onRoll: () => void;
-    /** Opens the baserunning call the game waits on from this player (send runners, pick a throw). */
+    /** Opens the call the game waits on from this player (send runners, pick a throw, answer a
+     *  pitching change, set the defense). */
     onDecide: () => void;
     /** Set while the at-bat waits on strategy cards: the button passes instead of rolling. */
     pass?: { isMyCall: boolean; onPass: () => void } | null;
@@ -107,12 +117,12 @@ export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRol
         const canDecide = game.my_sides.includes(pending.side);
         return (
             <BoardCornerButton
-                icon={<FaPersonRunning size={18} />}
+                icon={isLineupDecision(pending.decision) ? <FaClipboardList size={18} /> : <FaPersonRunning size={18} />}
                 label={canDecide ? DECISION_BUTTON_LABEL[pending.decision] : "Wait"}
                 onClick={onDecide}
                 variant={canDecide ? "primary" : "secondary"}
                 disabled={!canDecide || !isCaughtUp || isSubmitting}
-                ariaLabel={canDecide ? (pending.decision === "send" ? "Send runners or hold them" : "Pick the runner to throw at") : "Waiting on the other club"}
+                ariaLabel={canDecide ? DECISION_ARIA_LABEL[pending.decision] : "Waiting on the other club"}
             />
         );
     }

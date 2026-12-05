@@ -33,8 +33,9 @@ import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
 import FormEnabler from "../../customs/FormEnabler";
 import { Heading } from "../../shared/Heading";
 import { InlineError } from "../../shared/InlineError";
-import { actingSide, controllerLabel, defaultPickerMode, liveTurnLabel, isMyTurn, LIVE_SIDES, liveEdgeOf, pendingThrowOf, teamName, type SubPickerMode } from "./liveGameState";
+import { actingSide, controllerLabel, defaultPickerMode, liveTurnLabel, isMyTurn, LIVE_SIDES, liveEdgeOf, otherSide, pendingThrowOf, sidesInPlay, teamName, type SubPickerMode } from "./liveGameState";
 import LiveCardImagesProvider from "./LiveCardImages";
+import { LiveLineupCallPanel } from "./LiveLineupCalls";
 import { LiveRunnerCallPanel } from "./LiveRunnerCalls";
 import LiveSubPanel from "./LiveSubPanel";
 import LiveActionButton, { LiveTurnStatus, ManagerButton, StealButton } from "./LiveTurnControls";
@@ -141,9 +142,11 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
         setIsRolling(true);
         submit({ side: pending.side, kind: "roll", roll: pending.roll }).finally(() => setIsRolling(false));
     };
-    // A send or a throw this player owes opens its panel once the field has caught up, until they
-    // close it (by the seq it was closed at); the next-move button opens it again.
+    // A call this player owes (a send, a throw, an answer to a pitching change, a defense to set)
+    // opens its panel once the field has caught up, until they close it (by the seq it was closed
+    // at); the next-move button opens it again.
     const isMyCall = !!pending?.decision && game.my_sides.includes(pending.side);
+    const fielding = sidesInPlay(state)?.fielding;
     const [callClosedAt, setCallClosedAt] = useState<number | null>(null);
     const openManager = () => setPicker(defaultPickerMode(game));
     const toggleAutopilot = (enabled: boolean) => { if (side) submit({ side, kind: "autopilot", enabled }); };
@@ -257,12 +260,24 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                         onClose={() => setCallClosedAt(state.seq)}
                                         onSubmit={submit}
                                     />
+                                    <LiveLineupCallPanel
+                                        pending={isMyCall ? pending : null}
+                                        mine={pending ? state.sides[pending.side] : null}
+                                        names={state.player_names}
+                                        cardMap={cardMap}
+                                        pitcherName={(fielding && state.player_names[state.sides[fielding].pitcher_id]) || "A new pitcher"}
+                                        isOpen={isMyCall && isCaughtUp && callClosedAt !== state.seq}
+                                        isSubmitting={isSubmitting}
+                                        onClose={() => setCallClosedAt(state.seq)}
+                                        onSubmit={submit}
+                                    />
                                     {side && mine && (
                                         <LiveSubPanel
                                             mode={picker}
                                             onModeChange={setPicker}
                                             side={side}
                                             mine={mine}
+                                            theirs={state.sides[otherSide(side)]}
                                             names={state.player_names}
                                             cardMap={cardMap}
                                             isFielding={defaultPickerMode(game) === "pitcher"}

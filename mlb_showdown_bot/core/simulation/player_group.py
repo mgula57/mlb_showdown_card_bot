@@ -17,17 +17,18 @@ class PositionEligibility:
 
     @staticmethod
     def players_for_slot(players: list[SimPlayer], position_slot: PositionSlot, excluded_player_ids: Optional[list[str]] = None) -> list[SimPlayer]:
+        """Players who can start at `position_slot`: anyone whose card covers it, plus anyone a set
+        lineup puts at first base, which any hitter may play (out of position, at -1 or -2 - see
+        `SimPlayer.defense_for_position_slot`)."""
         excluded_player_ids = excluded_player_ids or []
         valid_positions = position_slot.valid_positions
-        players_eligible_for_position = []
-        for player in players:
-            if player.id in excluded_player_ids:
-                continue
-            for pos in player.positions_and_defense.keys():
-                if pos in valid_positions:
-                    players_eligible_for_position.append(player)
-                    continue
-        return players_eligible_for_position
+        return [
+            player for player in players
+            if player.id not in excluded_player_ids and (
+                any(pos in valid_positions for pos in player.positions_and_defense.keys())
+                or (position_slot == PositionSlot._1B and player.preset_position_slot == PositionSlot._1B)
+            )
+        ]
 
     @staticmethod
     def counts_by_slot(players: list[SimPlayer], current_lineup_dict: Optional[dict[str, PositionSlot]] = None) -> dict[PositionSlot, float]:

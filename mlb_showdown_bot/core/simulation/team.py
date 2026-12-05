@@ -6,12 +6,14 @@ from ..card.showdown_player_card import ShowdownPlayerCard
 from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES, Team as BuilderTeam
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from ..shared.team import Team as ShowdownTeam
+from .defense import DefenseAssignment, DefenseRules
 from .game import Game
 from .inning import Inning
 from .models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity, TeamRecord, TeamStartState
 from .player import SimPitcher, SimPlayer
 from .player_group import Bullpen, PositionEligibility, Rotation
 from .roster import Roster
+from .runners import Runners
 from .stats import StatCategory, Stats, StatsGroup, builder_sim_id
 
 # LINEUP FIELD POSITIONS -> SIM POSITION SLOTS. THE VOCABULARY A LINEUP CAN BE EXPRESSED IN,
@@ -94,8 +96,8 @@ class SimTeam:
         self.bench_pts_multiplier = bench_pts_multiplier
         self.bench_player_ids: set[str] = bench_player_ids or set()
 
-        # CURRENT GAME STATE. REBUILT EACH GAME IN `add_new_game` - THE LINEUP IS FIXED FOR A WHOLE
-        # GAME (NO DEFENSIVE SUBS), SO POSITION/DEFENSE LOOKUPS ARE COMPUTED ONCE PER GAME.
+        # CURRENT GAME STATE. REBUILT EACH GAME IN `add_new_game`. ONLY A SUBSTITUTION (A PLAYED GAME'S)
+        # CHANGES THE LINEUP MID-GAME, SO POSITION/DEFENSE LOOKUPS ARE CACHED (`_cache_defense`).
         self.starting_lineup: list[SimPlayer] = []
         self.batting_order: list[SimPlayer] = []
         self.batting_slot_history: list[list[SimPlayer]] = []
@@ -681,8 +683,8 @@ class SimTeam:
         self.game_player_appearances = set()
         self.fill_starting_position_players(game=game)
         self.generate_batting_order(game=game)
-        # EVERY PLAYER WHO HAS HELD EACH BATTING SLOT THIS GAME, STARTER FIRST. ONLY A PINCH HITTER
-        # ADDS TO ONE (`pinch_hit`), AND THE BOX SCORE LISTS THEM ALL.
+        # EVERY PLAYER WHO HAS HELD EACH BATTING SLOT THIS GAME, STARTER FIRST. A SUB (`pinch_hit`,
+        # `pinch_run`, `set_defense`) ADDS TO ONE, AND THE BOX SCORE LISTS THEM ALL.
         self.batting_slot_history: list[list[SimPlayer]] = [[player] for player in self.batting_order]
 
         # BULLPEN AVAILABILITY IS FIXED FOR THE GAME - THE PITCHING LOG IS ONLY WRITTEN POST-GAME.
@@ -761,16 +763,95 @@ class SimTeam:
 
     def pinch_hit(self, sub: SimPlayer, for_player: SimPlayer) -> None:
         """Send `sub` up in place of `for_player`. He takes over the batting slot and the position,
-        and the player he replaced is out of the game. A sub who can't play that position fields
-        it with no defense, as the card reads."""
+        and the player he replaced is out of the game. If he can't play that position, the club
+        fixes its defense when it next takes the field (`set_defense`)."""
+        self._substitute(sub, for_player)
+
+    def pinch_run(self, sub: SimPlayer, for_player: SimPlayer, runners: Runners) -> None:
+        """Put `sub` on base in place of `for_player`, who's out of the game. He takes over the
+        batting slot and the position, as a pinch hitter does, and the runner's place on the bases,
+        still charged to the pitcher who let him on."""
+        runner = next((r for r in runners.runners if r.id == for_player.id), None)
+        if runner is None:
+            raise ValueError(f"{for_player.name} is not on base")
+        self._substitute(sub, for_player)
+        runners.runners[runners.runners.index(runner)] = sub.convert_to_runner(base=runner.base, pitcher_id=runner.pitcher_id)
+        self.log_player_appearance(game=None, player_id=sub.id)
+
+    def _substitute(self, sub: SimPlayer, for_player: SimPlayer) -> None:
         if sub not in self.bench_hitters():
-            raise ValueError(f"{sub.name} is not available to pinch hit")
+            raise ValueError(f"{sub.name} is not on the bench")
         if for_player not in self.batting_order:
             raise ValueError(f"{for_player.name} is not in the lineup")
         slot = self.batting_order.index(for_player)
         sub.position_slot = for_player.position_slot
         self.batting_order[slot] = sub
         self.batting_slot_history[slot].append(sub)
+        self._cache_defense(self.batting_order)
+
+    # ------------------------------------------------------------------
+    # SUBSTITUTION RULES (SEE `defense.py`)
+    # ------------------------------------------------------------------
+
+    def is_backup(self, player: SimPlayer) -> bool:
+        """A bench player bought at the bench discount: the rulebook's backup, who can't take the
+        field or pinch hit early (`DefenseRules`). No club without a discount has any."""
+        return self.bench_pts_multiplier < 1 and player.id in self.bench_player_ids
+
+    def can_pinch_hit(self, player: SimPlayer, inning: Inning) -> bool:
+        return not self.is_backup(player) or DefenseRules.backups_can_pinch_hit(inning.inning, inning.is_top)
+
+    def has_batted(self, player: SimPlayer) -> bool:
+        """A starter must bat once before anyone pinch hits for him."""
+        return player.id in self.game_player_appearances
+
+    def can_be_pinch_hit_for(self, player: SimPlayer) -> bool:
+        is_starter = any(slot[0] is player for slot in self.batting_slot_history)
+        return not is_starter or self.has_batted(player)
+
+    @property
+    def has_substituted(self) -> bool:
+        """Anyone has come off the bench this game. Until then the lineup is the one the club started."""
+        return any(len(slot) > 1 for slot in self.batting_slot_history)
+
+    def defense_problems(self, field_inning: int, assignments: Optional[list[DefenseAssignment]] = None) -> list[str]:
+        """What keeps the lineup (or the lineup after `assignments`) from being a legal defense in
+        `field_inning`. Empty when it's legal."""
+        lineup = {p.id: p for p in self.batting_order}
+        bench = {p.id: p for p in self.bench_hitters()}
+        if assignments is None:
+            pairs = [(p.id, p.position_slot) for p in self.batting_order]
+            entering: set[str] = set()
+        else:
+            pairs = [(a.player_id, a.position) for a in assignments]
+            entering = {a.player_id for a in assignments if a.player_id != a.for_player_id}
+        players = {**lineup, **{pid: bench[pid] for pid in entering if pid in bench}}
+        return DefenseRules.problems(
+            pairs, eligible={pid: DefenseRules.eligible_slots(p) for pid, p in players.items()},
+            names={pid: p.name for pid, p in players.items()},
+            backup_ids={pid for pid, p in players.items() if self.is_backup(p)}, entering_ids=entering, field_inning=field_inning,
+        )
+
+    def best_defense(self, field_inning: int, allow_out_of_position: bool = False) -> Optional[list[DefenseAssignment]]:
+        """The sim manager's legal defense for `field_inning` (`DefenseRules.best`), or None if there's none."""
+        can_field = lambda p: not self.is_backup(p) or DefenseRules.backups_can_field(field_inning)
+        return DefenseRules.best(
+            lineup=self.batting_order, bench=self.bench_hitters(), allow_out_of_position=allow_out_of_position,
+            can_enter=can_field, can_field=can_field,
+        )
+
+    def set_defense(self, assignments: list[DefenseAssignment]) -> None:
+        """Bring in the bench players named and put everyone at his spot. A player who stays keeps
+        his batting slot; one coming in takes the slot of the player he replaces."""
+        lineup = {p.id: p for p in self.batting_order}
+        bench = {p.id: p for p in self.bench_hitters()}
+        for a in assignments:
+            if a.player_id != a.for_player_id:
+                self._substitute(bench[a.player_id], lineup[a.for_player_id])
+                self.log_player_appearance(game=None, player_id=a.player_id)
+        by_id = {p.id: p for p in self.batting_order}
+        for a in assignments:
+            by_id[a.player_id].position_slot = a.position
         self._cache_defense(self.batting_order)
 
     def current_hitter(self, game: Game) -> SimPlayer:

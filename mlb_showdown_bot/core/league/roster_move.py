@@ -43,7 +43,7 @@ class LeagueRosterMove:
             return position in _BULLPEN_POSITIONS
         if position in ('DH', 'BE'):
             return True
-        return position in OFFENSE_POSITIONS and card.can_play(position)
+        return position in OFFENSE_POSITIONS and card.can_be_placed(position)
 
     def move(self, release_card_id: str, to_position: str, swap_with_card_id: Optional[str] = None) -> None:
         """Move `release_card_id` into `to_position`, or swap it with `swap_with_card_id` (taking

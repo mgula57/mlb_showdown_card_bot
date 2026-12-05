@@ -39,3 +39,26 @@ export function defenseAtPosition(
 
     return null;
 }
+
+/** Fielding for a player in a spot his card doesn't list: -1, or -2 with no position in the field
+ *  at all, as the tabletop rules play first base out of position. Mirrors `OUT_OF_POSITION_FIELDING`
+ *  / `NO_POSITION_FIELDING` in mlb_showdown_bot/core/simulation/player.py. */
+export const OUT_OF_POSITION_FIELDING = -1;
+export const NO_POSITION_FIELDING = -2;
+
+const FIELD_SPOTS = ['C', ...IF_POSITIONS, ...OF_POSITIONS];
+
+/** True when a hitter is placed in a spot his card doesn't list. */
+export function isOutOfPosition(positionsAndDefense: Record<string, number> | null | undefined, position: string | null | undefined): boolean {
+    if (!positionsAndDefense || !position || position === 'DH') return false;
+    const pos = position.startsWith('PH-') ? position.slice(3) : position;
+    return FIELD_SPOTS.includes(pos) && defenseAtPosition(positionsAndDefense, pos) === null;
+}
+
+/** A player's Fielding (Arm at catcher) where he plays: his card's rating there, or the out of
+ *  position penalty when it doesn't list the spot. Null for DH or an unknown card. */
+export function fieldingAtPosition(positionsAndDefense: Record<string, number> | null | undefined, position: string | null | undefined): number | null {
+    if (!isOutOfPosition(positionsAndDefense, position)) return defenseAtPosition(positionsAndDefense, position);
+    const hasFieldPosition = FIELD_SPOTS.some((spot) => defenseAtPosition(positionsAndDefense, spot) !== null);
+    return hasFieldPosition ? OUT_OF_POSITION_FIELDING : NO_POSITION_FIELDING;
+}

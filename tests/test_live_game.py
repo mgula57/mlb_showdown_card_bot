@@ -11,6 +11,9 @@ Under test:
   3. REPLAY - the same actions always rebuild the same game.
   4. MOVES - a pitching change and a pinch hitter land where they should, and the box score
      carries the sub; illegal moves are refused.
+  4b. LINEUP MOVES - the rulebook's sub order (a pitching change lets the club at bat pinch hit
+     again), pinch runners, defensive changes, a legal defense set on taking the field, and
+     backups held back until the 7th; `DefenseRules` picks a legal defense.
   5. AUTOPILOT - a side on autopilot is never waited on; the idle timer switches it on only when
      set; a seat the sim plays is never waited on and can't be taken off autopilot.
   6. API - every way to fill the seats (an invite to bring a team, an invite to a picked team, the
@@ -49,16 +52,20 @@ from mlb_showdown_bot.core.simulation.live_game import (
     LiveMatchState,
     LiveSide,
 )
-from mlb_showdown_bot.core.simulation.matchup import MatchupClub
+from mlb_showdown_bot.core.simulation.matchup import MatchupClub, build_club, setup_game
 
 check = tf.check
 AWAY, HOME = LiveSide.AWAY, LiveSide.HOME
 
 
-def with_bench(row: dict, prefix: str) -> dict:
-    """The stub team plus two bench outfielders, so there's someone to pinch hit."""
-    bench = [{"card_id": f"{prefix}BE{i}", "card_source": "BOT", "roster_position": "BE"} for i in (1, 2)]
-    return {**row, "roster": [*row["roster"], *bench]}
+# A BENCH CARD'S POSITION, BY ITS SUFFIX: BE1/BE2 ARE OUTFIELDERS, BESS A SHORTSTOP.
+BENCH_POSITIONS = {"BE1": "LF", "BE2": "LF", "BESS": "SS"}
+
+
+def with_bench(row: dict, prefix: str, suffixes: tuple[str, ...] = ("BE1", "BE2"), **overrides) -> dict:
+    """The stub team plus a bench (two outfielders by default), so there's someone to pinch hit."""
+    bench = [{"card_id": f"{prefix}{suffix}", "card_source": "BOT", "roster_position": "BE"} for suffix in suffixes]
+    return {**row, "roster": [*row["roster"], *bench], **overrides}
 
 
 CHALLENGER = with_bench(tf.CHALLENGER, "a")
@@ -68,14 +75,14 @@ OPPONENT = with_bench(tf.OPPONENT, "b")
 def frozen_cards(rows: list[dict]) -> dict[str, ShowdownPlayerCard]:
     """Round-trip each card through JSON, as a stored live game would."""
     cards = tf.stub_cards([slot for slot in rows if slot["roster_position"] != "BE"])
-    cards.update({slot["card_id"]: tf.stub_card(slot["card_id"], "LF") for slot in rows if slot["roster_position"] == "BE"})
+    cards.update({slot["card_id"]: tf.stub_card(slot["card_id"], BENCH_POSITIONS[slot["card_id"][1:]]) for slot in rows if slot["roster_position"] == "BE"})
     return {card_id: ShowdownPlayerCard(**card.model_dump(mode='json')) for card_id, card in cards.items()}
 
 
-def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand: bool = False) -> LiveMatch:
+def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand: bool = False, away: dict = CHALLENGER) -> LiveMatch:
     return LiveMatch(
-        clubs={AWAY: tf.entrant(CHALLENGER), HOME: tf.entrant(OPPONENT)},
-        cards={AWAY: frozen_cards(CHALLENGER["roster"]), HOME: frozen_cards(OPPONENT["roster"])},
+        clubs={AWAY: tf.entrant(away), HOME: tf.entrant(OPPONENT)},
+        cards={AWAY: frozen_cards(away["roster"]), HOME: frozen_cards(OPPONENT["roster"])},
         seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand,
     )
 
@@ -85,9 +92,13 @@ def roll(state: LiveMatchState) -> LiveAction:
 
 
 def move(state: LiveMatchState) -> LiveAction:
-    """The turn the game waits on: its roll, or a baserunning call (send every runner who can go,
-    throw at the first one)."""
+    """The turn the game waits on: its roll, or a call (send every runner who can go, throw at the
+    first one, let the batter hit after a pitching change, take the sim's defense)."""
     pending = state.pending
+    if pending.decision == LiveActionKind.ANSWER_CHANGE:
+        return LiveAction(side=pending.side, kind=LiveActionKind.ANSWER_CHANGE)
+    if pending.decision == LiveActionKind.SET_DEFENSE:
+        return LiveAction(side=pending.side, kind=LiveActionKind.SET_DEFENSE, defense=pending.suggested_defense)
     if pending.decision == LiveActionKind.SEND:
         return LiveAction(side=pending.side, kind=LiveActionKind.SEND, player_ids=[o.runner_id for o in pending.options])
     if pending.decision == LiveActionKind.THROW_AT:
@@ -108,11 +119,11 @@ def play_out(live: LiveMatch, actions: list[LiveAction]) -> tuple[list[LiveActio
     return actions, state
 
 
-def first_state(test, seeds=range(1, 80), steal: bool = False) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
+def first_state(test, seeds=range(1, 80), steal: bool = False, away: dict = CHALLENGER) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
     """The first game state (by seed) where `test(state)` holds, with the actions that got there.
     `steal` sends every runner who can steal on each pitch along the way."""
     for seed in seeds:
-        live, actions = match(seed=seed), []
+        live, actions = match(seed=seed, away=away), []
         state = live.replay(actions)
         while not state.is_final:
             if test(state):
@@ -286,6 +297,14 @@ def test_moves() -> None:
     actions = [*actions, roll(state)]  # THE SWING
     state = live.replay(actions)
     due = state.sides[AWAY].due_up_id
+    check("a starter who hasn't batted can't be pinch hit for", due in state.sides[AWAY].unbatted_ids
+        and refused(live, actions, LiveAction(side=AWAY, kind=LiveActionKind.PINCH_HIT, player_id=bench[0], for_player_id=due)))
+
+    # ON TO A VISITORS' PITCH WITH A BATTER DUE UP WHO HAS BATTED.
+    while not (state.pending.roll == RollKind.PITCH and batting_side(state) == AWAY and state.sides[AWAY].due_up_id not in state.sides[AWAY].unbatted_ids):
+        actions = [*actions, move(state)]
+        state = live.replay(actions)
+    due = state.sides[AWAY].due_up_id
     pinch = LiveAction(side=AWAY, kind=LiveActionKind.PINCH_HIT, player_id=bench[0], for_player_id=due)
     state = live.apply(actions, pinch)
     actions = [*actions, pinch, roll(state)]  # THE NEXT PITCH, WHICH LOCKS IN THE MATCHUP
@@ -299,6 +318,139 @@ def test_moves() -> None:
     check("the box score lists the pinch hitter as a sub", any(line.id == bench[0] for line in sub_rows), str([l.id for l in sub_rows]))
     replaced = next((line for line in final.game.away_box_score.batting if line.id == due), None)
     check("and keeps the player he replaced", replaced is not None and not replaced.is_in_lineup)
+
+
+def away_pitch(state: LiveMatchState) -> bool:
+    """The home club is about to pitch to the visitors."""
+    return not state.is_final and state.pending.roll == RollKind.PITCH and batting_side(state) == AWAY
+
+
+def until(live: LiveMatch, actions: list[LiveAction], test) -> tuple[list[LiveAction], LiveMatchState]:
+    """Play on from `actions` until `test(state)` holds."""
+    state = live.replay(actions)
+    while not test(state):
+        actions = [*actions, move(state)]
+        state = live.replay(actions)
+    return actions, state
+
+
+def test_lineup_moves() -> None:
+    print("\nLINEUP MOVES")
+    K = LiveActionKind
+
+    # SUB ORDER: THE CLUB AT BAT PINCH HITS, THE DEFENSE CHANGES PITCHERS, AND THE CLUB AT BAT MAY
+    # PINCH HIT AGAIN, EVEN FOR ITS OWN PINCH HITTER.
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].due_up_id not in s.sides[AWAY].unbatted_ids)
+    due, bench = state.sides[AWAY].due_up_id, state.sides[AWAY].bench_ids
+    reliever = state.sides[HOME].available_reliever_ids[0]
+    actions = [*actions, LiveAction(side=AWAY, kind=K.PINCH_HIT, player_id=bench[0], for_player_id=due),
+               LiveAction(side=HOME, kind=K.PITCHING_CHANGE, player_id=reliever), roll(state)]
+    state = live.replay(actions)
+    check("a pitching change gives the club at bat an answer", state.pending.decision == K.ANSWER_CHANGE and state.pending.side == AWAY, str(state.pending))
+    check("for the pinch hitter already announced", state.pending.hitter_id == bench[0], str(state.pending.hitter_id))
+    check("no matchup is locked in while it answers", state.sides[AWAY].at_bat_id is None)
+    check("a player already in the game can't answer", refused(live, actions, LiveAction(side=AWAY, kind=K.ANSWER_CHANGE, player_id=bench[0])))
+    check("the defense can't answer for it", refused(live, actions, LiveAction(side=HOME, kind=K.ANSWER_CHANGE)))
+    answer = LiveAction(side=AWAY, kind=K.ANSWER_CHANGE, player_id=bench[1])
+    state = live.apply(actions, answer)
+    check("the answer bats against the new pitcher", state.pending.roll == RollKind.SWING and state.pending.hitter_id == bench[1] and state.pending.pitcher_id == reliever,
+          f"{state.pending.roll} {state.pending.hitter_id} {state.pending.pitcher_id}")
+    _, final = play_out(live, [*actions, answer])
+    subs = [line.id for line in final.game.away_box_score.batting if line.is_substitute]
+    check("both pinch hitters are in the box score", bench[0] in subs and bench[1] in subs, str(subs))
+
+    # NO ANSWER IS WAITED ON WHEN THERE'S NO ONE TO SEND UP: A STARTER WHO HASN'T BATTED.
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].due_up_id in s.sides[AWAY].unbatted_ids and s.situation.inning == 1)
+    actions = [*actions, LiveAction(side=HOME, kind=K.PITCHING_CHANGE, player_id=state.sides[HOME].available_reliever_ids[0]), roll(state)]
+    check("a pitching change to a starter who hasn't batted asks nothing", live.replay(actions).pending.roll == RollKind.SWING)
+
+    # PINCH RUNNER: GOES IN BEFORE THE NEXT PITCH, TAKES THE RUNNER'S SPOT, AND A STEAL CALLED FOR
+    # THE RUNNER GOES WITH HIM.
+    live, actions, state = first_state(lambda s: away_pitch(s) and len(s.sides[AWAY].steal_options) > 0)
+    mine = state.sides[AWAY]
+    runner = max(mine.steal_options, key=lambda o: o.base).runner_id
+    check("only a runner on base can be run for", refused(live, actions, LiveAction(side=AWAY, kind=K.PINCH_RUN, player_id=mine.bench_ids[0], for_player_id=mine.due_up_id)))
+    pinch_run = LiveAction(side=AWAY, kind=K.PINCH_RUN, player_id=mine.bench_ids[0], for_player_id=runner)
+    steal = LiveAction(side=AWAY, kind=K.STEAL, player_ids=[runner])
+    actions = [*actions, pinch_run, steal]
+    state = live.replay(actions)
+    check("a pinch runner is queued", any(a.kind == K.PINCH_RUN for a in state.sides[AWAY].queued))
+    check("a second runner for the same base is refused", refused(live, actions, LiveAction(side=AWAY, kind=K.PINCH_RUN, player_id=mine.bench_ids[1], for_player_id=runner)))
+    actions, state = until(live, [*actions, roll(state)], lambda s: s.is_final or s.pending.roll == RollKind.PITCH)
+    lineup = live.replay(actions).sides[AWAY].lineup_ids
+    check("he takes the runner's slot in the lineup", mine.bench_ids[0] in lineup and runner not in lineup)
+    _, final = play_out(live, actions)
+    line = next(l for l in final.game.away_box_score.batting if l.id == mine.bench_ids[0])
+    check("the steal called for the runner is his", line.stats.stolen_bases + line.stats.caught_stealing >= 1, str(line.stats))
+
+    # TAKING THE FIELD WITHOUT A LEGAL DEFENSE: AN OUTFIELDER PINCH HIT FOR THE SHORTSTOP, AND THE
+    # BENCH HAS A SHORTSTOP. THE CLUB SETS ITS DEFENSE BEFORE THE FIRST PITCH.
+    with_ss = with_bench(tf.CHALLENGER, "a", suffixes=("BE1", "BE2", "BESS"))
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].due_up_id == "aSS" and "aSS" not in s.sides[AWAY].unbatted_ids
+                                       and s.situation.inning < 9, away=with_ss)
+    actions = [*actions, LiveAction(side=AWAY, kind=K.PINCH_HIT, player_id="aBE1", for_player_id="aSS")]
+    actions, state = until(live, actions, lambda s: s.is_final or s.pending.decision == K.SET_DEFENSE)
+    check("the club is asked to set its defense", state.pending.decision == K.SET_DEFENSE and state.pending.side == AWAY, str(state.pending))
+    check("with what's wrong", any("SS" in p for p in state.pending.problems), str(state.pending.problems))
+    suggested = state.pending.suggested_defense
+    check("the suggestion brings in the shortstop", any(a.player_id == "aBESS" and a.position.value == "SS" for a in suggested), str(suggested))
+    as_is = [a.model_copy(update={"player_id": a.for_player_id, "position": state.sides[AWAY].positions[a.for_player_id]}) for a in suggested]
+    check("the lineup as it stands is refused", refused(live, actions, LiveAction(side=AWAY, kind=K.SET_DEFENSE, defense=as_is)))
+    state = live.apply(actions, LiveAction(side=AWAY, kind=K.SET_DEFENSE, defense=suggested))
+    check("the suggestion takes the field", state.pending.roll == RollKind.PITCH and state.sides[AWAY].positions.get("aBESS") is not None
+          and state.sides[AWAY].positions["aBESS"].value == "SS", str(state.sides[AWAY].positions))
+
+    # A DEFENSIVE CHANGE QUEUED WHILE AT BAT GOES IN AS THE CLUB TAKES THE FIELD.
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.situation.inning < 9)
+    mine = state.sides[AWAY]
+    lf = next(pid for pid, pos in mine.positions.items() if pos.value == "LF")
+    keep = lambda: [{"for_player_id": pid, "player_id": pid, "position": pos} for pid, pos in mine.positions.items()]
+    change = [a if a["for_player_id"] != lf else {**a, "player_id": mine.bench_ids[0]} for a in keep()]
+    catcher = next(pid for pid, pos in mine.positions.items() if pos.value == "CA")
+    wrong = [{**a, "position": "SS"} if a["for_player_id"] == catcher else {**a, "position": "CA"} if a["position"].value == "SS" else a for a in keep()]
+    check("a defense with a player where he can't play is refused", refused(live, actions, LiveAction(side=AWAY, kind=K.DEFENSE, defense=wrong)))
+    actions = [*actions, LiveAction(side=AWAY, kind=K.DEFENSE, defense=change)]
+    check("a second defensive change is refused", refused(live, actions, LiveAction(side=AWAY, kind=K.DEFENSE, defense=change)))
+    actions, state = until(live, actions, lambda s: s.is_final or (s.pending.roll == RollKind.PITCH and batting_side(s) == HOME))
+    check("it goes in as the club takes the field", state.sides[AWAY].positions.get(mine.bench_ids[0]) is not None and lf not in state.sides[AWAY].lineup_ids,
+          str(state.sides[AWAY].positions))
+
+    # BACKUPS (A DISCOUNTED BENCH): NO PINCH HITTING OR FIELDING BEFORE THE 7TH, PINCH RUNNING ANY TIME.
+    backups = with_bench(tf.CHALLENGER, "a", bench_pts_multiplier=0.2)
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].due_up_id not in s.sides[AWAY].unbatted_ids and s.situation.inning < 6, away=backups)
+    mine = state.sides[AWAY]
+    check("a discounted bench is all backups", sorted(mine.backup_ids) == sorted(mine.bench_ids), str(mine.backup_ids))
+    check("backups can't pinch hit early", not mine.backups_can_pinch_hit and refused(live, actions, LiveAction(side=AWAY, kind=K.PINCH_HIT, player_id=mine.bench_ids[0], for_player_id=mine.due_up_id)))
+    change = [{"for_player_id": pid, "player_id": mine.bench_ids[0] if pos.value == "LF" else pid, "position": pos} for pid, pos in mine.positions.items()]
+    check("or come in on defense early", refused(live, actions, LiveAction(side=AWAY, kind=K.DEFENSE, defense=change)))
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].due_up_id not in s.sides[AWAY].unbatted_ids and s.situation.inning >= 7, away=backups)
+    check("from the 7th they can pinch hit", state.sides[AWAY].backups_can_pinch_hit
+          and not refused(live, actions, LiveAction(side=AWAY, kind=K.PINCH_HIT, player_id=state.sides[AWAY].bench_ids[0], for_player_id=state.sides[AWAY].due_up_id)))
+    live, actions, state = first_state(lambda s: away_pitch(s) and len(s.sides[AWAY].runner_ids) > 0 and s.situation.inning < 6
+                                       and s.sides[AWAY].positions[s.sides[AWAY].runner_ids[0]].value not in ("LF", "RF", "DH"), away=backups)
+    runner = state.sides[AWAY].runner_ids[0]
+    backup = state.sides[AWAY].bench_ids[0]
+    actions = [*actions, LiveAction(side=AWAY, kind=K.PINCH_RUN, player_id=backup, for_player_id=runner)]
+    check("a backup can pinch run early", live.replay(actions).sides[AWAY].queued[-1].kind == K.PINCH_RUN)
+    actions, state = until(live, actions, lambda s: s.is_final or (s.pending.roll == RollKind.PITCH and batting_side(s) == HOME))
+    position = state.sides[AWAY].positions.get(backup)
+    check("but he doesn't take the field before the 7th", position is not None and position.value == "DH", str(position))
+
+
+def test_defense_rules() -> None:
+    print("\nDEFENSE RULES")
+    row = with_bench(tf.CHALLENGER, "a", suffixes=("BE1", "BESS"))
+    team = build_club(tf.entrant(row), frozen_cards(row["roster"]), schedule_key="AWAY")
+    setup_game(home=build_club(tf.entrant(OPPONENT), frozen_cards(OPPONENT["roster"]), schedule_key="HOME"), away=team)
+    by_name = {p.name: p for p in team.position_players}
+    team.pinch_hit(sub=by_name["aBE1"], for_player=by_name["aSS"])
+    check("an outfielder at short is no legal defense", any("SS" in p for p in team.defense_problems(field_inning=1)), str(team.defense_problems(field_inning=1)))
+    best = team.best_defense(field_inning=1)
+    check("the sim brings in the shortstop", best is not None and any(a.player_id == by_name["aBESS"].id and a.position.value == "SS" for a in best), str(best))
+    check("and moves no one else", best is not None and sum(1 for a in best if a.player_id == a.for_player_id and a.position != by_name[next(p.name for p in team.batting_order if p.id == a.player_id)].position_slot) == 0)
+    team.set_defense(best)
+    check("which is legal", team.defense_problems(field_inning=1) == [])
+    check("and the infield total counts him", team.infield_defense == sum(team.position_map[slot].defense_for_position_slot(slot) for slot in team.position_map if slot.value in ("1B", "2B", "3B", "SS")))
 
 
 def test_autopilot() -> None:
@@ -619,6 +771,8 @@ if __name__ == "__main__":
     test_throws()
     test_baserunning()
     test_moves()
+    test_lineup_moves()
+    test_defense_rules()
     test_autopilot()
     test_api()
     test_faceoff()

@@ -2,7 +2,7 @@
  * @fileoverview Reading a live game's state for the screen: whose turn it is, who's at the plate and
  * on the mound right now, and what a player's pending moves are.
  */
-import type { LiveAction, LiveDecision, LiveGame, LiveGameState, LiveSeat, LiveSide, RollKind, RunnerOption } from "../../../api/liveGame";
+import { LINEUP_SLOTS, type DefenseAssignment, type LiveAction, type LiveDecision, type LiveGame, type LiveGameState, type LiveSeat, type LiveSide, type LiveSideState, type RollKind, type RunnerOption } from "../../../api/liveGame";
 import type { SimTimelineLiveEdge } from "../../../domain/adapters/fromSim";
 import type { PlayerRef } from "../../../domain/game";
 import type { PendingRunnerThrow } from "../../games/SimRunnerRolls";
@@ -93,7 +93,44 @@ export function describeQueued(action: LiveAction, names: Record<string, string>
     if (action.kind === "pinch_hit") return `${name(action.player_id)} pinch hits for ${name(action.for_player_id)}`;
     if (action.kind === "pitching_change") return `${name(action.player_id)} comes in to pitch`;
     if (action.kind === "steal") return `${listNames((action.player_ids ?? []).map(name))} ${(action.player_ids ?? []).length > 1 ? "steal" : "steals"} on the pitch`;
+    if (action.kind === "pinch_run") return `${name(action.player_id)} pinch runs for ${name(action.for_player_id)}`;
+    if (action.kind === "defense") {
+        const changes = (action.defense ?? []).filter((a) => a.player_id !== a.for_player_id).map((a) => `${name(a.player_id)} in at ${a.position}`);
+        return `Defensive change${changes.length ? `: ${changes.join(", ")}` : ""}, when you next take the field or change pitchers`;
+    }
     return "";
+}
+
+/** The lineup as it stands, as a defense to edit. */
+export const currentDefense = (mine: LiveSideState): DefenseAssignment[] =>
+    mine.lineup_ids.map((id) => ({ for_player_id: id, player_id: id, position: mine.positions?.[id] ?? "DH" }));
+
+/** First inning a backup can take the field or pinch hit in (`defense.py`'s `BACKUP_INNING`). */
+export const BACKUP_INNING = 7;
+
+/** The note for backups who can't do something yet. */
+export const backupNote = (count: number, doing: string, from: string) =>
+    `${count === 1 ? "Your backup" : `Your ${count} backups`} can ${doing} from ${from}.`;
+
+/** What keeps `rows` from being a legal defense when this club next takes the field, as sentences.
+ *  Mirrors `DefenseRules.problems` (`core/simulation/defense.py`), which the server checks again. */
+export function defenseProblems(rows: DefenseAssignment[], mine: LiveSideState, names: Record<string, string>): string[] {
+    const name = (id: string) => names[id] || "A player";
+    const problems: string[] = [];
+    for (const slot of LINEUP_SLOTS) {
+        const held = rows.filter((row) => row.position === slot);
+        if (held.length === 0) problems.push(`No one is at ${slot}.`);
+        else if (held.length > 1) problems.push(`${listNames(held.map((row) => name(row.player_id)))} are both at ${slot}.`);
+    }
+    const backups = new Set(mine.backup_ids ?? []);
+    for (const row of rows) {
+        const isEntering = row.player_id !== row.for_player_id;
+        if (!(mine.eligible_positions?.[row.player_id] ?? []).includes(row.position)) problems.push(`${name(row.player_id)} can't play ${row.position}.`);
+        else if (backups.has(row.player_id) && !mine.backups_can_field && (row.position !== "DH" || isEntering)) {
+            problems.push(`${name(row.player_id)} is a backup and can't come in before the ${BACKUP_INNING}th.`);
+        }
+    }
+    return problems;
 }
 
 /** "Smith", "Smith and Jones". */
@@ -108,7 +145,7 @@ export const blockedRunners = (options: RunnerOption[], picked: Set<string>): Ru
     options.filter((option) => picked.has(option.runner_id) && option.blocked_by && !picked.has(option.blocked_by));
 
 /** The Manager panel's tabs. */
-export type SubPickerMode = "pitcher" | "pinch" | "steal";
+export type SubPickerMode = "pitcher" | "pinch" | "run" | "steal" | "defense";
 
 /** Which move the Manager panel opens on: the one this club can make right now, a pitching change
  *  while it's in the field and a pinch hitter while it's at bat. */
@@ -121,13 +158,22 @@ export function defaultPickerMode(game: LiveGame): SubPickerMode {
 export type LiveTurn = { label: string; isWaiting: boolean };
 
 /** Each roll or call as a turn: "Your throw", "Waiting on the Yankees to throw". */
-const TURN_VERB: Record<RollKind | LiveDecision, string> = { pitch: "pitch", swing: "swing", steal: "throw", advance: "throw", send: "send runners", throw_at: "pick a throw" };
+const TURN_VERB: Record<RollKind | LiveDecision, string> = {
+    pitch: "pitch", swing: "swing", steal: "throw", advance: "throw", send: "send runners", throw_at: "pick a throw",
+    answer_change: "answer the pitching change", set_defense: "set its defense",
+};
 
 /** Whose turn it is, for a call this player makes. */
-const DECISION_TURN_LABEL: Record<LiveDecision, string> = { send: "Send runners or hold them", throw_at: "Pick your throw" };
+const DECISION_TURN_LABEL: Record<LiveDecision, string> = {
+    send: "Send runners or hold them", throw_at: "Pick your throw",
+    answer_change: "Pinch hit, or let him hit", set_defense: "Set your defense",
+};
 
 /** What the next-move button says for each call. */
-export const DECISION_BUTTON_LABEL: Record<LiveDecision, string> = { send: "Send", throw_at: "Throw" };
+export const DECISION_BUTTON_LABEL: Record<LiveDecision, string> = { send: "Send", throw_at: "Throw", answer_change: "Answer", set_defense: "Defense" };
+
+/** Calls about the lineup rather than the bases. */
+export const isLineupDecision = (decision?: LiveDecision | null): boolean => decision === "answer_change" || decision === "set_defense";
 
 /** What the next-move button says for each roll. */
 export const ROLL_BUTTON_LABEL: Record<RollKind, string> = { pitch: "Pitch", swing: "Swing", steal: "Throw", advance: "Throw" };
@@ -151,8 +197,9 @@ export function liveTurnLabel(game: LiveGame): LiveTurn | null {
  *  in, so the board can hold it until the field has caught up to that move. */
 export type LiveTeamMove = { side: LiveSide; key: string; seq: number; label: string; text: string };
 
-/** The substitutions each club made between `before` and `after`: a new pitcher on the mound, and
- *  anyone who took over a spot in the batting order (a pinch hitter while the club is at bat). */
+/** The substitutions each club made between `before` and `after`: a new pitcher on the mound, anyone
+ *  who took over a spot in the batting order (a pinch hitter or runner while the club is at bat, a
+ *  defensive sub in the field), and anyone who moved to a new spot. */
 export function teamMovesBetween(before: LiveGameState, after: LiveGameState): LiveTeamMove[] {
     const name = (id: string) => after.player_names[id] || before.player_names[id] || "Player";
     const batting = sidesInPlay(after)?.batting;
@@ -169,8 +216,16 @@ export function teamMovesBetween(before: LiveGameState, after: LiveGameState): L
         now.lineup_ids.forEach((id, slot) => {
             const replaced = was.lineup_ids[slot];
             // A pitcher batting for himself moves with the pitching change above.
-            if (!replaced || replaced === id || id === now.pitcher_id) return;
-            move(side === batting ? "Pinch hitter" : "Substitution", `${name(id)} for ${name(replaced)}`, id);
+            if (!replaced || id === now.pitcher_id) return;
+            if (replaced === id) {
+                const from = was.positions?.[id];
+                const to = now.positions?.[id];
+                if (from && to && from !== to) move("Defensive change", `${name(id)} to ${to}`, `${id}:${to}`);
+                return;
+            }
+            const label = side !== batting ? "Defensive change"
+                : (now.runner_ids ?? []).includes(id) || (was.runner_ids ?? []).includes(replaced) ? "Pinch runner" : "Pinch hitter";
+            move(label, `${name(id)} for ${name(replaced)}`, id);
         });
     }
     return moves;

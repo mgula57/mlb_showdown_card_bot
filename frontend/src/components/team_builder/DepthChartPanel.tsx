@@ -4,7 +4,7 @@ import { ROTATION_ROLES } from '../../api/userTeams';
 import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { CardItemFromCardDatabaseRecord, CardItemSkeleton } from '../cards/CardItem';
 import { FaPlus, FaPencil, FaChevronUp, FaChevronDown, FaArrowsUpDownLeftRight } from 'react-icons/fa6';
-import { defenseAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
+import { fieldingAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, twoWayPtsMultipliers, orderedBullpen, withBullpenOrder, withToggledCloser } from '../../domain/roster';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
 import { rosterSlotCost, sidePoints, twoWayCardCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
@@ -294,12 +294,12 @@ export function DepthChartPanel({
     const totalDefOF = OF_POSITIONS.reduce((sum, pos) => {
         const slot = slotByPos[pos];
         const card = slot ? cardMap[slot.card_id] : null;
-        return sum + (defenseAtPosition(card?.positions_and_defense, pos) ?? 0);
+        return sum + (fieldingAtPosition(card?.positions_and_defense, pos) ?? 0);
     }, 0);
     const totalDefIF = IF_POSITIONS.reduce((sum, pos) => {
         const slot = slotByPos[pos];
         const card = slot ? cardMap[slot.card_id] : null;
-        return sum + (defenseAtPosition(card?.positions_and_defense, pos) ?? 0);
+        return sum + (fieldingAtPosition(card?.positions_and_defense, pos) ?? 0);
     }, 0);
 
     // Filled card lists for KPI builders

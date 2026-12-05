@@ -107,8 +107,13 @@ class DraftCard:
         return self.is_pitcher and Position.SP in self.positions
 
     def can_play(self, field_position: str) -> bool:
-        """Whether this hitter can man a lineup spot."""
+        """Whether this hitter's card covers a lineup spot. The auto-drafter fills needs with these."""
         return not self.is_pitcher and bool(self.positions & _FIELD_VALID_POSITIONS[field_position])
+
+    def can_be_placed(self, field_position: str) -> bool:
+        """Whether a drafter may put this hitter in a lineup spot: one his card covers, or first
+        base, which any hitter may play out of position (fielding -1, or -2 with no position)."""
+        return self.can_play(field_position) or (field_position == '1B' and not self.is_pitcher)
 
 
 @dataclass
@@ -213,7 +218,7 @@ class DraftRoster:
             return self.open_rotation_roles
         if card.is_pitcher:
             return ['RP'] if self.bullpen_count < self.settings.min_bullpen or self.slack > 0 else []
-        slots = [pos for pos in self.open_field_positions if card.can_play(pos)]
+        slots = [pos for pos in self.open_field_positions if card.can_be_placed(pos)]
         if self.bench_count < self.settings.min_bench or self.slack > 0:
             slots.append('BE')
         return slots

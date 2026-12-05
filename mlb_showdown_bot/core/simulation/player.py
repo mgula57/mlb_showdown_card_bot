@@ -13,6 +13,15 @@ from .runners import Runner
 
 #-------------------------------------------------------
 
+# FIELDING FOR A PLAYER IN A SPOT HIS CARD DOESN'T LIST: -1, OR -2 FOR A PLAYER WITH NO POSITION IN
+# THE FIELD AT ALL (THE TABLETOP RULEBOOK'S FIRST BASE OUT OF POSITION). MIRRORED IN THE FRONTEND'S
+# `fieldingAtPosition` (components/shared/DefenseUtils.ts).
+OUT_OF_POSITION_FIELDING = -1
+NO_POSITION_FIELDING = -2
+
+# THE EIGHT SPOTS IN THE FIELD.
+FIELD_SLOTS = (PositionSlot.CA, PositionSlot._1B, PositionSlot._2B, PositionSlot._3B, PositionSlot.SS, PositionSlot.LF, PositionSlot.CF, PositionSlot.RF)
+
 class SimPlayer(BaseModel):
     """A ShowdownPlayerCard wrapped with simulation state.
 
@@ -107,8 +116,24 @@ class SimPlayer(BaseModel):
     def has_position(self, position: Position) -> bool:
         return self.card.has_position(position)
 
+    def qualifies_at(self, position_slot: PositionSlot) -> bool:
+        """His card lists a position that covers `position_slot`."""
+        return any(self.card.has_position(position) for position in position_slot.valid_positions)
+
+    @property
+    def has_field_position(self) -> bool:
+        """His card lists at least one spot in the field (not just DH)."""
+        return any(self.qualifies_at(slot) for slot in FIELD_SLOTS)
+
     def defense_for_position_slot(self, position_slot: PositionSlot) -> int:
-        return self.card.defense_for_position_slot(position_slot)
+        """His Fielding (Arm at catcher) in `position_slot`. Out of position he fields at -1, or -2
+        with no position on his card at all, as the tabletop rulebook plays first base out of
+        position. 0 for a slot with no defense (DH, the mound)."""
+        if not position_slot.has_defense:
+            return 0
+        if self.qualifies_at(position_slot):
+            return self.card.defense_for_position_slot(position_slot)
+        return OUT_OF_POSITION_FIELDING if self.has_field_position else NO_POSITION_FIELDING
 
     # ------------------------------------------------------------------
     # SIMULATION
@@ -219,7 +244,14 @@ class SimPitcher(SimPlayer):
         # LIKE 2.9999999 FROM FLOORING INTO THE INNING BEFORE.
         entry_inning = int(self.start_inning + 1e-6) if self.start_inning else 1
         innings_pitched_in = inning.inning - entry_inning + 1
-        return max(0, innings_pitched_in - self.ip)
+        return max(0, innings_pitched_in - self.effective_ip)
+
+    @property
+    def effective_ip(self) -> int:
+        """His IP less 1 for every 3 runs charged to him (the rulebook's expert innings pitched),
+        from the pitch after the third run. Can go below 0. An IP 7 pitcher who has given up 12
+        runs pitches as an IP 3, so he's at -2 in the 5th."""
+        return self.ip - self.runs_allowed // 3
 
     def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None) -> bool:
         """Args:

@@ -177,8 +177,9 @@ export const activeRotationRoles = (numStarters: number): string[] => ROTATION_R
 
 /**
  * Every roster position `card` could be drafted into, in roster-slot notation (C, not CA):
- * the field spots its positions cover plus DH and bench for hitters; the rotation roles for a
- * starter; the generic 'RP' for any other pitcher.
+ * the field spots its positions cover plus first base, DH and bench for hitters; the rotation
+ * roles for a starter; the generic 'RP' for any other pitcher. Any hitter can play first base,
+ * out of position (see `fieldingAtPosition`), as the tabletop rules allow.
  */
 export function getEligiblePositions(card: CardDatabaseRecord, numStarters: number): string[] {
     if (card.is_pitcher) {
@@ -186,5 +187,5 @@ export function getEligiblePositions(card: CardDatabaseRecord, numStarters: numb
         // The bullpen is free-form — every reliever is a generic 'RP', no closer slot.
         return ['RP'];
     }
-    return [...new Set([...expandCardPositions(Object.keys(card.positions_and_defense)), 'DH', 'BE'])];
+    return [...new Set([...expandCardPositions(Object.keys(card.positions_and_defense)), '1B', 'DH', 'BE'])];
 }

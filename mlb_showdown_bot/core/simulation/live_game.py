@@ -18,12 +18,22 @@ Turn order, per plate appearance: the defense rolls the pitch, then the offense 
 A throw on the bases is the defense's roll too: a runner stealing goes on the pitch, so the defense
 throws before the pitch is shown, and a runner sent for an extra base after the ball is in play
 waits on the defense's throw before the plate appearance ends.
-A pitching change or a pinch hitter is never a turn of its own. Either club can queue one at any
-time, and it applies at the next point it can:
+A substitution is never a turn of its own. Either club can queue one at any time, and it applies at
+the next point it can, in the rulebook's order once the defense rolls the pitch (the club at bat
+pinch runs and pinch hits, then the defense changes pitchers):
   - a pitching change before that club's next pitch roll is resolved (so on its own pitch turn,
     before the roll that's about to be made);
   - a pinch hitter when the batter he's named for next comes up, provided that batter isn't
-    already at the plate.
+    already at the plate and, if he started, has batted once;
+  - a pinch runner on the next pitch, for a runner on base now;
+  - a defensive change (`DEFENSE`, the whole lineup's spots) when the club next takes the field or
+    changes pitchers.
+Two of them are turns the game waits on:
+  - after a pitching change the club at bat may pinch hit again, or let the batter hit
+    (`ANSWER_CHANGE`);
+  - a club taking the field without a legal defense (after a pinch hitter or runner) sets one
+    (`SET_DEFENSE`), from the sim's suggestion or its own.
+Backups (a discounted bench) wait until the 7th to pinch hit or take the field (`defense.py`).
 Baserunning is each manager's call, as on the tabletop:
   - a steal is queued by the club at bat while the defense is about to pitch (`STEAL`, its runners),
     and runs on that pitch;
@@ -47,6 +57,7 @@ from pydantic import BaseModel
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..shared.player_position import PositionSlot
 from .controller import GameController, RollKind
+from .defense import DefenseAssignment, DefenseRules
 from .game import Game
 from .inning import Inning
 from .matchup import MatchupClub, MatchupError, build_club, play_game, setup_game
@@ -85,10 +96,18 @@ class LiveActionKind(str, Enum):
     STEAL = 'steal'
     SEND = 'send'
     THROW_AT = 'throw_at'
+    # LINEUP: A PINCH RUNNER OR A DEFENSIVE CHANGE IS QUEUED; AN ANSWER TO A PITCHING CHANGE AND A
+    # DEFENSE SET TO TAKE THE FIELD ARE TURNS.
+    PINCH_RUN = 'pinch_run'
+    DEFENSE = 'defense'
+    ANSWER_CHANGE = 'answer_change'
+    SET_DEFENSE = 'set_defense'
 
 
 # ACTIONS THE GAME STOPS AND WAITS FOR, IN ORDER. EVERYTHING ELSE IS QUEUED UNTIL IT CAN APPLY.
-_TURN_KINDS = frozenset({LiveActionKind.ROLL, LiveActionKind.SEND, LiveActionKind.THROW_AT})
+_TURN_KINDS = frozenset({LiveActionKind.ROLL, LiveActionKind.SEND, LiveActionKind.THROW_AT, LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE})
+# CALLS MADE BEFORE THE PLATE APPEARANCE STARTS, SO NO MATCHUP IS LOCKED IN WHILE THE GAME WAITS ON ONE.
+_BEFORE_PITCH_DECISIONS = frozenset({LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE})
 
 
 class LiveAction(BaseModel):
@@ -97,13 +116,15 @@ class LiveAction(BaseModel):
     side: LiveSide
     kind: LiveActionKind
     roll: Optional[RollKind] = None
-    # PITCHING_CHANGE: THE RELIEVER COMING IN. PINCH_HIT: THE BENCH PLAYER GOING UP. THROW_AT: THE
-    # RUNNER THROWN AT.
+    # PITCHING_CHANGE: THE RELIEVER COMING IN. PINCH_HIT / PINCH_RUN / ANSWER_CHANGE: THE BENCH
+    # PLAYER GOING IN (NONE ON AN ANSWER LETS THE BATTER HIT). THROW_AT: THE RUNNER THROWN AT.
     player_id: Optional[str] = None
     # STEAL / SEND: THE RUNNERS GOING. AN EMPTY SEND HOLDS EVERYONE.
     player_ids: Optional[list[str]] = None
-    # PINCH_HIT: THE LINEUP PLAYER HE BATS FOR.
+    # PINCH_HIT: THE LINEUP PLAYER HE BATS FOR. PINCH_RUN: THE RUNNER HE RUNS FOR.
     for_player_id: Optional[str] = None
+    # DEFENSE / SET_DEFENSE: EVERY BATTING SLOT'S PLAYER AND SPOT AFTER THE CHANGE.
+    defense: Optional[list[DefenseAssignment]] = None
     # AUTOPILOT: ON OR OFF.
     enabled: Optional[bool] = None
     # AUTOPILOT: SWITCHED ON BY THE IDLE TIMER RATHER THAN THE PLAYER.
@@ -151,12 +172,17 @@ class PendingRoll(BaseModel):
     side: LiveSide
     # NONE WHILE THE GAME WAITS ON A DECISION RATHER THAN A DIE.
     roll: Optional[RollKind] = None
-    # SEND (THE CLUB AT BAT SENDS RUNNERS OR HOLDS THEM) OR THROW_AT (THE DEFENSE PICKS ITS THROW).
+    # SEND (THE CLUB AT BAT SENDS RUNNERS OR HOLDS THEM), THROW_AT (THE DEFENSE PICKS ITS THROW),
+    # ANSWER_CHANGE (THE CLUB AT BAT PINCH HITS AFTER A PITCHING CHANGE, OR DOESN'T) OR SET_DEFENSE
+    # (THE CLUB TAKING THE FIELD MAKES ITS DEFENSE LEGAL).
     decision: Optional[LiveActionKind] = None
     # THROW_AT: WHETHER THE RUNNERS ARE STEALING OR TRYING FOR AN EXTRA BASE.
     throw_kind: Optional[RollKind] = None
     # THE RUNNERS THE DECISION IS ABOUT.
     options: list[RunnerOption] = []
+    # SET_DEFENSE: THE SIM MANAGER'S LEGAL DEFENSE, AND WHAT'S WRONG WITH THE ONE ON THE FIELD.
+    suggested_defense: list[DefenseAssignment] = []
+    problems: list[str] = []
     # SET ONCE THE PLATE APPEARANCE HAS STARTED (EVERY ROLL BUT THE PITCH): THE MATCHUP IS LOCKED IN.
     pitcher_id: Optional[str] = None
     hitter_id: Optional[str] = None
@@ -179,7 +205,7 @@ class LiveSideState(BaseModel):
     side: LiveSide
     autopilot: bool
     pitcher_id: str
-    # CONTROL LOST TO FATIGUE ON THE NEXT PITCH (`SimPitcher.fatigue_penalty`).
+    # TAKEN OFF THE NEXT PITCH FOR FATIGUE: INNINGS PAST HIS IP, LESS 1 IP PER 3 RUNS (`SimPitcher.fatigue_penalty`).
     pitcher_fatigue: int = 0
     # WHETHER THE SIM'S MANAGER WOULD PULL HIM NOW. A HINT, NEVER FORCED ON A PERSON.
     pitcher_is_tired: bool = False
@@ -191,8 +217,21 @@ class LiveSideState(BaseModel):
     # THE BATTER LOCKED IN AT THE PLATE, WHO CAN NO LONGER BE PINCH HIT FOR.
     at_bat_id: Optional[str] = None
     queued: list[LiveAction] = []
-    # THE CLUB AT BAT, WHILE THE DEFENSE IS ABOUT TO PITCH: THE RUNNERS WHO CAN STEAL ON IT.
+    # THE CLUB AT BAT, WHILE THE DEFENSE IS ABOUT TO PITCH: THE RUNNERS WHO CAN STEAL ON IT, AND
+    # EVERY RUNNER ON BASE (WHO CAN BE PINCH RUN FOR).
     steal_options: list[RunnerOption] = []
+    runner_ids: list[str] = []
+    # EACH LINEUP PLAYER'S SPOT, AND THE SPOTS EACH LINEUP OR BENCH PLAYER MAY PLAY.
+    positions: dict[str, PositionSlot] = {}
+    eligible_positions: dict[str, list[PositionSlot]] = {}
+    # STARTERS WHO HAVEN'T BATTED YET, SO CAN'T BE PINCH HIT FOR.
+    unbatted_ids: list[str] = []
+    # BENCH PLAYERS BOUGHT AT THE BENCH DISCOUNT, AND WHETHER THEY CAN PINCH HIT IN THE CLUB'S NEXT
+    # TURN AT BAT AND TAKE THE FIELD IN ITS NEXT TURN IN IT (`field_inning`).
+    backup_ids: list[str] = []
+    backups_can_pinch_hit: bool = True
+    backups_can_field: bool = True
+    field_inning: int = 1
 
 
 class LiveSituation(BaseModel):
@@ -244,6 +283,8 @@ class ScriptedController(GameController):
         self._side_for_team = side_for_team
         self.autopilot = {side: side in sim_sides for side in LiveSide}
         self.queued: dict[LiveSide, list[LiveAction]] = {side: [] for side in LiveSide}
+        # A RUNNER PINCH RUN FOR -> HIS PINCH RUNNER, SO A STEAL CALLED FOR THE RUNNER GOES WITH HIS SUB.
+        self._ran_for: dict[str, str] = {}
 
     def _side(self, team: SimTeam) -> LiveSide:
         return self._side_for_team[id(team)]
@@ -286,10 +327,61 @@ class ScriptedController(GameController):
         sub = self._pop(side, LiveActionKind.PINCH_HIT, for_player_id=real_card_id(due_up.id))
         if sub is None:
             return None
-        player = next((p for p in team.bench_hitters() if real_card_id(p.id) == sub.player_id), None)
+        return self._bench_player(team, sub.player_id)
+
+    @staticmethod
+    def _bench_player(team: SimTeam, player_id: Optional[str]) -> SimPlayer:
+        player = next((p for p in team.bench_hitters() if real_card_id(p.id) == player_id), None)
         if player is None:
-            raise LiveMatchError('That pinch hitter is no longer available.')
+            raise LiveMatchError('That player is no longer on the bench.')
         return player
+
+    def answer_pitching_change(self, team: SimTeam, due_up: SimPlayer, inning: Inning) -> Optional[SimPlayer]:
+        side = self._side(team)
+        if self.autopilot[side] or not team.can_be_pinch_hit_for(due_up) or not any(team.can_pinch_hit(p, inning) for p in team.bench_hitters()):
+            return None
+        action = self._await_decision(side, LiveActionKind.ANSWER_CHANGE, PendingRoll(
+            side=side, decision=LiveActionKind.ANSWER_CHANGE, hitter_id=real_card_id(due_up.id),
+        ))
+        return self._bench_player(team, action.player_id) if action.player_id else None
+
+    def choose_pinch_runners(self, team: SimTeam, inning: Inning) -> list[tuple[SimPlayer, SimPlayer]]:
+        side = self._side(team)
+        self._drain()
+        on_base = {r.id for r in inning.runners.runners}
+        subs: list[tuple[SimPlayer, SimPlayer]] = []
+        while (action := self._pop(side, LiveActionKind.PINCH_RUN)) is not None:
+            runner = next((p for p in team.batting_order if real_card_id(p.id) == action.for_player_id and p.id in on_base), None)
+            # A RUNNER NO LONGER ON BASE HAS NO ONE TO RUN FOR.
+            if runner is None:
+                continue
+            subs.append((self._bench_player(team, action.player_id), runner))
+            self._ran_for[action.for_player_id] = action.player_id
+        return subs
+
+    def choose_defense(self, team: SimTeam, inning: Inning) -> Optional[list[DefenseAssignment]]:
+        self._drain()
+        change = self._pop(self._side(team), LiveActionKind.DEFENSE)
+        return self._sim_ids(team, change.defense) if change is not None else None
+
+    def fix_defense(self, team: SimTeam, inning: Inning, suggested: list[DefenseAssignment], problems: list[str]) -> Optional[list[DefenseAssignment]]:
+        side = self._side(team)
+        if self.autopilot[side]:
+            return None
+        action = self._await_decision(side, LiveActionKind.SET_DEFENSE, PendingRoll(
+            side=side, decision=LiveActionKind.SET_DEFENSE, problems=problems,
+            suggested_defense=[a.model_copy(update={'for_player_id': real_card_id(a.for_player_id), 'player_id': real_card_id(a.player_id)}) for a in suggested],
+        ))
+        return self._sim_ids(team, action.defense)
+
+    @staticmethod
+    def _sim_ids(team: SimTeam, assignments: Optional[list[DefenseAssignment]]) -> list[DefenseAssignment]:
+        """A player's assignments, from the bare card ids the client knows to the engine's ids."""
+        sim_id = {real_card_id(p.id): p.id for p in team.position_players}
+        return [
+            a.model_copy(update={'for_player_id': sim_id.get(a.for_player_id, a.for_player_id), 'player_id': sim_id.get(a.player_id, a.player_id)})
+            for a in assignments or []
+        ]
 
     def before_roll(self, kind: RollKind, team: SimTeam, inning: Inning) -> None:
         side = self._side(team)
@@ -310,7 +402,7 @@ class ScriptedController(GameController):
         # A STEAL IS FOR THE PITCH IT WAS QUEUED BEFORE, SO IT'S TAKEN OFF THE QUEUE HERE EITHER WAY.
         steal = self._pop(side, LiveActionKind.STEAL)
         if steal is not None:
-            ids = set(steal.player_ids or [])
+            ids = {self._ran_for.get(player_id, player_id) for player_id in steal.player_ids or []}
             return [option.runner.id for option in options if real_card_id(option.runner.id) in ids]
         return None if self.autopilot[side] else []
 
@@ -318,7 +410,7 @@ class ScriptedController(GameController):
         side = self._side(team)
         if self.autopilot[side]:
             return None
-        action = self._await_decision(side, LiveActionKind.SEND, options)
+        action = self._await_decision(side, LiveActionKind.SEND, PendingRoll(side=side, decision=LiveActionKind.SEND, options=RunnerOption.from_rolls(options)))
         ids = set(action.player_ids or [])
         return [option.runner.id for option in options if real_card_id(option.runner.id) in ids]
 
@@ -326,11 +418,13 @@ class ScriptedController(GameController):
         side = self._side(team)
         if self.autopilot[side]:
             return None
-        action = self._await_decision(side, LiveActionKind.THROW_AT, options, throw_kind=kind)
+        action = self._await_decision(side, LiveActionKind.THROW_AT, PendingRoll(
+            side=side, decision=LiveActionKind.THROW_AT, throw_kind=kind, options=RunnerOption.from_rolls(options),
+        ))
         return next((option.runner.id for option in options if real_card_id(option.runner.id) == action.player_id), None)
 
-    def _await_decision(self, side: LiveSide, decision: LiveActionKind, options: list[Roll], throw_kind: Optional[RollKind] = None) -> LiveAction:
-        """The next action, which has to be `side`'s `decision`, or stop the game to wait on it."""
+    def _await_decision(self, side: LiveSide, decision: LiveActionKind, pending: PendingRoll) -> LiveAction:
+        """The next action, which has to be `side`'s `decision`, or stop the game to wait on it (`pending`)."""
         self._drain()
         if self._next < len(self._actions):
             action = self._actions[self._next]
@@ -338,7 +432,7 @@ class ScriptedController(GameController):
                 raise LiveMatchError(f"It's not {action.side.value}'s {action.kind.value}.")
             self._next += 1
             return action
-        raise _AwaitingRoll(PendingRoll(side=side, decision=decision, throw_kind=throw_kind, options=RunnerOption.from_rolls(options)))
+        raise _AwaitingRoll(pending)
 
 
 class LiveMatch:
@@ -420,6 +514,8 @@ class LiveMatch:
                 side: self._side_state(
                     side, teams[side], game, controller, at_bat if side == self._batting_side(game) else None,
                     steal_options=self._steal_options(game, pending) if side == self._batting_side(game) and not game.is_game_over else [],
+                    runner_ids=[real_card_id(r.id) for r in game.innings[-1].runners.runners]
+                        if side == self._batting_side(game) and not game.is_game_over and pending is not None and pending.roll == RollKind.PITCH else [],
                 )
                 for side in LiveSide
             },
@@ -429,7 +525,7 @@ class LiveMatch:
     def _locked_matchup(game: Game, pending: Optional[PendingRoll]) -> Optional[SimPlayer]:
         """The batter at the plate while the game waits on a roll in his plate appearance (anything
         after the pitch roll that opens it), else None."""
-        if pending is None or pending.roll == RollKind.PITCH or game.current_plate_appearance is None:
+        if pending is None or pending.roll == RollKind.PITCH or pending.decision in _BEFORE_PITCH_DECISIONS or game.current_plate_appearance is None:
             return None
         return game.current_plate_appearance.hitter
 
@@ -468,10 +564,19 @@ class LiveMatch:
         return RunnerOption.from_rolls(PlateAppearance.steal_options(runners, catcher_arm))
 
     @staticmethod
-    def _side_state(side: LiveSide, club: SimTeam, game: Game, controller: ScriptedController, at_bat: Optional[SimPlayer], steal_options: list[RunnerOption]) -> LiveSideState:
+    def _side_state(side: LiveSide, club: SimTeam, game: Game, controller: ScriptedController, at_bat: Optional[SimPlayer], steal_options: list[RunnerOption], runner_ids: list[str]) -> LiveSideState:
         inning = game.innings[-1]
         pitcher = club.current_pitcher()
         hitter = at_bat if at_bat is not None else club.current_hitter(game=game)
+        # THE CLUB'S NEXT TURN AT BAT AND IN THE FIELD: THIS HALF-INNING'S, OR THE NEXT ONE'S.
+        is_batting = (side == LiveSide.AWAY) == inning.is_top
+        if is_batting:
+            bat_inning, bat_is_top = inning.inning, inning.is_top
+            field_inning = inning.inning + (0 if inning.is_top else 1)
+        else:
+            bat_inning, bat_is_top = (inning.inning, False) if inning.is_top else (inning.inning + 1, True)
+            field_inning = inning.inning
+        bench = club.bench_hitters()
         return LiveSideState(
             side=side,
             autopilot=controller.autopilot[side],
@@ -487,6 +592,14 @@ class LiveMatch:
             at_bat_id=real_card_id(at_bat.id) if at_bat is not None else None,
             queued=controller.queued[side],
             steal_options=steal_options,
+            runner_ids=runner_ids,
+            positions={real_card_id(p.id): p.position_slot for p in club.batting_order},
+            eligible_positions={real_card_id(p.id): DefenseRules.eligible_slots(p) for p in club.batting_order + bench},
+            unbatted_ids=[real_card_id(p.id) for p in club.batting_order if not club.can_be_pinch_hit_for(p)],
+            backup_ids=[real_card_id(p.id) for p in club.position_players if club.is_backup(p)],
+            backups_can_pinch_hit=DefenseRules.backups_can_pinch_hit(bat_inning, bat_is_top),
+            backups_can_field=DefenseRules.backups_can_field(field_inning),
+            field_inning=field_inning,
         )
 
     # ------------------------------------------------------------------
@@ -505,11 +618,23 @@ class LiveMatch:
         if action.side in self.sim_sides and action.kind != LiveActionKind.ROLL:
             raise LiveMatchError('The sim manages that club.')
         mine = state.sides[action.side]
-        queued_ids = {a.player_id for a in mine.queued}
+        # BENCH PLAYERS ALREADY NAMED IN A QUEUED MOVE.
+        queued_ids = {a.player_id for a in mine.queued} | {
+            d.player_id for a in mine.queued if a.kind == LiveActionKind.DEFENSE for d in a.defense or [] if d.player_id != d.for_player_id
+        }
+        backups = set(mine.backup_ids)
 
         if action.kind == LiveActionKind.ROLL:
             if state.pending is None or state.pending.side != action.side or state.pending.roll is None or state.pending.roll != action.roll:
                 raise LiveMatchError("It's not your roll.")
+        elif action.kind in (LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE):
+            pending = state.pending
+            if pending is None or pending.side != action.side or pending.decision != action.kind:
+                raise LiveMatchError("It's not your call.")
+            if action.kind == LiveActionKind.SET_DEFENSE:
+                self._validate_defense(state, mine, action.defense, queued_ids)
+            elif action.player_id is not None:
+                self._validate_pinch_hitter(mine, action.player_id, queued_ids, backups)
         elif action.kind in (LiveActionKind.SEND, LiveActionKind.THROW_AT):
             pending = state.pending
             if pending is None or pending.side != action.side or pending.decision != action.kind:
@@ -530,17 +655,56 @@ class LiveMatch:
             if any(a.kind == LiveActionKind.PITCHING_CHANGE for a in mine.queued):
                 raise LiveMatchError('A pitching change is already on the way.')
         elif action.kind == LiveActionKind.PINCH_HIT:
-            if action.player_id not in mine.bench_ids or action.player_id in queued_ids:
-                raise LiveMatchError('That player is not available to pinch hit.')
+            self._validate_pinch_hitter(mine, action.player_id, queued_ids, backups)
             if action.for_player_id not in mine.lineup_ids:
                 raise LiveMatchError('That batter is not in the lineup.')
             if action.for_player_id == mine.at_bat_id:
                 raise LiveMatchError('He is already at the plate.')
+            if action.for_player_id in mine.unbatted_ids:
+                raise LiveMatchError(f"{state.player_names.get(action.for_player_id, 'A starter')} has to bat once before anyone hits for him.")
             if any(a.kind == LiveActionKind.PINCH_HIT and a.for_player_id == action.for_player_id for a in mine.queued):
                 raise LiveMatchError('A pinch hitter is already set for him.')
+        elif action.kind == LiveActionKind.PINCH_RUN:
+            if action.player_id not in mine.bench_ids or action.player_id in queued_ids:
+                raise LiveMatchError('That player is not available to pinch run.')
+            if action.for_player_id not in mine.runner_ids:
+                raise LiveMatchError('That runner is not on base, or the next pitch has started.')
+            if any(a.kind == LiveActionKind.PINCH_RUN and a.for_player_id == action.for_player_id for a in mine.queued):
+                raise LiveMatchError('A pinch runner is already set for him.')
+        elif action.kind == LiveActionKind.DEFENSE:
+            if any(a.kind == LiveActionKind.DEFENSE for a in mine.queued):
+                raise LiveMatchError('A defensive change is already set.')
+            self._validate_defense(state, mine, action.defense, queued_ids)
         elif action.kind == LiveActionKind.AUTOPILOT:
             if action.enabled is None or bool(action.enabled) == mine.autopilot:
                 raise LiveMatchError('Autopilot is already set that way.')
+
+    @staticmethod
+    def _validate_pinch_hitter(mine: LiveSideState, player_id: Optional[str], queued_ids: set[Optional[str]], backups: set[str]) -> None:
+        if player_id not in mine.bench_ids or player_id in queued_ids:
+            raise LiveMatchError('That player is not available to pinch hit.')
+        if player_id in backups and not mine.backups_can_pinch_hit:
+            raise LiveMatchError('A backup can only pinch hit from the 7th inning (the bottom of the 6th at home).')
+
+    @staticmethod
+    def _validate_defense(state: LiveMatchState, mine: LiveSideState, assignments: Optional[list[DefenseAssignment]], queued_ids: set[Optional[str]]) -> None:
+        """A defense names every batting slot once, brings in only free bench players, and is legal
+        when the club next takes the field (`DefenseRules.problems`)."""
+        assignments = assignments or []
+        if sorted(a.for_player_id for a in assignments) != sorted(mine.lineup_ids):
+            raise LiveMatchError('Set a spot for everyone in the lineup.')
+        player_ids = [a.player_id for a in assignments]
+        if len(set(player_ids)) != len(player_ids):
+            raise LiveMatchError('A player can only be in the lineup once.')
+        entering = {a.player_id for a in assignments if a.player_id != a.for_player_id}
+        if any(player_id not in mine.bench_ids or player_id in queued_ids for player_id in entering):
+            raise LiveMatchError('That player is not on the bench.')
+        problems = DefenseRules.problems(
+            [(a.player_id, a.position) for a in assignments], eligible=mine.eligible_positions, names=state.player_names,
+            backup_ids=set(mine.backup_ids), entering_ids=entering, field_inning=mine.field_inning,
+        )
+        if problems:
+            raise LiveMatchError(problems[0])
 
     @staticmethod
     def _validate_runners(options: list[RunnerOption], player_ids: list[str], allow_none: bool) -> None:

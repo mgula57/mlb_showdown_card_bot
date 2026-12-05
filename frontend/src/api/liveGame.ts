@@ -22,11 +22,23 @@ export type LiveSide = "away" | "home";
 export type RollKind = "pitch" | "swing" | "steal" | "advance";
 /** A throw on the bases. */
 export type ThrowKind = Extract<RollKind, "steal" | "advance">;
-/** `steal` is queued by the club at bat before a pitch; `send` (the club at bat sends runners or holds
- *  them) and `throw_at` (the defense picks who it throws at) are calls the game waits on. */
-export type LiveActionKind = "roll" | "pitching_change" | "pinch_hit" | "autopilot" | "steal" | "send" | "throw_at";
-/** A baserunning call the game waits on. */
-export type LiveDecision = Extract<LiveActionKind, "send" | "throw_at">;
+/** Queued until they apply: a sub, a steal before a pitch, a pinch runner, a defensive change. Calls
+ *  the game waits on: `send` (the club at bat sends runners or holds them), `throw_at` (the defense
+ *  picks who it throws at), `answer_change` (the club at bat pinch hits after a pitching change, or
+ *  doesn't) and `set_defense` (a club taking the field without a legal defense sets one). */
+export type LiveActionKind =
+    | "roll" | "pitching_change" | "pinch_hit" | "autopilot" | "steal" | "send" | "throw_at"
+    | "pinch_run" | "defense" | "answer_change" | "set_defense";
+/** A call the game waits on. */
+export type LiveDecision = Extract<LiveActionKind, "send" | "throw_at" | "answer_change" | "set_defense">;
+
+/** The nine spots in a lineup, as the engine names them (`CA` is the catcher). */
+export const LINEUP_SLOTS = ["CA", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"] as const;
+export type LineupSlot = (typeof LINEUP_SLOTS)[number];
+
+/** One batting slot after a defensive change: who holds it now, who holds it after (the same player,
+ *  or a bench player coming in), and where he plays. */
+export type DefenseAssignment = { for_player_id: string; player_id: string; position: LineupSlot };
 
 export type LiveAction = {
     side: LiveSide;
@@ -36,6 +48,8 @@ export type LiveAction = {
     /** `steal` / `send`: the runners going. An empty send holds everyone. */
     player_ids?: string[] | null;
     for_player_id?: string | null;
+    /** `defense` / `set_defense`: every batting slot after the change. */
+    defense?: DefenseAssignment[] | null;
     enabled?: boolean | null;
     by_timeout?: boolean;
 };
@@ -72,6 +86,9 @@ export type PendingRoll = {
     throw_kind?: ThrowKind | null;
     /** The runners the call is about. */
     options?: RunnerOption[];
+    /** `set_defense`: the sim's legal defense, and what's wrong with the one on the field. */
+    suggested_defense?: DefenseAssignment[];
+    problems?: string[];
     /** Set on every roll after the pitch: the matchup is locked in. */
     pitcher_id?: string | null;
     hitter_id?: string | null;
@@ -100,8 +117,21 @@ export type LiveSideState = {
     due_up_id: string;
     at_bat_id?: string | null;
     queued: LiveAction[];
-    /** The club at bat, while the defense is about to pitch: the runners who can steal on it. */
+    /** The club at bat, while the defense is about to pitch: the runners who can steal on it, and
+     *  every runner on base (who can be pinch run for). */
     steal_options?: RunnerOption[];
+    runner_ids?: string[];
+    /** Each lineup player's spot, and the spots each lineup or bench player may play. */
+    positions?: Record<string, LineupSlot>;
+    eligible_positions?: Record<string, LineupSlot[]>;
+    /** Starters who haven't batted, so can't be pinch hit for yet. */
+    unbatted_ids?: string[];
+    /** Bench players bought at the bench discount: no pinch hitting or fielding before the 7th. */
+    backup_ids?: string[];
+    backups_can_pinch_hit?: boolean;
+    backups_can_field?: boolean;
+    /** The inning the club next takes the field in. */
+    field_inning?: number;
 };
 
 export type LiveGameState = {

@@ -255,20 +255,32 @@ class Game:
 
             team_pitching = self.home_team if inning.is_top else self.away_team
             team_hitting = self.away_team if inning.is_top else self.home_team
+            # A CLUB TAKING THE FIELD MAKES ITS DEFENSIVE CHANGES, AND HAS TO FIELD A LEGAL DEFENSE.
+            if half_inning_pa == 1:
+                self._set_defense(team_pitching, inning, controller, is_taking_field=True)
             # THE DEFENSE'S PITCH ROLL OPENS THE PLATE APPEARANCE. IN A PLAYED GAME THAT'S WHERE PLAY
-            # WAITS, SO BOTH CLUBS' MOVES FOR THIS BATTER (A PITCHING CHANGE, A PINCH HITTER) ARE IN
-            # BY THE TIME THE MATCHUP IS SET BELOW, AND A STEAL PLAYS OUT AFTER THE ROLL.
+            # WAITS, SO BOTH CLUBS' MOVES FOR THIS BATTER ARE IN BY THE TIME THE MATCHUP IS SET BELOW,
+            # AND A STEAL PLAYS OUT AFTER THE ROLL. THE MOVES GO IN THE RULEBOOK'S ORDER: THE CLUB AT
+            # BAT PINCH RUNS AND PINCH HITS, THE DEFENSE CHANGES PITCHERS (WITH ANY DEFENSIVE CHANGE),
+            # AND IF IT DID, THE CLUB AT BAT MAY PINCH HIT AGAIN.
             controller.before_roll(RollKind.PITCH, team_pitching, inning)
-            suggested = team_pitching.suggested_pitcher_change(game_date=self.date, inning=inning, runs_allowed=team_hitting.current_game_stats.totals.get(_RUNS_SCORED, 0), rng=rng)
-            new_pitcher = controller.choose_pitcher(team_pitching, suggested, inning)
-            if new_pitcher is not None:
-                team_pitching.change_pitcher(new_pitcher, inning)
-            pitcher = team_pitching.current_pitcher()
             hitter = team_hitting.current_hitter(game=self)
+            for pinch_runner, runner in controller.choose_pinch_runners(team_hitting, inning):
+                team_hitting.pinch_run(sub=pinch_runner, for_player=runner, runners=inning.runners)
             pinch_hitter = controller.choose_pinch_hitter(team_hitting, hitter, inning)
             if pinch_hitter is not None:
                 team_hitting.pinch_hit(sub=pinch_hitter, for_player=hitter)
                 hitter = pinch_hitter
+            suggested = team_pitching.suggested_pitcher_change(game_date=self.date, inning=inning, runs_allowed=team_hitting.current_game_stats.totals.get(_RUNS_SCORED, 0), rng=rng)
+            new_pitcher = controller.choose_pitcher(team_pitching, suggested, inning)
+            if new_pitcher is not None:
+                team_pitching.change_pitcher(new_pitcher, inning)
+                self._set_defense(team_pitching, inning, controller, is_taking_field=False)
+                pinch_hitter = controller.answer_pitching_change(team_hitting, hitter, inning)
+                if pinch_hitter is not None:
+                    team_hitting.pinch_hit(sub=pinch_hitter, for_player=hitter)
+                    hitter = pinch_hitter
+            pitcher = team_pitching.current_pitcher()
             plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=(pitcher.fatigue_penalty(inning) if controller.applies_fatigue(team_pitching) else 0), was_last_result_single_plus=(single_plus_inning is inning), manager=team_hitting.manager, platoon_roll_adjustment=platoon_roll_adjustment, year=self.date.year, random_roll_adjustments=random_roll_adjustments,
                 # THE FIELDING CLUB THROWS ON EVERY STEAL AND EXTRA-BASE SEND, SO A PLAYED GAME WAITS ON IT THERE.
                 throw_gate=lambda kind, team=team_pitching, half=inning: controller.before_roll(kind, team, half),
@@ -338,6 +350,29 @@ class Game:
 
             if inning.inning >= 9 and (not inning.is_top) and home_score > away_score:
                 self.finalize_game()
+
+    @staticmethod
+    def _set_defense(team, inning: Inning, controller: GameController, is_taking_field: bool) -> None:
+        """A club's defensive change, as it takes the field or changes pitchers (`choose_defense`).
+        Taking the field after a sub, it has to field a legal defense: its manager's
+        (`fix_defense`), else the sim's. Where none can be made the rulebook forfeits the game; the
+        sim plays on with someone out of position instead."""
+        change = controller.choose_defense(team, inning)
+        if change is not None and not team.defense_problems(inning.inning, change):
+            team.set_defense(change)
+        if not is_taking_field or not team.has_substituted:
+            return
+        problems = team.defense_problems(inning.inning)
+        if not problems:
+            return
+        suggested = team.best_defense(inning.inning)
+        if suggested is None:
+            fallback = team.best_defense(inning.inning, allow_out_of_position=True)
+            if fallback is not None:
+                team.set_defense(fallback)
+            return
+        chosen = controller.fix_defense(team, inning, suggested, problems)
+        team.set_defense(chosen if chosen is not None and not team.defense_problems(inning.inning, chosen) else suggested)
 
     def log_entry(self, plate_appearance: PlateAppearance, inning: Inning, outs: int, away_score: int, home_score: int) -> GameLogEntry:
         """One plate appearance's line in the game log, as it stands: `outs` and the scores are the

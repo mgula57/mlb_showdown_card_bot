@@ -213,6 +213,30 @@ class StubDB:
         return "faceoff-id"
 
 
+def test_out_of_position() -> None:
+    """Any hitter a builder lineup puts at first base plays there, at -1 (or -2 with no position
+    on his card), and that's the Fielding the infield throws with."""
+    from mlb_showdown_bot.core.shared.player_position import PositionSlot
+    from mlb_showdown_bot.core.simulation.matchup import MatchupClub, build_club, setup_game
+
+    print("\nOUT OF POSITION")
+    for card_position, expected in (("LF", -1), ("DH", -2)):
+        rows = roster(f"oop{card_position}")
+        cards = stub_cards(rows)
+        first_base_id = next(r["card_id"] for r in rows if r["roster_position"] == "1B")
+        cards[first_base_id] = stub_card(f"{first_base_id}-{card_position}", card_position)
+        row = team_row(CHALLENGER_ID, "OOP", f"oop{card_position}", roster=rows)
+        home = build_club(MatchupClub(team=Team.from_db_row(row)), cards, schedule_key="HOME")
+        away = build_club(MatchupClub(team=Team.from_db_row(team_row(OPPONENT_ID, "BBB", "b"))), stub_cards(OPPONENT["roster"]), schedule_key="AWAY")
+        setup_game(home=home, away=away)
+        at_first = home.position_map.get(PositionSlot._1B)
+        check(f"a {card_position} the lineup puts at 1B starts there", at_first is not None and real_card_id(at_first.id) == first_base_id, str(at_first and at_first.id))
+        if at_first is not None:
+            check(f"a {card_position} at 1B fields at {expected}", at_first.defense_for_position_slot(PositionSlot._1B) == expected, str(at_first.defense_for_position_slot(PositionSlot._1B)))
+            others = sum(p.defense_for_position_slot(slot) for slot, p in home.position_map.items() if slot in (PositionSlot._2B, PositionSlot._3B, PositionSlot.SS))
+            check("and the infield total carries it", home.infield_defense == others + expected, f"{home.infield_defense} vs {others} + {expected}")
+
+
 def post(body: dict, user: str = ME) -> tuple[int, dict]:
     with Flask(__name__).test_request_context("/api/sim/faceoff", method="POST", json=body):
         g.user_id = user
@@ -266,6 +290,7 @@ def test_api() -> None:
 if __name__ == "__main__":
     test_identity()
     test_setup()
+    test_out_of_position()
     test_determinism()
     test_series()
     test_api()
