@@ -24,17 +24,29 @@ const SHORT_WINDOW_ASPECT = 2;
 const SHORT_WINDOW_ASPECT_CLASS = "aspect-[2/1]";
 /** Room left around the focused part, as a share of the window. */
 const FOCUS_PADDING = 0.85;
-/** Where a die on the chart sits, as a share of the card: at the leading edge of the chart (its
- *  left on a chart of rows, its top on one of columns), level with the landed cell once there is one. */
-function chartDieSpot(chartBox: CardImageBox, cells: CardImageBox[], cell?: CardImageBox) {
+/** Whether the chart's results run across in columns (2004+, a strip along the card's foot) rather
+ *  than down in rows (2000-2003). */
+function isChartOfColumns(cells: CardImageBox[]): boolean {
     const centers = cells.map(([x, y, w, h]) => [x + w / 2, y + h / 2]);
     const spread = (axis: 0 | 1) => Math.max(...centers.map((c) => c[axis])) - Math.min(...centers.map((c) => c[axis]));
-    const isColumns = spread(0) > spread(1);
+    return spread(0) > spread(1);
+}
+
+/** Where a die on the chart sits, as a share of the card: at the leading edge of the chart (its
+ *  left on a chart of rows, its top on one of columns), level with the landed cell once there is one.
+ *  On columns it stands just above the chart (`CHART_DIE_ABOVE_CLASS`), clear of the labels. */
+function chartDieSpot(chartBox: CardImageBox, isColumns: boolean, cell?: CardImageBox) {
     const [x, y, w, h] = cell ?? chartBox;
     return isColumns
         ? { left: `${(x + w / 2) * 100}%`, top: `${chartBox[1] * 100}%` }
         : { left: `${chartBox[0] * 100}%`, top: `${(y + h / 2) * 100}%` };
 }
+const CHART_DIE_ABOVE_CLASS = "-translate-x-1/2 -translate-y-full pb-[1cqw]";
+const CHART_DIE_ON_EDGE_CLASS = "-translate-x-1/2 -translate-y-1/2";
+
+/** A chart of columns runs nearly the card's width, so the usual room around the focus would leave
+ *  it unzoomed. It fits edge to edge with only this much room instead. */
+const COLUMNS_CHART_PADDING = 0.98;
 
 /** Card widths across the window at most, so a small badge keeps some of its surroundings. */
 const MAX_ZOOM = 3;
@@ -57,17 +69,19 @@ function unionBox(boxes: CardImageBox[]): CardImageBox | undefined {
 /** Where the card sits behind a window of `windowAspect` to center `focus` in it, as CSS
  *  percentages of the window: the card's width and its left/top offsets. Zooms to fit the focus
  *  with some padding, no further than `MAX_ZOOM`, and never so far out the card leaves a gap at the
- *  window's edge. */
-function framing([x, y, w, h]: CardImageBox, windowAspect: number) {
+ *  window's edge. `padding` is the share of the window the focus may fill; `center` (card fractions)
+ *  moves the point put in the window's middle. */
+function framing([x, y, w, h]: CardImageBox, windowAspect: number, { padding = FOCUS_PADDING, center }: { padding?: number; center?: [number, number] } = {}) {
     const windowHeight = 1 / windowAspect; // in window widths
     // Card width in window widths: fit the focus's width and height, whichever is tighter
     const fitWidth = 1 / w;
     const fitHeight = windowHeight / (h / CARD_ASPECT);
-    const cardWidth = Math.max(1, Math.min(MAX_ZOOM, Math.min(fitWidth, fitHeight) * FOCUS_PADDING));
+    const cardWidth = Math.max(1, Math.min(MAX_ZOOM, Math.min(fitWidth, fitHeight) * padding));
     const cardHeight = cardWidth / CARD_ASPECT;
     const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-    const left = clamp(0.5 - (x + w / 2) * cardWidth, 1 - cardWidth, 0);
-    const top = clamp(windowHeight / 2 - (y + h / 2) * cardHeight, windowHeight - cardHeight, 0);
+    const [centerX, centerY] = center ?? [x + w / 2, y + h / 2];
+    const left = clamp(0.5 - centerX * cardWidth, 1 - cardWidth, 0);
+    const top = clamp(windowHeight / 2 - centerY * cardHeight, windowHeight - cardHeight, 0);
     return { width: `${cardWidth * 100}%`, left: `${left * 100}%`, top: `${(top / windowHeight) * 100}%` };
 }
 
@@ -97,9 +111,20 @@ export default function CardImageWithChart({ imageUrl, chartCells, commandBox, f
     const highlightKey = chartHighlight?.toLowerCase();
     const cell = highlightKey ? Object.entries(chartCells).find(([key]) => key.toLowerCase() === highlightKey)?.[1] : undefined;
     const chartBox = unionBox(Object.values(chartCells));
+    const isColumns = isChartOfColumns(Object.values(chartCells));
+    const isChartFocus = focus === "chart" && !!chartBox;
     const focusBox: CardImageBox = (focus === "card" && isFullCard)
         ? [0, 0, 1, 1]
-        : (focus === "chart" ? chartBox : undefined) ?? commandBox;
+        : (isChartFocus ? chartBox : undefined) ?? commandBox;
+    const windowAspect = isFullCard ? CARD_ASPECT : SHORT_WINDOW_ASPECT;
+    // A chart of columns zooms to its full width, with its top edge at the window's middle so the
+    // die has room above it
+    const cardFrame = isChartFocus && isColumns && chartBox
+        ? framing(focusBox, windowAspect, {
+            padding: COLUMNS_CHART_PADDING,
+            center: [chartBox[0] + chartBox[2] / 2, chartBox[1]],
+        })
+        : framing(focusBox, windowAspect);
 
     return (
         <div className={`relative ${className}`}>
@@ -114,7 +139,7 @@ export default function CardImageWithChart({ imageUrl, chartCells, commandBox, f
                 {/* The whole card, slid and scaled behind the window */}
                 <div
                     className={`absolute ${CARD_ASPECT_CLASS} transition-[left,top,width] duration-500 ease-out ${isLoaded ? "" : "opacity-0"}`}
-                    style={framing(focusBox, isFullCard ? CARD_ASPECT : SHORT_WINDOW_ASPECT)}
+                    style={cardFrame}
                 >
                     <img src={imageUrl} alt={name ?? "Card"} onLoad={() => setLoadedUrl(imageUrl)} className="absolute inset-0 h-full w-full" />
                     {isLoaded && cell && (
@@ -129,8 +154,8 @@ export default function CardImageWithChart({ imageUrl, chartCells, commandBox, f
                     {isLoaded && chartDie && chartBox && (
                         <div
                             aria-hidden
-                            className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-300 ease-out"
-                            style={chartDieSpot(chartBox, Object.values(chartCells), cell)}
+                            className={`pointer-events-none absolute z-10 ${isColumns ? CHART_DIE_ABOVE_CLASS : CHART_DIE_ON_EDGE_CLASS} transition-[left,top] duration-300 ease-out`}
+                            style={chartDieSpot(chartBox, isColumns, cell)}
                         >
                             {chartDie}
                         </div>

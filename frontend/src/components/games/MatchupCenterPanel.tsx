@@ -79,8 +79,12 @@ function PitchMeter({ control, onbase, advantage, pitchRoll, die }: {
     );
 }
 
-/** The outs are one share; each on-base result its own, shaded up from a walk to a home run. */
-const ON_BASE_SHADES: Record<string, string> = { BB: "opacity-45", "1B": "opacity-60", "1B+": "opacity-70", "2B": "opacity-80", "3B": "opacity-90", HR: "" };
+/** Each result its own share: the outs in blue, fading toward the middle, and the on-base
+ *  results in red, shaded up from a walk to a home run. */
+const RESULT_SHADES: Record<string, string> = {
+    PU: "", SO: "opacity-85", GB: "opacity-70", FB: "opacity-55",
+    BB: "opacity-45", "1B": "opacity-60", "1B+": "opacity-70", "2B": "opacity-80", "3B": "opacity-90", HR: "",
+};
 
 function OutcomeBar({ odds, swingResult, die }: {
     odds: OutcomeOdds[];
@@ -88,13 +92,10 @@ function OutcomeBar({ odds, swingResult, die }: {
     /** The swing die: the marker runs along the results until the one it decides is known. */
     die?: BoardDie;
 }) {
-    const outProb = odds.filter((o) => OUT_RESULTS.has(o.key.toUpperCase())).reduce((sum, o) => sum + o.prob, 0);
-    const groups = [
-        { key: "OUT", prob: outProb, isOut: true },
-        ...odds.filter((o) => !OUT_RESULTS.has(o.key.toUpperCase())).map((o) => ({ key: o.key.toUpperCase(), prob: o.prob, isOut: false })),
-    ].filter((group) => group.prob > 0);
-    const landed = swingResult?.toUpperCase();
-    const landedGroup = landed == null ? undefined : OUT_RESULTS.has(landed) ? "OUT" : landed;
+    const groups = odds
+        .map((o) => ({ key: o.key.toUpperCase(), prob: o.prob, isOut: OUT_RESULTS.has(o.key.toUpperCase()) }))
+        .filter((group) => group.prob > 0);
+    const landedGroup = swingResult?.toUpperCase();
     const isLit = (key: string) => landedGroup == null || landedGroup === key;
     const isSweeping = !!die && landedGroup == null && groups.length > 0;
     const sweptFace = useSweptFace(isSweeping, die?.speed);
@@ -106,7 +107,7 @@ function OutcomeBar({ odds, swingResult, die }: {
                 {groups.map((group) => (
                     <div
                         key={group.key}
-                        className={`transition-opacity duration-300 ${group.isOut ? PITCHER_FILL : HITTER_FILL} ${!isLit(group.key) ? "opacity-20" : group.isOut ? "" : ON_BASE_SHADES[group.key] ?? ""} ${markedGroup === group.key ? MARKER_CLASS : ""}`}
+                        className={`transition-opacity duration-300 ${group.isOut ? PITCHER_FILL : HITTER_FILL} ${!isLit(group.key) ? "opacity-20" : RESULT_SHADES[group.key] ?? ""} ${markedGroup === group.key ? MARKER_CLASS : ""}`}
                         style={{ width: `${group.prob * 100}%` }}
                     />
                 ))}

@@ -33,7 +33,9 @@ const BOTTOM_ZONE = `${BOTTOM_ZONE_REM}rem`;
 const CARDS_INSET_REM = 0.75;
 const CARDS_INSET = `${CARDS_INSET_REM}rem`;
 /** Room left between the cards' top edge and the field's corner controls lifted above them. */
-const CORNER_GAP = '0.5rem';
+const CORNER_GAP = '1.00rem';
+/** How far the field's corner controls stay in from the board's sides, past the cards' inset. */
+const CORNER_SIDE_PAD_REM = 3;
 /** Only foul ground is below the plate's dirt, so the field's box can sink this far behind the cards. */
 const FIELD_SINK = 0.07;
 const SIDE_GUTTER_REM = 1.5;
@@ -98,9 +100,10 @@ function cornerCardRoom(stageWidth: number, stageHeight: number): number {
  *  Either way the field's bottom corners can end up behind the cards, so `--field-corner-lift`
  *  tells `GameField` how far to raise its corner controls to clear the cards' top (`cardsTop`, from
  *  the stage's bottom edge). And since the field can stop short of the stage's sides,
- *  `--field-corner-reach` tells it how far past its sides the stage runs, so its corner controls
- *  can sit out over the cards at the stage's edges rather than at the field's. */
-function fieldStyle(isExpanded: boolean, bottomZone: string, cardsTop: string, maxWidth: string | null): CSSProperties {
+ *  `--field-corner-reach` (`cornerReachPx`) tells it how far past its sides the board runs, so its
+ *  corner controls sit out at the board's edges rather than the field's. It's measured in px: a
+ *  `cqw` in a custom property resolves where it's read, inside the field's own container. */
+function fieldStyle(isExpanded: boolean, bottomZone: string, cardsTop: string, maxWidth: string | null, cornerReachPx: number): CSSProperties {
     const heightLimit = isExpanded
         ? `(100cqh - ${bottomZone}) * ${FIELD_ASPECT / (1 + FIELD_ART_HEADROOM)}`
         : `(100cqh - ${bottomZone} - ${FIELD_GAP_REM}rem) * ${FIELD_WIDTH_PER_HEIGHT}`;
@@ -110,7 +113,7 @@ function fieldStyle(isExpanded: boolean, bottomZone: string, cardsTop: string, m
     return {
         '--field-width': `min(${maxWidth ? `${maxWidth}, ` : ''}100cqw - ${SIDE_GUTTER}, ${heightLimit})`,
         '--field-corner-lift': `max(0px, ${cardsTop} + ${CORNER_GAP} - ${bottom})`,
-        '--field-corner-reach': `max(0px, (100cqw - var(--field-width)) / 2 - ${CARDS_INSET})`,
+        '--field-corner-reach': `${cornerReachPx}px`,
         // The field's height (its deep outfield, the box inside `GameField`'s `px-1`, and the
         // catcher's padding when expanded) past the stage's top is under the track.
         '--field-top-cover': `max(0px, var(--field-width) * ${FIELD_ART_HEADROOM / FIELD_ASPECT} + (var(--field-width) - 0.5rem) / ${FIELD_ASPECT}${isExpanded ? ' + 3rem' : ''} + ${bottom} - 100cqh)`,
@@ -170,6 +173,8 @@ export default function GameBoard({
     const [trackRef, trackHeight] = useElementHeight<HTMLDivElement>();
     const [cardsRef, cardsHeight] = useElementHeight<HTMLDivElement>();
     const [stageRef, stageSize] = useElementSize<HTMLDivElement>();
+    const [boardRef, boardSize] = useElementSize<HTMLDivElement>();
+    const [fieldRef, fieldSize] = useElementSize<HTMLDivElement>();
 
     if (!isWide) {
         // The track's height plus the gap under it.
@@ -200,9 +205,11 @@ export default function GameBoard({
     const cardRoom = cardView === "image" ? cornerCardRoom(stageSize.width, stageSize.height) : null;
     const cornerWidth = Math.min(CORNER_MAX_WIDTH_PX, (cardRoom != null ? fullCardWidthIn(cardRoom) : null) ?? CORNER_MAX_WIDTH_PX);
     const centerWidth = stageSize.width - 2 * CARDS_INSET_REM * REM_PX - 2 * (cornerWidth + CORNERS_GAP_PX);
+    // How far the board runs past the field on each side, less the cards' inset and a little room
+    const cornerReachPx = Math.max(0, (boardSize.width - fieldSize.width) / 2 - (CARDS_INSET_REM + CORNER_SIDE_PAD_REM) * REM_PX);
 
     return (
-        <div className="relative isolate flex h-full min-w-0 items-start justify-center overflow-hidden">
+        <div ref={boardRef} className="relative isolate flex h-full min-w-0 items-start justify-center overflow-hidden">
             <BoardSurface />
             {/* Bounded across, so on a wide monitor the zones stay gathered around the field rather
                 than following the corners of the screen. It takes the window's full height: the
@@ -211,7 +218,7 @@ export default function GameBoard({
                 <div className="relative z-10 shrink-0 px-3 pt-3">{track}</div>
 
                 <div ref={stageRef} className="relative min-h-0 flex-1" style={{ containerType: 'size' }}>
-                    <div className="absolute left-1/2 z-0 -translate-x-1/2 transition-[width,bottom] duration-300 ease-out" style={fieldStyle(isFieldExpanded, bottomZone, cardsTop, fieldMaxWidth(cardView))}>
+                    <div ref={fieldRef} className="absolute left-1/2 z-0 -translate-x-1/2 transition-[width,bottom] duration-300 ease-out" style={fieldStyle(isFieldExpanded, bottomZone, cardsTop, fieldMaxWidth(cardView), cornerReachPx)}>
                         {field}
                     </div>
 

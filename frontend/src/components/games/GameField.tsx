@@ -536,7 +536,8 @@ const ZONE_BY_RUNNER_ROLL: Record<RunnerRoll["kind"], DefenseZone> = { steal: "C
  *    view. Collapsed, the deep outfield tucks under the track (`GameBoard`'s `OUTFIELD_TUCK`, all of
  *    it on a narrow board; `--field-top-cover` says how much), so it's never higher than `at`, the
  *    grass just past the infield dirt, which always shows.
- *  - IF: the infield dirt behind second.
+ *  - IF: the infield dirt behind second, or in front of it with a runner there
+ *    (`IF_SPOT_RUNNER_ON_SECOND`), whose card would cover it.
  *  - CA: the foul grass behind the plate on the third-base side, clear of the hitter's card, which
  *    covers the plate's dirt circle. */
 const ZONE_SPOTS: Record<DefenseZone, { at: readonly [number, number]; tilt: number }> = {
@@ -544,6 +545,10 @@ const ZONE_SPOTS: Record<DefenseZone, { at: readonly [number, number]; tilt: num
     IF: { at: [49.9, 13], tilt: 54 },
     CA: { at: [32.5, 92], tilt: 36 },
 };
+
+/** The IF etching's spot with a runner on second: on the dirt in front of the bag, below the
+ *  runner's card and short of the pitcher's. */
+const IF_SPOT_RUNNER_ON_SECOND = { at: [49.9, 27] as const, tilt: 50 };
 
 /** The deepest the OF etching goes: well out on the grass, short of the center fielder's tag. */
 const OF_DEEPEST_Y = -8;
@@ -563,9 +568,11 @@ const groundTilt = (tilt: number) => `perspective(32em) rotateX(${tilt}deg)`;
  *  and the others fade. With `onToggleExpanded` each etching is a button that brings out every
  *  fielder. Null when there's no rating to show. */
 function DefenseSummary({
-    defense, cardMap, expanded, litZone, onToggleExpanded,
+    defense, cardMap, expanded, litZone, onToggleExpanded, isSecondTaken = false,
 }: {
     defense: DefenseAlignment;
+    /** A runner stands on second, over the IF etching's usual spot. */
+    isSecondTaken?: boolean;
     cardMap: CardMap;
     expanded: boolean;
     litZone?: DefenseZone | null;
@@ -601,11 +608,12 @@ function DefenseSummary({
                 const value = totals[zone];
                 const label = `${zone} ${value == null ? "–" : `${value >= 0 ? "+" : ""}${value}`}`;
                 const state = litZone === zone ? "field-etched-lit" : litZone ? "field-etched-dim" : "";
+                const spot = zone === "IF" && isSecondTaken ? IF_SPOT_RUNNER_ON_SECOND : ZONE_SPOTS[zone];
                 return (
                     <div
                         key={zone}
-                        className="absolute transition-[top] duration-300 ease-out"
-                        style={{ ...atPercent(ZONE_SPOTS[zone].at), ...(zone === "OF" && { top: OF_TOP }), transform: `translate(-50%, -50%) ${groundTilt(ZONE_SPOTS[zone].tilt)}` }}
+                        className="absolute transition-[top,transform] duration-300 ease-out"
+                        style={{ ...atPercent(spot.at), ...(zone === "OF" && { top: OF_TOP }), transform: `translate(-50%, -50%) ${groundTilt(spot.tilt)}` }}
                     >
                         {onToggleExpanded ? (
                             <button
@@ -731,6 +739,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                             expanded={expanded}
                             litZone={litZone}
                             onToggleExpanded={onToggleExpanded}
+                            isSecondTaken={!!situation?.bases.second}
                         />
                     )}
 
