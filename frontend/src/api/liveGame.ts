@@ -10,6 +10,7 @@
 import type { SimGameLogEntryJson, SimGameResultJson, SimTeamIdentityJson } from "../domain/adapters/fromSim";
 import type { ShowdownBotCardAPIResponse } from "./showdownBotCard";
 import type { ManagerPreference } from "./manager";
+import type { GameRules, RuleChoices } from "./gameRules";
 
 /** Live games are hidden in the UI until they're released. Flip to true to show the Play Live button
  * on a team page and the /teams/live and /teams/play pages. */
@@ -64,19 +65,6 @@ export type LiveAction = {
 /** Idle timer choices, in minutes. `null` is "take your time": the game waits as long as it takes. */
 export const IDLE_AUTOPILOT_CHOICES = [null, 2, 5, 15, 60] as const;
 export type IdleAutopilotMinutes = (typeof IDLE_AUTOPILOT_CHOICES)[number];
-
-/** What a game allows (`core/simulation/rules.py` `GameRules`). Sent as a partial over the
- *  tabletop's rules; every field comes back filled in. */
-export type GameRules = {
-    /** The cards' icons are in play. */
-    icons: boolean;
-    /** Who pays for a pitcher left in past his IP: a club a person manages, every club, or none. */
-    fatigue: "managed" | "always" | "off";
-    random_roll_adjustments: boolean;
-    platoon_roll_adjustment: number;
-    /** The first inning a backup can take the field or pinch hit in. */
-    backup_inning: number;
-};
 
 export type LiveGameSettings = {
     idle_autopilot_minutes: IdleAutopilotMinutes;
@@ -257,7 +245,8 @@ export type CreateLiveGamePayload = LiveSeatChoice & {
     opponent: LiveSeatChoice & { controller: OpponentController };
     idle_autopilot_minutes: IdleAutopilotMinutes;
     /** The game's rules, over the tabletop's. */
-    rules?: Partial<GameRules>;
+    /** Over the tabletop's rules; the rules left out keep their defaults. */
+    rules?: RuleChoices;
     /** The set a club from history is built in. */
     showdown_set: string;
 };

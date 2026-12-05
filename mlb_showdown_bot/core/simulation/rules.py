@@ -5,6 +5,9 @@ game's controller (`controller.py`). Every game takes one: `Game.simulate(rules=
 its rules on `SeasonSimulationConfig.rules`, a live game on `LiveMatchSettings.rules`, a Faceoff on
 its result. So a rule added here reaches every kind of game without new plumbing.
 
+Games come in two kinds (`GameKind`), each with its preset: a season sim, and a tabletop game (a
+live game or Faceoff), whose dice are shown.
+
 ADDING A RULE
   1. Add a field. Its default must be how every game played before it worked: games are stored
      with their rules and replayed from them, and a stored game without the new field gets the
@@ -12,16 +15,30 @@ ADDING A RULE
   2. Read it in the engine (`Game.simulate`, `PlateAppearance`, `DefenseRules`), from
      `game.rules` / `team.rules`, never from a separate argument.
   3. Set it in a preset (`season`, `tabletop`) if one of them plays by it.
-  4. If players choose it, the client sends it in `rules` (a live game or Faceoff request) and
-     `GameRules.from_request` checks it.
+  4. If players choose it, give the field `json_schema_extra=_choosable(...)`: its label, help
+     line, options, and the kinds of game it's chosen for (leave a kind out when its games can't
+     use it, like a dice nudge the live board wouldn't show). That puts it in
+     `GameRules.catalog()`, which every rules editor (Account page, game and season setup) draws
+     itself from, and in what a saved ruleset keeps (`saved_choices`). The client sends it in a
+     game's `rules`, and `GameRules.from_request` takes it for the kinds it's chosen for.
 """
 
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..card.utils.shared_functions import convert_number_to_ordinal
+
+
+class GameKind(str, Enum):
+    """The kinds of game a player sets rules for, each with its preset (`GameRules.preset`)."""
+
+    # SEASON SIMS: OPEN SIMS, LOBBIES, A TEAM TAKING OVER A CLUB (AND LEAGUE SEASONS, WHICH DON'T
+    # TAKE CHOICES YET)
+    SEASON = 'season'
+    # LIVE GAMES AND FACEOFFS: THE DICE ARE SHOWN
+    TABLETOP = 'tabletop'
 
 
 class FatigueRule(str, Enum):
@@ -34,6 +51,43 @@ class FatigueRule(str, Enum):
     OFF = 'off'
 
 
+class RuleOption(BaseModel):
+    value: Any
+    label: str
+
+
+class RuleDescriptor(BaseModel):
+    """A rule a player can choose, as the rules editor shows it."""
+
+    key: str
+    label: str
+    description: str
+    # A TOGGLE IS ON/OFF; A CHOICE PICKS ONE OF `options`.
+    kind: Literal['toggle', 'choice']
+    options: list[RuleOption] = []
+    # THE KINDS OF GAME IT'S CHOSEN FOR. THE OTHERS PLAY THEIR PRESET'S VALUE.
+    game_kinds: list[GameKind]
+    # THE VALUE A GAME GETS WHEN NOBODY CHOSE (ITS GAME KINDS' PRESET).
+    default: Any
+
+
+def _choosable(
+    label: str, description: str, options: Optional[list[tuple[Any, str]]] = None,
+    game_kinds: tuple[GameKind, ...] = tuple(GameKind),
+) -> dict:
+    """A field's metadata for the rules editor. Marks it as a rule players choose."""
+    return {
+        'choosable': True,
+        'label': label,
+        'description': description,
+        'options': [{'value': value, 'label': text} for value, text in (options or [])],
+        'game_kinds': [kind.value for kind in game_kinds],
+    }
+
+
+_INNINGS = range(1, 10)
+
+
 class GameRules(BaseModel):
     """What a game allows. Defaults are the sim as seasons have always played it."""
 
@@ -41,18 +95,42 @@ class GameRules(BaseModel):
     model_config = ConfigDict(frozen=True, extra='ignore')
 
     # THE CARDS' ICONS (THE TABLETOP'S ADVANCED RULES, `icons.py`).
-    icons: bool = False
-    fatigue: FatigueRule = FatigueRule.MANAGED
+    icons: bool = Field(False, json_schema_extra=_choosable(
+        'Icons',
+        'Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none.',
+    ))
+    fatigue: FatigueRule = Field(FatigueRule.MANAGED, json_schema_extra=_choosable(
+        'Pitcher fatigue',
+        'A pitcher left in past his IP loses 1 Control for each inning over, and 1 IP for every 3 runs he allows.',
+        [
+            (FatigueRule.MANAGED.value, 'Clubs a person plays'),
+            (FatigueRule.ALWAYS.value, 'Every club'),
+            (FatigueRule.OFF.value, 'Off'),
+        ],
+    ))
     # SMALL RANDOM +/- NUDGES ON THE PITCH AND SWING, A STAND-IN FOR STRATEGY CARDS
     # (`PlateAppearance.random_plus_or_minus_to_roll`). OFF WHEREVER THE DICE ARE SHOWN, SO THEY'RE
-    # THE RAW D20S.
-    random_roll_adjustments: bool = True
+    # THE RAW D20S: CHOSEN FOR SEASONS ONLY.
+    random_roll_adjustments: bool = Field(True, json_schema_extra=_choosable(
+        'Random roll nudges',
+        'Now and then a pitch or swing roll moves up or down 1 to 3, a stand-in for strategy cards, so the same matchup doesn\'t always play out the same way.',
+        game_kinds=(GameKind.SEASON,),
+    ))
     # HANDEDNESS: HOW MANY PIPS A SAME- OR OPPOSITE-HANDED MATCHUP SHIFTS THE PITCH AND SWING
-    # (`PlateAppearance._platoon_edge`). 0 IS OFF.
-    platoon_roll_adjustment: int = 0
+    # (`PlateAppearance._platoon_edge`). 0 IS OFF. SEASONS ONLY: THE LIVE BOARD DOESN'T SHOW IT.
+    platoon_roll_adjustment: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
+        'Handedness',
+        'Same-handed matchups (RHP vs RHB, LHP vs LHB) move the pitch and swing rolls toward the pitcher; opposite-handed ones, including every switch hitter, toward the hitter. 1 is roughly real career platoon splits.',
+        [(0, 'Off'), (1, '1'), (2, '2'), (3, '3')],
+        game_kinds=(GameKind.SEASON,),
+    ))
     # THE FIRST INNING A BACKUP (A BENCH PLAYER BOUGHT AT THE BENCH DISCOUNT) CAN TAKE THE FIELD OR
     # PINCH HIT IN. THE HOME CLUB CAN PINCH HIT WITH ONE IN THE BOTTOM OF THE INNING BEFORE.
-    backup_inning: int = 7
+    backup_inning: int = Field(7, ge=min(_INNINGS), le=max(_INNINGS), json_schema_extra=_choosable(
+        'Backups come in',
+        'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before.',
+        [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
+    ))
 
     # ------------------------------------------------------------------
     # PRESETS
@@ -69,17 +147,76 @@ class GameRules(BaseModel):
         return cls.model_validate({'random_roll_adjustments': False, **overrides})
 
     @classmethod
-    def from_request(cls, raw: Optional[dict], base: Optional['GameRules'] = None) -> 'GameRules':
-        """Rules a client chose, over `base` (the tabletop's, left out). Raises `ValueError` with a
-        message safe to show."""
+    def preset(cls, game_kind: GameKind, **overrides: Any) -> 'GameRules':
+        return cls.season(**overrides) if game_kind == GameKind.SEASON else cls.tabletop(**overrides)
+
+    @classmethod
+    def from_request(
+        cls, raw: Optional[dict], game_kind: GameKind = GameKind.TABLETOP, base: Optional['GameRules'] = None,
+    ) -> 'GameRules':
+        """Rules a client chose for a game of `game_kind`, over `base` (its preset, left out). Only
+        the rules chosen for that kind are taken; the rest stay as `base` has them, so a saved
+        ruleset can be sent whole. Raises `ValueError` with a message safe to show."""
         if raw is not None and not isinstance(raw, dict):
             raise ValueError('rules must be an object.')
-        base = base or cls.tabletop()
+        base = base or cls.preset(game_kind)
+        keys = cls.choosable_keys(game_kind)
+        return cls._validated({**base.model_dump(), **{key: value for key, value in (raw or {}).items() if key in keys}})
+
+    @classmethod
+    def _validated(cls, data: dict) -> 'GameRules':
         try:
-            return cls.model_validate({**base.model_dump(), **(raw or {})})
+            return cls.model_validate(data)
         except ValidationError as exc:
             problem = exc.errors()[0]
             raise ValueError(f"rules.{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}") from exc
+
+    # ------------------------------------------------------------------
+    # THE ONES PLAYERS CHOOSE
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def choosable_keys(cls, game_kind: Optional[GameKind] = None) -> list[str]:
+        """The rules players choose, for `game_kind` (any kind, left out)."""
+        keys = []
+        for key, field in cls.model_fields.items():
+            meta = field.json_schema_extra or {}
+            if meta.get('choosable') and (game_kind is None or game_kind.value in meta['game_kinds']):
+                keys.append(key)
+        return keys
+
+    @classmethod
+    def catalog(cls) -> list[RuleDescriptor]:
+        """Every rule players choose, in order, for the rules editor."""
+        descriptors = []
+        for key in cls.choosable_keys():
+            meta = cls.model_fields[key].json_schema_extra
+            game_kinds = [GameKind(kind) for kind in meta['game_kinds']]
+            descriptors.append(RuleDescriptor(
+                key=key,
+                label=meta['label'],
+                description=meta['description'],
+                kind='toggle' if cls.model_fields[key].annotation is bool else 'choice',
+                options=meta['options'],
+                game_kinds=game_kinds,
+                default=cls.preset(game_kinds[0]).choices()[key],
+            ))
+        return descriptors
+
+    def choices(self) -> dict[str, Any]:
+        """Just the rules players choose, as JSON."""
+        dumped = self.model_dump(mode='json')
+        return {key: dumped[key] for key in self.choosable_keys()}
+
+    @classmethod
+    def saved_choices(cls, raw: Optional[dict]) -> dict[str, Any]:
+        """A saved ruleset: every rule players choose, for every kind of game, each over its
+        default. A game takes the ones for its kind (`from_request`). Raises `ValueError`."""
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError('rules must be an object.')
+        defaults = {rule.key: rule.default for rule in cls.catalog()}
+        chosen = {key: value for key, value in (raw or {}).items() if key in defaults}
+        return cls._validated({**defaults, **chosen}).choices()
 
     # ------------------------------------------------------------------
     # READING THEM

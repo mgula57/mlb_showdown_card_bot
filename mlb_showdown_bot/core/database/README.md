@@ -148,6 +148,19 @@ Per-user preferences. One row per Supabase user UUID.
 | `starred_teams` | jsonb array of starred team IDs |
 | `avatar_url` | Profile image URL |
 
+#### `internal.game_rulesets`
+
+Saved game rules: the choosable fields of `core/simulation/rules.GameRules` (`GameRules.choices()`), which a live game or Faceoff starts from. Each user has at most one today, their default (`is_default`, unique per user); `name` and `description` are there for sharing rulesets later. Build with `showdown_bot database build_game_rulesets_table` (or `build_app_schema`).
+
+| Column | Notes |
+|--------|-------|
+| `id` PK | uuid |
+| `user_id` | Owner (Supabase auth UUID) |
+| `name` / `description` | "My rules" for a default; shown once rulesets can be shared |
+| `rules` | jsonb of the chosen rules (`icons`, `fatigue`, `backup_inning`, ...). A rule added later is filled in from its default when read |
+| `is_default` | The ruleset the owner's new games start from |
+| `created_at` / `updated_at` | |
+
 #### `internal.notifications`
 
 In-app notifications (the header bell): one row per recipient per event, written by `core/notifications.Notifier` from the routes (and sim workers) whose actions they report. Kept indefinitely for now. A row whose subject is gone (or a retired release), or whose comment is soft-deleted, is hidden when read (`_NOTIFICATION_SUBJECTS`). Building it also adds `internal.user_settings.notification_prefs` (`{group: false}` for each group a user turned off), which `get_user_settings` reads, so build it before deploying. Build with `showdown_bot database build_notifications_table` (or `build_app_schema`).

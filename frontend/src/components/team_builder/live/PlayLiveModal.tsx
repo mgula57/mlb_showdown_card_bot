@@ -12,9 +12,10 @@ import {
 } from "../../../api/liveGame";
 import { managerPayload, NEUTRAL_MANAGER, type ManagerPreference } from "../../../api/manager";
 import type { Team, TeamSummary } from "../../../api/userTeams";
-import FormEnabler from "../../customs/FormEnabler";
+import { useGameRulesForGame } from "../../../hooks/useGameRules";
+import { GameRulesForGame } from "../../games/rules/GameRulesForGame";
 import { buttonClass } from "../../shared/buttonStyles";
-import { choiceClass } from "../../shared/choiceStyles";
+import { ChoiceRow } from "../../shared/ChoiceRow";
 import { FIELD_LABEL_CLASS, fieldClass } from "../../shared/fieldStyles";
 import { InlineError } from "../../shared/InlineError";
 import { Modal } from "../../shared/Modal";
@@ -31,26 +32,6 @@ const CONTROLLER_CHOICES: { id: OpponentController; label: string; hint: string 
 ];
 
 const paceLabel = (minutes: IdleAutopilotMinutes) => (minutes === null ? "Take your time" : `Autopilot after ${minutes} min`);
-
-function ChoiceRow<T extends string | number | null>({ label, options, value, onChange }: {
-    label: string;
-    options: { id: T; label: string }[];
-    value: T;
-    onChange: (value: T) => void;
-}) {
-    return (
-        <div className="flex flex-col gap-2">
-            <span className={FIELD_LABEL_CLASS}>{label}</span>
-            <div className="flex flex-wrap gap-1.5">
-                {options.map((option) => (
-                    <button key={String(option.id)} type="button" onClick={() => onChange(option.id)} className={choiceClass(value === option.id, "sm")}>
-                        {option.label}
-                    </button>
-                ))}
-            </div>
-        </div>
-    );
-}
 
 type Props = {
     team: Team;
@@ -71,7 +52,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
     const [picked, setPicked] = useState<TeamSummary | null>(null);
     const [historySeason, setHistorySeason] = useState("");
     const [pace, setPace] = useState<IdleAutopilotMinutes>(null);
-    const [isIconsOn, setIsIconsOn] = useState(false);
+    const rules = useGameRulesForGame(token);
     const [error, setError] = useState<string | null>(null);
     const [isCreating, setIsCreating] = useState(false);
 
@@ -83,7 +64,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
         : teamSource === "history"
             ? { kind: "random_historical", ...(historySeason && Number.isInteger(season) ? { season } : {}) }
             : undefined;
-    const isReady = teamSource === "bring" || !!opponentRef;
+    const isReady = (teamSource === "bring" || !!opponentRef) && rules.isReady;
 
     async function create() {
         setIsCreating(true);
@@ -97,7 +78,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                 my_side: mySide,
                 opponent: { controller, team: opponentRef },
                 idle_autopilot_minutes: controller === "invite" ? pace : null,
-                rules: { icons: isIconsOn },
+                rules: rules.choices ?? undefined,
                 showdown_set: userShowdownSet,
             }, token);
             onCreated(live_game_id);
@@ -135,8 +116,13 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                 </section>
 
                 <section className="flex flex-col gap-3">
-                    <ChoiceRow label="The other side is played by" options={CONTROLLER_CHOICES} value={controller} onChange={setController} />
-                    <p className="text-[12px] text-(--text-secondary)">{CONTROLLER_CHOICES.find((c) => c.id === controller)?.hint}</p>
+                    <ChoiceRow
+                        label="The other side is played by"
+                        options={CONTROLLER_CHOICES}
+                        value={controller}
+                        onChange={setController}
+                        hint={CONTROLLER_CHOICES.find((c) => c.id === controller)?.hint}
+                    />
                     <ChoiceRow label="With" options={teamChoices} value={teamSource} onChange={setOpponentTeam} />
                     {teamSource === "pick" && (
                         <TeamPicker
@@ -164,23 +150,18 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                     )}
                 </section>
 
-                <FormEnabler
-                    size="sm"
-                    label="Icons"
-                    description="Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none."
-                    isEnabled={isIconsOn}
-                    onChange={setIsIconsOn}
-                />
+                <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
 
                 {controller === "invite" && (
-                    <section className="flex flex-col gap-2">
-                        <ChoiceRow label="Pace" options={IDLE_AUTOPILOT_CHOICES.map((minutes) => ({ id: minutes, label: paceLabel(minutes) }))} value={pace} onChange={setPace} />
-                        <p className="text-[12px] text-(--text-secondary)">
-                            {pace === null
-                                ? "The game waits for each turn as long as it takes, so you can play it out over hours or days."
-                                : `A side that hasn't moved for ${pace} minutes on its turn goes on autopilot. Either player can switch theirs back off.`}
-                        </p>
-                    </section>
+                    <ChoiceRow
+                        label="Pace"
+                        options={IDLE_AUTOPILOT_CHOICES.map((minutes) => ({ id: minutes, label: paceLabel(minutes) }))}
+                        value={pace}
+                        onChange={setPace}
+                        hint={pace === null
+                            ? "The game waits for each turn as long as it takes, so you can play it out over hours or days."
+                            : `A side that hasn't moved for ${pace} minutes on its turn goes on autopilot. Either player can switch theirs back off.`}
+                    />
                 )}
             </div>
         </Modal>

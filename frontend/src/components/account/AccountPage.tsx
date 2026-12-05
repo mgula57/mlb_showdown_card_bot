@@ -34,6 +34,7 @@ import { DEFAULT_PRIMARY_COLOR, DEFAULT_SECONDARY_COLOR } from '../../api/userSe
 import AccountSection from './AccountSection';
 import ImageLibrarySettings from './ImageLibrarySettings';
 import NotificationSettings from './NotificationSettings';
+import GameRulesSettings from './GameRulesSettings';
 
 import { buttonClass } from '../shared/buttonStyles';
 import { Heading } from '../shared/Heading';
@@ -456,6 +457,9 @@ const AccountPage: React.FC = () => {
                         </div>
                     </div>
                 </AccountSection>
+
+                {/* Game rules */}
+                <GameRulesSettings />
 
                 {/* Notifications */}
                 <NotificationSettings />

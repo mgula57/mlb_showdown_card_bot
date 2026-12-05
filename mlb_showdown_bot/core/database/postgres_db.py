@@ -5348,6 +5348,7 @@ class PostgresDB:
         steps = [
             ("user_settings",             self.build_user_settings_table),
             ("user_image_libraries",      self.build_user_image_libraries_table),
+            ("game_rulesets",             self.build_game_rulesets_table),
             ("user_teams",                self.build_user_teams_table),
             ("asg_roster",                self.build_asg_roster_table),
             ("team_collection",           self.build_team_collection_table),
@@ -6112,6 +6113,89 @@ class PostgresDB:
                 "DELETE FROM internal.user_quick_filters WHERE id = %s AND user_id = %s",
                 (id, user_id),
             )
+            return cur.rowcount > 0
+
+# ------------------------------------------------------------------------
+# GAME RULESETS
+# ------------------------------------------------------------------------
+
+    # A user's game rules (`core/simulation/rules.GameRules.choices()`). Today each user has at most
+    # one, their default (`is_default`), which new live games and Faceoffs start from. Named and
+    # described so rulesets can later be shared and picked by others without a migration.
+    _GAME_RULESET_COLUMNS = "id, user_id, name, description, rules, is_default, created_at, updated_at"
+
+    def build_game_rulesets_table(self) -> None:
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute("CREATE SCHEMA IF NOT EXISTS internal;")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.game_rulesets (
+                    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    user_id     TEXT NOT NULL,
+                    name        TEXT NOT NULL,
+                    description TEXT,
+                    rules       JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    is_default  BOOLEAN NOT NULL DEFAULT FALSE,
+                    created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                    updated_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                );
+            """)
+            # ONE DEFAULT PER USER (AND THE CONFLICT TARGET FOR SAVING IT)
+            cur.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_game_rulesets_user_default
+                    ON internal.game_rulesets (user_id) WHERE is_default;
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_game_rulesets_user_id
+                    ON internal.game_rulesets (user_id, created_at);
+            """)
+
+    @staticmethod
+    def _game_ruleset_row(row: dict | None) -> dict | None:
+        if not row:
+            return None
+        row = dict(row)
+        row['id'] = str(row['id'])
+        for key in ('created_at', 'updated_at'):
+            if row.get(key):
+                row[key] = row[key].isoformat()
+        return row
+
+    def get_default_game_ruleset(self, user_id: str) -> dict | None:
+        """The user's default ruleset, or None while they've never saved one."""
+        if not self.connection:
+            return None
+        with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                f"SELECT {self._GAME_RULESET_COLUMNS} FROM internal.game_rulesets WHERE user_id = %s AND is_default",
+                (user_id,),
+            )
+            return self._game_ruleset_row(cur.fetchone())
+
+    def save_default_game_ruleset(self, user_id: str, rules: dict, name: str) -> dict | None:
+        """Create or replace the rules on the user's default ruleset. Returns the saved row."""
+        if not self.connection:
+            return None
+        with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                f"""
+                INSERT INTO internal.game_rulesets (user_id, name, rules, is_default)
+                VALUES (%s, %s, %s, TRUE)
+                ON CONFLICT (user_id) WHERE is_default
+                DO UPDATE SET rules = EXCLUDED.rules, updated_at = NOW()
+                RETURNING {self._GAME_RULESET_COLUMNS}
+                """,
+                (user_id, name, extras.Json(rules)),
+            )
+            return self._game_ruleset_row(cur.fetchone())
+
+    def delete_default_game_ruleset(self, user_id: str) -> bool:
+        """Drop the user's default ruleset, so their games start from the stock rules again."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute("DELETE FROM internal.game_rulesets WHERE user_id = %s AND is_default", (user_id,))
             return cur.rowcount > 0
 
 # ------------------------------------------------------------------------
@@ -14845,9 +14929,15 @@ class PostgresDB:
                     is_own_matchup      BOOLEAN NOT NULL DEFAULT FALSE,
                     seed                BIGINT,
                     teams               JSONB NOT NULL,
+                    rules               JSONB NOT NULL,
                     created_at          TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
                 );
             """)
+            # THE RULES IT WAS PLAYED UNDER (`GameRules`), FOR A REMATCH. ADDED AFTER THE TABLE, BEFORE
+            # FACEOFFS WERE RELEASED: A TEST ROW FROM BEFORE GETS `{}` (THE STANDARD RULES), THEN EVERY
+            # INSERT MUST SAY.
+            cur.execute("ALTER TABLE internal.sim_faceoff ADD COLUMN IF NOT EXISTS rules JSONB NOT NULL DEFAULT '{}'::jsonb;")
+            cur.execute("ALTER TABLE internal.sim_faceoff ALTER COLUMN rules DROP DEFAULT;")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.sim_faceoff_game (
                     faceoff_id        UUID NOT NULL REFERENCES internal.sim_faceoff(faceoff_id) ON DELETE CASCADE,
@@ -14871,7 +14961,7 @@ class PostgresDB:
     """
     _SIM_FACEOFF_COLUMNS = """
                f.faceoff_id, f.user_id, f.challenger_team_id, f.opponent_team_id, f.best_of,
-               f.challenger_wins, f.opponent_wins, f.winner_side, f.is_own_matchup, f.created_at,
+               f.challenger_wins, f.opponent_wins, f.winner_side, f.is_own_matchup, f.created_at, f.rules,
                f.teams #> '{challenger,identity}' AS challenger_identity,
                f.teams #> '{opponent,identity}' AS opponent_identity,
                (f.user_id = %(viewer)s) IS TRUE AS is_mine,
@@ -14911,14 +15001,15 @@ class PostgresDB:
             """
             INSERT INTO internal.sim_faceoff (
                 user_id, challenger_team_id, opponent_team_id, best_of, challenger_wins,
-                opponent_wins, winner_side, is_own_matchup, seed, teams
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                opponent_wins, winner_side, is_own_matchup, seed, teams, rules
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING faceoff_id
             """,
             (
                 user_id, teams['challenger'].get('team_id'), teams['opponent'].get('team_id'),
                 result.get('best_of'), result.get('challenger_wins'), result.get('opponent_wins'),
                 result.get('winner_side'), is_own_matchup, result.get('seed'), extras.Json(teams),
+                extras.Json(result['rules']),
             ),
         )
         faceoff_id = str(cur.fetchone()[0])

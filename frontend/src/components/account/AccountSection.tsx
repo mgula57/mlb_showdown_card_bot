@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 
+import { smoothScrollBehavior } from '../../hooks/usePrefersReducedMotion';
 import { Heading } from '../shared/Heading';
 type AccountSectionProps = {
-    /** DOM id, for deep links (ex: /account#image-libraries). */
+    /** DOM id, for deep links (ex: /account#image-libraries): opening that link scrolls to it. */
     id?: string;
     /** Section heading. Omit for headerless cards (ex: profile). */
     title?: string;
@@ -16,6 +18,17 @@ type AccountSectionProps = {
 
 /** Bordered card used for each block on the Account page. */
 export const AccountSection: React.FC<AccountSectionProps> = ({ id, title, icon, description, action, children }) => {
+    const location = useLocation();
+
+    // Pages stay mounted (hidden) across routes, so the browser won't jump to the hash on its own
+    useEffect(() => {
+        if (!id || location.pathname !== '/account' || location.hash !== `#${id}`) return;
+        const timeout = setTimeout(() => {
+            document.getElementById(id)?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'start' });
+        }, 50);
+        return () => clearTimeout(timeout);
+    }, [id, location.pathname, location.hash, location.key]);
+
     return (
         <div id={id} className="scroll-mt-4 rounded-card border border-(--divider) bg-(--background-secondary) p-6">
             {title && (

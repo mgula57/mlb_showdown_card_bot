@@ -4,7 +4,7 @@
  * so any host with a `GameTimeline` can use it. What differs between hosts arrives as slots: the
  * box score panel, the top bar's controls and anything under the bar.
  */
-import { useContext, useMemo, useRef, useState, type Key, type ReactNode } from "react";
+import { useCallback, useContext, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { FaRing } from "react-icons/fa";
 import { FaArrowRightArrowLeft, FaStar } from "react-icons/fa6";
 
@@ -22,6 +22,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useResizablePanel } from "../../hooks/useResizablePanel";
 import { CardDetail } from "../cards/CardDetail";
 import BackButton from "../shared/BackButton";
+import { Eyebrow } from "../shared/Eyebrow";
 import { Heading } from "../shared/Heading";
 import { Modal } from "../shared/Modal";
 import { ResizeHandle } from "../shared/ResizeHandle";
@@ -67,6 +68,11 @@ const RAIL_MIN_WIDTH = 288;
 const BOARD_MIN_WIDTH = 360;
 const railMaxWidth = (container: number) => Math.min(960, container - BOARD_MIN_WIDTH);
 
+/** With `splitsWideRail`, a rail at least this wide shows the plays and the box score side by side
+ *  rather than as tabs. Opens at `SPLIT_RAIL_WIDTH` when that still leaves the board wide. */
+const RAIL_SPLIT_MIN_WIDTH = 600;
+const SPLIT_RAIL_WIDTH = 640;
+
 /** When a held pitch's winner shows: once its die has landed and shown its number, then the read
  *  beat so the sum against On-Base reads first. Card images then hold on their commands for the
  *  verdict beat before zooming back out to the whole card. */
@@ -102,6 +108,9 @@ type GameStageProps = {
     topBarStatus?: ReactNode;
     topBarActions?: ReactNode;
     boxScorePanels: ReactNode;
+    /** Once the rail has the room, the plays and the box score sit side by side in it instead of
+     *  behind tabs, and the rail opens that wide when the board stays wide beside it. */
+    splitsWideRail?: boolean;
     /** The rail's Info tab. Left out, the tab is too. */
     infoPanel?: ReactNode;
     /** The player's next move, a thumb-sized button in the field's bottom-right corner beside
@@ -141,7 +150,7 @@ type GameStageProps = {
 export default function GameStage({
     stage, game: gameView, plays, playbackState, playbackControls, isReplaying, playbackBar, detailedState,
     cardMap, isLoadingCards, isSim, gameKey, title, titleAccessory, modeBarColor, onBack,
-    topBarStatus, topBarActions, boxScorePanels, infoPanel, boardAction, boardTurn, boardTools, teamAnnouncements, strategy, rollPrompt, isHandThrown, heldPitch, preGamePanel, teamControllers, className, children,
+    topBarStatus, topBarActions, boxScorePanels, splitsWideRail = false, infoPanel, boardAction, boardTurn, boardTools, teamAnnouncements, strategy, rollPrompt, isHandThrown, heldPitch, preGamePanel, teamControllers, className, children,
 }: GameStageProps) {
     const {
         selectedCard, setSelectedCard, isFieldExpanded, setIsFieldExpanded, railTab, setRailTab, railSide, swapRailSide, isPhoneFieldShown, setIsPhoneFieldShown,
@@ -157,6 +166,17 @@ export default function GameStage({
     const panesRef = useRef<HTMLDivElement>(null);
     const isSideRail = useMediaQuery(SIDE_RAIL_QUERY);
     const railResize = useResizablePanel({ storageKey: 'gameRailWidthPct:v1', edge: railSide === 'left' ? 'start' : 'end', containerRef: panesRef, defaultSize: null, minSize: RAIL_MIN_WIDTH, maxSize: railMaxWidth });
+    // With `splitsWideRail`, the rail opens wide enough for two columns when the board stays wide
+    // beside it, and splits whenever it is that wide (opened so, or dragged).
+    const [measurePanes, hasRoomForSplit] = useIsWiderThan<HTMLDivElement>(WIDE_BOARD_MIN_WIDTH + SPLIT_RAIL_WIDTH);
+    const setPanes = useCallback((element: HTMLDivElement | null) => {
+        panesRef.current = element;
+        return measurePanes(element);
+    }, [measurePanes]);
+    const [railRef, isRailWideEnoughToSplit] = useIsWiderThan<HTMLDivElement>(RAIL_SPLIT_MIN_WIDTH);
+    const isRailSplit = splitsWideRail && isSideRail && isRailWideEnoughToSplit;
+    const railWidth = !isSideRail ? undefined
+        : railResize.size ?? (splitsWideRail && hasRoomForSplit ? SPLIT_RAIL_WIDTH : undefined);
     const showsBoard = isSideRail || isPhoneFieldShown;
     const showsRail = isSideRail || !isPhoneFieldShown;
 
@@ -306,6 +326,12 @@ export default function GameStage({
     /* The Info tab can leave while it's open: a host hides it mid-replay to avoid spoilers. */
     const activeRailTab = railTabs.some((tab) => tab.id === railTab) ? railTab : 'playbyplay';
     const phoneTabs: TabItem<PhoneTab>[] = [FIELD_TAB, ...railTabs];
+    /* A split rail shows the plays and the box score together, so they share one tab (and with no
+       Info tab, there are no tabs: each column is labeled instead). */
+    const splitRailTabs: TabItem<RailTab>[] = [{ id: 'playbyplay', label: 'Plays & Box Score' }, ...railTabs.filter((tab) => tab.id === 'info')];
+    const sideRailTab = isRailSplit && activeRailTab === 'boxscore' ? 'playbyplay' : activeRailTab;
+    const showsPlays = sideRailTab === 'playbyplay';
+    const showsBoxScore = isRailSplit ? showsPlays : sideRailTab === 'boxscore';
     const selectPhoneTab = (tab: PhoneTab) => {
         setIsPhoneFieldShown(tab === 'field');
         if (tab !== 'field') setRailTab(tab);
@@ -446,7 +472,7 @@ export default function GameStage({
             {/* From `md` up the board and the rail sit side by side, so the situation never leaves
                 the screen. Whether the board itself is wide is measured rather than breakpointed,
                 since the sidebar takes a varying share of the width. */}
-            <div ref={panesRef} className={`flex min-h-0 flex-1 flex-col short:flex-none short:h-[calc(100dvh-var(--app-nav-offset,2.5rem))] ${railSide === 'left' ? 'md:flex-row-reverse' : 'md:flex-row'}`}>
+            <div ref={setPanes} className={`flex min-h-0 flex-1 flex-col short:flex-none short:h-[calc(100dvh-var(--app-nav-offset,2.5rem))] ${railSide === 'left' ? 'md:flex-row-reverse' : 'md:flex-row'}`}>
                 <div ref={boardRef} className={`relative min-h-0 flex-1 overflow-y-auto scrollbar-hide md:min-w-0 ${showsBoard ? '' : 'hidden'}`}>
                     <GameBoard
                         isWide={isWideBoard}
@@ -504,14 +530,22 @@ export default function GameStage({
                 </div>
 
                 <div
+                    ref={railRef}
                     className={`relative min-h-0 min-w-0 flex-1 flex-col bg-(--background-primary) md:w-80 md:flex-none ${railSide === 'left' ? 'md:border-r' : 'md:border-l'} md:border-(--divider) xl:w-90 ${showsRail ? 'flex' : 'hidden'}`}
-                    style={isSideRail && railResize.size !== null ? { width: railResize.size } : undefined}
+                    style={railWidth !== undefined ? { width: railWidth } : undefined}
                 >
                     {isSideRail && (
                         <>
                             <ResizeHandle {...railResize.handleProps} label="Resize plays and box score" />
                             <div className="flex shrink-0">
-                                <TabButtons tabs={railTabs} value={activeRailTab} onChange={setRailTab} className="min-w-0 flex-1 px-2" fullWidth />
+                                {isRailSplit && !infoPanel ? (
+                                    <div className="flex min-w-0 flex-1 border-b border-(--divider)">
+                                        <Eyebrow className="flex-1 px-4 py-2.5">Plays</Eyebrow>
+                                        <Eyebrow className="flex-1 px-4 py-2.5">Box Score</Eyebrow>
+                                    </div>
+                                ) : (
+                                    <TabButtons tabs={isRailSplit ? splitRailTabs : railTabs} value={sideRailTab} onChange={setRailTab} className="min-w-0 flex-1 px-2" fullWidth />
+                                )}
                                 <button
                                     type="button"
                                     onClick={swapRailSide}
@@ -525,25 +559,28 @@ export default function GameStage({
                         </>
                     )}
 
-                    {/* All three stay mounted so each keeps its scroll position across tabs. */}
-                    <div className={`${RAIL_PANEL_CLASS} ${activeRailTab === 'playbyplay' ? '' : 'hidden'}`}>
-                        <PlayByPlayLog
-                            key={gameKey}
-                            plays={plays}
-                            cardMap={cardMap}
-                            onCardSelect={setSelectedCard}
-                            isLoadingCards={isLoadingCards}
-                            currentMatchup={currentMatchup}
-                            maxHeightClassName="max-h-none"
-                        />
-                    </div>
-                    <div className={`${RAIL_PANEL_CLASS} space-y-4 ${activeRailTab === 'boxscore' ? '' : 'hidden'}`}>
-                        {/* A wide board already carries the linescore on its track. */}
-                        {!isWideBoard && <GameLinescore game={game} />}
-                        {boxScorePanels}
+                    {/* All three stay mounted so each keeps its scroll position across tabs. Split,
+                        the plays and the box score are two columns of one row. */}
+                    <div className={`min-h-0 flex-1 ${isRailSplit ? 'flex-row divide-x divide-(--divider)' : 'flex-col'} ${showsPlays || showsBoxScore ? 'flex' : 'hidden'}`}>
+                        <div className={`${RAIL_PANEL_CLASS} ${showsPlays ? '' : 'hidden'}`}>
+                            <PlayByPlayLog
+                                key={gameKey}
+                                plays={plays}
+                                cardMap={cardMap}
+                                onCardSelect={setSelectedCard}
+                                isLoadingCards={isLoadingCards}
+                                currentMatchup={currentMatchup}
+                                maxHeightClassName="max-h-none"
+                            />
+                        </div>
+                        <div className={`${RAIL_PANEL_CLASS} space-y-4 ${showsBoxScore ? '' : 'hidden'}`}>
+                            {/* A wide board already carries the linescore on its track. */}
+                            {!isWideBoard && <GameLinescore game={game} />}
+                            {boxScorePanels}
+                        </div>
                     </div>
                     {infoPanel && (
-                        <div className={`${RAIL_PANEL_CLASS} ${activeRailTab === 'info' ? '' : 'hidden'}`}>
+                        <div className={`${RAIL_PANEL_CLASS} ${sideRailTab === 'info' ? '' : 'hidden'}`}>
                             {infoPanel}
                         </div>
                     )}

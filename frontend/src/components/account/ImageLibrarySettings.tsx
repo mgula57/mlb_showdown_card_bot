@@ -6,8 +6,7 @@
  * (`ConnectDriveButton`, `ImageLibraryList`) are also used by `ImageLibrariesModal`.
  */
 
-import React, { useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import React, { useState } from 'react';
 import { FaArrowDown, FaArrowUp, FaGoogleDrive, FaImages, FaPlus, FaRobot, FaSpinner, FaSyncAlt, FaTrash } from 'react-icons/fa';
 import AccountSection from './AccountSection';
 import ImageLibraryName from './ImageLibraryName';
@@ -19,7 +18,6 @@ import { deleteImageLibrary, saveImageLibrary, updateImageLibraryOrder } from '.
 
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { buttonClass } from '../shared/buttonStyles';
-import { smoothScrollBehavior } from '../../hooks/usePrefersReducedMotion';
 import { EmptyState } from '../shared/EmptyState';
 const MAX_LIBRARIES = 5; // Matches UserImageLibraries.MAX_LIBRARIES
 
@@ -229,17 +227,6 @@ export const ImageLibraryList: React.FC = () => {
 };
 
 export const ImageLibrarySettings: React.FC = () => {
-    const location = useLocation();
-
-    // Pages stay mounted (hidden) across routes, so the browser won't jump to the hash on its own
-    useEffect(() => {
-        if (location.pathname !== '/account' || location.hash !== `#${IMAGE_LIBRARIES_SECTION_ID}`) return;
-        const timeout = setTimeout(() => {
-            document.getElementById(IMAGE_LIBRARIES_SECTION_ID)?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'start' });
-        }, 50);
-        return () => clearTimeout(timeout);
-    }, [location.pathname, location.hash, location.key]);
-
     return (
         <AccountSection
             id={IMAGE_LIBRARIES_SECTION_ID}

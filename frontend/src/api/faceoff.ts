@@ -9,6 +9,7 @@ import type { SimGameResultJson, SimTeamIdentityJson } from "../domain/adapters/
 import type { ShowdownBotCardAPIResponse } from "./showdownBotCard";
 import type { ManagerPreference } from "./manager";
 import type { CardSource } from "../types/cardSource";
+import type { RuleChoices } from "./gameRules";
 
 /** Faceoffs are hidden in the UI for now (the backend stays live). Flip to true to bring back the
  * Faceoff button, the team Faceoffs tab, the Recent Faceoffs shelf and the /teams/faceoffs/:id page. */
@@ -71,6 +72,8 @@ export type StartFaceoffPayload = {
     /** Only honored when the user owns both teams — a public opponent plays as saved. */
     opponent_starter_card_id?: string;
     opponent_manager?: ManagerPreference;
+    /** Over the tabletop's rules; the rules left out keep their defaults. */
+    rules?: RuleChoices;
 };
 
 /** The same matchup again: both teams as they're saved now, with this Faceoff's starters and

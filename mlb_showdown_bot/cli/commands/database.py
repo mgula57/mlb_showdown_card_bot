@@ -940,6 +940,19 @@ def build_notifications_table(
     db.close_connection()
     typer.echo("Done. internal.notifications table is ready.")
 
+@app.command("build_game_rulesets_table")
+def build_game_rulesets_table(
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+):
+    """Build the saved game rulesets table (the rules a user's live games start from)"""
+    from ...core.database.postgres_db import PostgresDB
+
+    print("Building game rulesets table...")
+    db = PostgresDB(is_archive=env.lower() == "prod")
+    db.build_game_rulesets_table()
+    db.close_connection()
+    typer.echo("Done. internal.game_rulesets table is ready.")
+
 @app.command("build_season_status_table")
 def build_season_status_table(
     env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),

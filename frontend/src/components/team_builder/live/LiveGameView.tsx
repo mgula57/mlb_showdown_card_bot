@@ -230,6 +230,8 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                             />
                                         </>
                                     }
+                                    // With the room, the plays and the box score show side by side.
+                                    splitsWideRail
                                     boxScorePanels={<SimBoxScorePanels game={activeView} cardMap={cardMap} onCardSelect={stage.setSelectedCard} isLoadingCards={isLoadingCards} isShowingModal={stage.selectedCard !== null} />}
                                     boardAction={side && !state.is_final && (
                                         <LiveActionButton game={game} isCaughtUp={isCaughtUp} isSubmitting={isSubmitting} onRoll={roll} onDecide={() => setCallClosedAt(null)} pass={strategy.pass} />

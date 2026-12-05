@@ -9,6 +9,8 @@ import { rotationOf } from './teamPicking';
 import { TeamPicker } from '../TeamPicker';
 import { useCardMap } from '../../../hooks/useCardMap';
 import FormDropdown from '../../customs/FormDropdown';
+import { useGameRulesForGame } from '../../../hooks/useGameRules';
+import { GameRulesForGame } from '../../games/rules/GameRulesForGame';
 import { InlineError } from '../../shared/InlineError';
 import { Modal } from '../../shared/Modal';
 import { buttonClass } from '../../shared/buttonStyles';
@@ -43,6 +45,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
     const [opponentManager, setOpponentManager] = useState<ManagerPreference>(NEUTRAL_MANAGER);
     const [error, setError] = useState<string | null>(null);
     const [isStarting, setIsStarting] = useState(false);
+    const rules = useGameRulesForGame(token);
 
     const challenger = isOwnTeam ? team : picked;
     const opponent = isOwnTeam ? picked : team;
@@ -83,6 +86,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                     opponent_starter_card_id: starters.opponent,
                     opponent_manager: managerPayload(opponentManager),
                 } : {}),
+                rules: rules.choices ?? undefined,
             };
             if (playLive) onStartedLive(await startLiveFaceoff(payload, token));
             else onStarted(await startFaceoff(payload, token));
@@ -105,7 +109,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                     <button
                         type="button"
                         onClick={() => start(false)}
-                        disabled={!challenger || !opponent || isStarting}
+                        disabled={!challenger || !opponent || isStarting || !rules.isReady}
                         className={buttonClass('primary', 'md', 'w-full')}
                     >
                         {isStarting && <FaSpinner className="animate-spin" />} Play Faceoff
@@ -115,7 +119,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                         <button
                             type="button"
                             onClick={() => start(true)}
-                            disabled={!challenger || !opponent || isStarting}
+                            disabled={!challenger || !opponent || isStarting || !rules.isReady}
                             className={buttonClass('secondary', 'md', 'w-full')}
                         >
                             Play it live
@@ -165,6 +169,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                         {isOwnMatchup && (
                             <ManagerStyleFields title={`${opponent.abbreviation} manager`} description={MANAGER_DESCRIPTION} value={opponentManager} onChange={setOpponentManager} />
                         )}
+                        <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
                     </>
                 )}
             </div>
