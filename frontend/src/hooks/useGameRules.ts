@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    defaultChoices, fetchMyRuleset, fetchRuleCatalog, resetMyRuleset, saveMyRuleset,
-    type RuleChoices, type RuleDescriptor, type Ruleset,
+    defaultChoices, fetchMyRuleset, fetchRuleCatalog, resetMyRuleset, rulesForKind, saveMyRuleset,
+    type GameKind, type RuleChoices, type RuleDescriptor, type Ruleset,
 } from '../api/gameRules';
 
 export type GameRulesState = {
@@ -58,18 +58,25 @@ export function useGameRules(token?: string | null, reloadKey = 0): GameRulesSta
     return { catalog, ruleset, savedChoices, error: current?.error ?? null, save, reset };
 }
 
-/** The rules a game being set up will use: the user's saved ones until they're changed for it. */
-export function useGameRulesForGame(token?: string | null) {
+/** The rules a game of `gameKind` being set up will use: the user's saved ones, with any changes
+ *  made for this game over them. Only the rules chosen for that kind are in it. */
+export function useGameRulesForGame(token: string | null | undefined, gameKind: GameKind) {
     const { catalog, savedChoices, ruleset, error } = useGameRules(token);
-    const [edited, setEdited] = useState<RuleChoices | null>(null);
-    const choices = edited ?? savedChoices;
+    // CHANGES FOR THIS GAME, OVER THE SAVED RULES. A "RUN AGAIN" PRESET CAN SET THEM BEFORE THOSE LOAD.
+    const [edited, setEdited] = useState<RuleChoices>({});
+    const kindCatalog = useMemo(() => (catalog ? rulesForKind(catalog, gameKind) : null), [catalog, gameKind]);
+    const choices = useMemo(() => {
+        if (!kindCatalog || !savedChoices) return null;
+        return Object.fromEntries(kindCatalog.map((rule) => [rule.key, edited[rule.key] ?? savedChoices[rule.key]]));
+    }, [kindCatalog, savedChoices, edited]);
     return {
-        catalog,
+        catalog: kindCatalog,
         /** `null` while loading. */
         choices,
+        /** Changes for this game; a partial set (a preset's) keeps the saved value for the rest. */
         setChoices: setEdited,
         isSaved: !!ruleset,
-        /** Whether the game can start: the rules have loaded, or failed to (it then plays the stock rules). */
+        /** Whether the game can start: the rules have loaded, or failed to (it then plays the standard rules). */
         isReady: choices !== null || error !== null,
         error,
     };

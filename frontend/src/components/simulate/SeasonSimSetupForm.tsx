@@ -6,6 +6,8 @@ import SimSettingToggle from './SimSettingToggle';
 import FreeAgentSigningsFields, { type FreeAgentSigning } from './FreeAgentSigningsFields';
 import { NEUTRAL_MANAGER, managerPayload, type ManagerPreference } from '../../api/manager';
 import { useSiteSettings } from '../shared/SiteSettingsContext';
+import { useGameRulesForGame } from '../../hooks/useGameRules';
+import { GameRulesForGame } from '../games/rules/GameRulesForGame';
 import { SET_SELECT_OPTIONS } from '../shared/SetBadge';
 import { BetaBadge } from '../shared/BetaBadge';
 import { fetchUserTeams, type TeamSummary } from '../../api/userTeams';
@@ -46,7 +48,6 @@ type PersistedSimSettings = {
     tradeDeadlineEnabled?: boolean;
     tradeDeadlineRespectsStandings?: boolean;
     regressSmallSampleStats?: boolean;
-    enablePlatoonEffect?: boolean;
 };
 
 function loadPersistedSimSettings(): PersistedSimSettings {
@@ -139,7 +140,8 @@ export function SeasonSimSetupForm(props: Props) {
     const [tradeDeadlineEnabled, setTradeDeadlineEnabled] = useState(() => loadPersistedSimSettings().tradeDeadlineEnabled ?? true);
     const [tradeDeadlineRespectsStandings, setTradeDeadlineRespectsStandings] = useState(() => loadPersistedSimSettings().tradeDeadlineRespectsStandings ?? true);
     const [regressSmallSampleStats, setRegressSmallSampleStats] = useState(() => loadPersistedSimSettings().regressSmallSampleStats ?? false);
-    const [enablePlatoonEffect, setEnablePlatoonEffect] = useState(() => loadPersistedSimSettings().enablePlatoonEffect ?? false);
+    // The game rules start from the user's saved ones (Account page), not from the last run.
+    const rules = useGameRulesForGame(token, 'season');
 
     // OFFSEASON FREE AGENTS (SOLO ONLY). Per-run like the takeover: who's unsigned changes daily.
     const [freeAgentsFor, setFreeAgentsFor] = useState<{ year: number; set: string; list: SimFreeAgent[] } | null>(null);
@@ -154,9 +156,9 @@ export function SeasonSimSetupForm(props: Props) {
         savePersistedSimSettings({
             set, enableInjuries, simulatePostseason, postseasonFormat,
             tradeDeadlineEnabled, tradeDeadlineRespectsStandings,
-            regressSmallSampleStats, enablePlatoonEffect,
+            regressSmallSampleStats,
         });
-    }, [set, enableInjuries, simulatePostseason, postseasonFormat, tradeDeadlineEnabled, tradeDeadlineRespectsStandings, regressSmallSampleStats, enablePlatoonEffect]);
+    }, [set, enableInjuries, simulatePostseason, postseasonFormat, tradeDeadlineEnabled, tradeDeadlineRespectsStandings, regressSmallSampleStats]);
 
     const [starting, setStarting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -183,7 +185,7 @@ export function SeasonSimSetupForm(props: Props) {
         if (preset.tradeDeadlineEnabled !== undefined) setTradeDeadlineEnabled(preset.tradeDeadlineEnabled);
         if (preset.tradeDeadlineRespectsStandings !== undefined) setTradeDeadlineRespectsStandings(preset.tradeDeadlineRespectsStandings);
         if (preset.regressSmallSampleStats !== undefined) setRegressSmallSampleStats(preset.regressSmallSampleStats);
-        if (preset.enablePlatoonEffect !== undefined) setEnablePlatoonEffect(preset.enablePlatoonEffect);
+        if (preset.rules) rules.setChoices(preset.rules);
         setTakeoverEnabled(!!preset.takeover);
         setTakeoverTeamId(preset.takeover?.teamId ?? '');
         setManager(preset.takeover?.manager ?? NEUTRAL_MANAGER);
@@ -350,7 +352,7 @@ export function SeasonSimSetupForm(props: Props) {
                 enable_trade_deadline: tradeDeadlineEnabled || undefined,
                 trade_deadline_respects_standings: tradeDeadlineEnabled ? tradeDeadlineRespectsStandings : undefined,
                 regress_small_sample_stats: regressSmallSampleStats || undefined,
-                enable_platoon_effect: enablePlatoonEffect || undefined,
+                rules: rules.choices ?? undefined,
             };
             if (props.mode === 'lobby') {
                 await props.onCreateLobby(engineSettings);
@@ -560,13 +562,10 @@ export function SeasonSimSetupForm(props: Props) {
                     isEnabled={regressSmallSampleStats}
                     onToggle={() => setRegressSmallSampleStats(v => !v)}
                 />
+            </div>
 
-                <SimSettingToggle
-                    label="Adjust for Handedness"
-                    description="Same-handed matchups (RHP vs RHB, LHP vs LHB) nudge the pitch/swing rolls toward the pitcher; opposite-handed matchups — including every switch hitter — nudge them toward the hitter, roughly matching real career platoon splits."
-                    isEnabled={enablePlatoonEffect}
-                    onToggle={() => setEnablePlatoonEffect(v => !v)}
-                />
+            <div className="flex flex-col gap-2 rounded-card border border-form-element bg-secondary p-3">
+                <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
             </div>
 
             {!isLobby && (
@@ -599,7 +598,7 @@ export function SeasonSimSetupForm(props: Props) {
                     <button
                         type="button"
                         onClick={handleSubmit}
-                        disabled={starting || loadingClubs || year === null}
+                        disabled={starting || loadingClubs || year === null || !rules.isReady}
                         className={buttonClass('feature', 'md')}
                     >
                         {starting ? <FaSpinner className="animate-spin text-[11px]" /> : isLobby ? <FaUserGroup className="text-[11px]" /> : <FaPlay className="text-[11px]" />}

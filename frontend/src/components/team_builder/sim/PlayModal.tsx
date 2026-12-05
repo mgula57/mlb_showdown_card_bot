@@ -4,6 +4,9 @@ import { Modal } from '../../shared/Modal';
 import { tabButtonClass, tabListClass } from '../../shared/tabStyles';
 import FormDropdown from '../../customs/FormDropdown';
 import ManagerStyleFields from '../../simulate/ManagerStyleFields';
+import { useGameRulesForGame } from '../../../hooks/useGameRules';
+import { GameRulesForGame } from '../../games/rules/GameRulesForGame';
+import type { RuleChoices } from '../../../api/gameRules';
 import { NEUTRAL_MANAGER, managerPayload, type ManagerPreference } from '../../../api/manager';
 import {
     fetchSimSeasons, fetchSimSeasonTeams, fetchChallenges, fetchEligibleTeamIds, startSeasonSim,
@@ -131,6 +134,8 @@ export function PlayModal({
     const [clubsFor, setClubsFor] = useState<{ year: number; teams: TakeoverClub[] } | null>(null);
     const [replaces, setReplaces] = useState<string>('');
     const [manager, setManager] = useState<ManagerPreference>(NEUTRAL_MANAGER);
+    // A takeover plays the user's saved season rules; a challenge always plays the standard ones.
+    const rules = useGameRulesForGame(token, 'season');
 
     // Challenges
     const [challenges, setChallenges] = useState<ChallengeInstance[] | null>(null);
@@ -225,7 +230,7 @@ export function PlayModal({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [presetChallenge?.instance_id]);
 
-    async function start(options: { year: number; replaces: string; manager?: ManagerPreference; challenge_instance_id?: string }) {
+    async function start(options: { year: number; replaces: string; manager?: ManagerPreference; challenge_instance_id?: string; rules?: RuleChoices }) {
         setStarting(true);
         setError(null);
         setRunningJob(null);
@@ -246,13 +251,13 @@ export function PlayModal({
     const selectedBlockers = selectedChallenge ? blockersFor(selectedChallenge) : [];
     const checkingFilters = selectedChallenge ? filterChecks[selectedChallenge.instance_id] === 'checking' : false;
     const canPlay = mode === 'season'
-        ? !loadingClubs && year !== null && !!replaces
+        ? !loadingClubs && year !== null && !!replaces && rules.isReady
         : !!selectedChallenge && selectedBlockers.length === 0 && !checkingFilters;
 
     function handlePlay() {
         if (starting || !canPlay) return;
         if (mode === 'season' && year !== null) {
-            start({ year, replaces, manager: managerPayload(manager) });
+            start({ year, replaces, manager: managerPayload(manager), rules: rules.choices ?? undefined });
         } else if (selectedChallenge) {
             // Year, club, and budget all come from the instance — the backend re-derives and
             // enforces them server-side regardless of what's sent here.
@@ -336,6 +341,8 @@ export function PlayModal({
                         )}
 
                         <ManagerStyleFields value={manager} onChange={setManager} />
+
+                        <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
                     </>
                 ) : (
                     <>

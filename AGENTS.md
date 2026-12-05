@@ -123,6 +123,10 @@ The frontend is a React 19 + Vite + Tailwind 4 SPA. API calls go through typed f
 - **`frontend/src/api/mlbAPI.ts`** — typed fetch wrappers for all backend `/api` routes. Module-level `Map` caches are used for browser-session caching (e.g. `_splitsCache`).
 - `FormDropdown`, `FormInput`, `FormSection`, `FormEnabler` are the reusable form primitives consumed by the builder.
 
+### Simulation engine
+
+`mlb_showdown_bot/core/simulation/` plays games and seasons with the cards. [`README.md`](mlb_showdown_bot/core/simulation/README.md) is the code map. [`TABLETOP_RULES.md`](mlb_showdown_bot/core/simulation/TABLETOP_RULES.md) is the official WOTC rules (2004 rulebook and DCI tournament rules), each marked with how the engine compares, plus the product decisions not to follow some of them. Check it before changing game rules, and update it in the same change. A new rule is a `GameRules` field in `rules.py`.
+
 ### Databases
 
 Two PostgreSQL connections (separate pools warmed at startup):

@@ -52,7 +52,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
     const [picked, setPicked] = useState<TeamSummary | null>(null);
     const [historySeason, setHistorySeason] = useState("");
     const [pace, setPace] = useState<IdleAutopilotMinutes>(null);
-    const rules = useGameRulesForGame(token);
+    const rules = useGameRulesForGame(token, "tabletop");
     const [error, setError] = useState<string | null>(null);
     const [isCreating, setIsCreating] = useState(false);
 

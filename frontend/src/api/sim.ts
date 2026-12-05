@@ -1,4 +1,5 @@
 import type { ManagerPreference } from './manager';
+import type { RuleChoices } from './gameRules';
 import type { Lineup, PitcherAssignment, RosterSlotRef } from './userTeams';
 
 const API_BASE = import.meta.env.PROD ? "/api" : "http://127.0.0.1:5000/api";
@@ -387,13 +388,21 @@ export type OpenSimRerunPreset = {
     tradeDeadlineEnabled?: boolean;
     tradeDeadlineRespectsStandings?: boolean;
     regressSmallSampleStats?: boolean;
-    enablePlatoonEffect?: boolean;
+    /** The rules it was played under. */
+    rules?: RuleChoices;
     returnFreeAgents?: boolean;
     freeAgentSignings?: { mlb_id: number; team: string }[];
 };
 
 const configBool = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 const configString = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
+/** A sim's rules from its config. A sim stored before `rules` only has its handedness, flat. */
+function rerunRules(config: Record<string, unknown>): RuleChoices | undefined {
+    if (config.rules && typeof config.rules === 'object') return config.rules as RuleChoices;
+    if (typeof config.platoon_roll_adjustment === 'number') return { platoon_roll_adjustment: config.platoon_roll_adjustment };
+    return undefined;
+}
 
 /** Reads `job.config` (the open-sim echo written by `/sim/open_season`) into a rerun preset. */
 export function rerunPresetFromJob(job: SimJob): OpenSimRerunPreset | null {
@@ -420,7 +429,7 @@ export function rerunPresetFromJob(job: SimJob): OpenSimRerunPreset | null {
         tradeDeadlineEnabled: configBool(config.enable_trade_deadline),
         tradeDeadlineRespectsStandings: configBool(config.trade_deadline_respects_standings),
         regressSmallSampleStats: configBool(config.regress_small_sample_stats),
-        enablePlatoonEffect: typeof config.platoon_roll_adjustment === 'number' ? config.platoon_roll_adjustment > 0 : undefined,
+        rules: rerunRules(config),
         returnFreeAgents: configBool(config.return_free_agents),
         freeAgentSignings: signings
             .filter(signing => typeof signing.mlb_id === 'number' && typeof signing.team === 'string')
@@ -539,6 +548,8 @@ export type StartSeasonSimPayload = {
     /** When set, the backend pulls year/replaces from the instance itself (ignoring the fields
      *  above) and enforces the instance's pts_limit against the team's actual roster cost. */
     challenge_instance_id?: string;
+    /** The season's rules over the season preset. Ignored for a challenge, which plays the standard rules. */
+    rules?: RuleChoices;
 };
 
 /** One of the caller's own teams taking over a real club for an open sim. */
@@ -591,9 +602,8 @@ export type OpenSimPayload = {
      *  that year's replacement level before roster tiering, so a hot small-sample line (a
      *  September callup, a spot starter) can't outvalue a proven regular's full season on noise. */
     regress_small_sample_stats?: boolean;
-    /** Same-handed matchups (RHP-RHB, LHP-LHB) nudge the pitch/swing rolls toward the pitcher;
-     *  opposite-handed matchups (including every switch hitter) nudge them toward the hitter. */
-    enable_platoon_effect?: boolean;
+    /** The season's rules (`GameRules`), over the season preset. */
+    rules?: RuleChoices;
     /** Before Opening Day only: every unsigned free agent goes back to the club he left. */
     return_free_agents?: boolean;
     /** Before Opening Day only: unsigned free agents sent to chosen clubs (era-correct
@@ -980,7 +990,7 @@ export type CreateSimLobbyPayload = {
     enable_trade_deadline?: boolean;
     trade_deadline_respects_standings?: boolean;
     regress_small_sample_stats?: boolean;
-    enable_platoon_effect?: boolean;
+    rules?: RuleChoices;
 };
 
 export async function createSimLobby(payload: CreateSimLobbyPayload, token: string): Promise<SimLobbyState> {

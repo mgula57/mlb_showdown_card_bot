@@ -1,7 +1,8 @@
 /**
  * @fileoverview The rules one game is played under, in a setup modal (Play Live, Faceoff), with
  * `useGameRulesForGame` holding them. It starts from the user's saved rules (Account page) and
- * shows them as plates; "Change for this game" opens the editor without touching what's saved.
+ * shows them as plates; "Change for this game" opens the editor without touching what's saved. With
+ * `isExpanded` (a rules modal of its own) the editor's sections show from the start, no plates.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -10,7 +11,7 @@ import { changedRuleKeys, ruleValueLabel, type RuleChoices, type RuleDescriptor 
 import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
 import { InlineError } from "../../shared/InlineError";
 import { Plate } from "../../shared/Plate";
-import { GameRulesFields } from "./GameRulesFields";
+import { GameRulesFields, GameRulesFieldsSkeleton } from "./GameRulesFields";
 
 const GAME_RULES_SETTINGS_PATH = "/account#game-rules";
 
@@ -21,12 +22,16 @@ type Props = {
     /** The user has saved rules of their own, so the game starts from them. */
     isSaved: boolean;
     error: string | null;
+    /** Always show the editor, with no summary or toggle: for a panel that is only the rules. */
+    isExpanded?: boolean;
 };
 
-export function GameRulesForGame({ catalog, choices, onChange, isSaved, error }: Props) {
-    const [isEditing, setIsEditing] = useState(false);
+export function GameRulesForGame({ catalog, choices, onChange, isSaved, error, isExpanded = false }: Props) {
+    const [isEditingToggle, setIsEditing] = useState(false);
+    const isEditing = isExpanded || isEditingToggle;
     if (error) return <InlineError>{`${error}. This game will use the standard rules.`}</InlineError>;
     if (!catalog || !choices) {
+        if (isExpanded) return <GameRulesFieldsSkeleton rows={3} />;
         return (
             <div className="flex flex-col gap-2 animate-pulse" aria-label="Loading game rules">
                 <div className="h-4 w-16 rounded-plate bg-(--background-tertiary)" />
@@ -37,7 +42,7 @@ export function GameRulesForGame({ catalog, choices, onChange, isSaved, error }:
     const changed = new Set(changedRuleKeys(catalog, choices));
     return (
         <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-3">
+            {!isExpanded && <div className="flex items-center justify-between gap-3">
                 <span className={FIELD_LABEL_CLASS}>Rules</span>
                 <button
                     type="button"
@@ -46,7 +51,7 @@ export function GameRulesForGame({ catalog, choices, onChange, isSaved, error }:
                 >
                     {isEditing ? "Done" : "Change for this game"}
                 </button>
-            </div>
+            </div>}
             {isEditing ? (
                 <GameRulesFields catalog={catalog} value={choices} onChange={onChange} />
             ) : (

@@ -1,10 +1,15 @@
 /**
  * @fileoverview The rules editor: one field per rule in the server's catalog (`GameRules.catalog()`),
- * so a rule added on the server shows up here on its own. A toggle is a `FormEnabler`; a choice is a
- * row of chips, or a dropdown when it has too many options for a row.
+ * so a rule added on the server shows up here on its own. Rules are grouped in a `FormSection` per
+ * section (open to start, with a reset when any of its rules is changed). A toggle is a
+ * `FormEnabler`; a choice is a row of chips, or a dropdown when it has too many options for a row.
  */
-import type { RuleChoices, RuleDescriptor, RuleValue } from "../../../api/gameRules";
+import type { ReactNode } from "react";
+import { FaBaseball, FaDiceD20, FaLayerGroup, FaRightLeft } from "react-icons/fa6";
+
+import { ruleScopeLabel, rulesBySection, type RuleChoices, type RuleDescriptor, type RuleSectionKey, type RuleValue } from "../../../api/gameRules";
 import FormEnabler from "../../customs/FormEnabler";
+import FormSection from "../../customs/FormSection";
 import { ChoiceRow } from "../../shared/ChoiceRow";
 import CustomSelect from "../../shared/CustomSelect";
 import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
@@ -14,18 +19,33 @@ const MAX_CHIPS = 4;
 
 const HINT_CLASS = "text-[12px] text-(--text-secondary)";
 
+const SECTION_ICONS: Record<RuleSectionKey, ReactNode> = {
+    cards: <FaLayerGroup />,
+    pitching: <FaBaseball />,
+    dice: <FaDiceD20 />,
+    substitutions: <FaRightLeft />,
+};
+
 type Props = {
     catalog: RuleDescriptor[];
     value: RuleChoices;
     onChange: (value: RuleChoices) => void;
+    /** Marks a rule only some kinds of game use ("season sims only"), for an editor covering them all. */
+    showScope?: boolean;
 };
 
-function RuleField({ rule, value, onChange }: { rule: RuleDescriptor; value: RuleValue; onChange: (value: RuleValue) => void }) {
+type RuleFieldProps = { rule: RuleDescriptor; value: RuleValue; onChange: (value: RuleValue) => void; showScope: boolean };
+
+function RuleField({ rule, value, onChange, showScope }: RuleFieldProps) {
     const isChanged = value !== rule.default;
+    const scope = showScope ? ruleScopeLabel(rule) : null;
+    const label = scope
+        ? <>{rule.label} <span className="normal-case font-normal">({scope})</span></>
+        : rule.label;
     if (rule.kind === "toggle") {
         return (
             <FormEnabler
-                label={rule.label}
+                label={label}
                 description={rule.description}
                 isEnabled={Boolean(value)}
                 isChanged={isChanged}
@@ -36,7 +56,7 @@ function RuleField({ rule, value, onChange }: { rule: RuleDescriptor; value: Rul
     if (rule.options.length <= MAX_CHIPS) {
         return (
             <ChoiceRow
-                label={rule.label}
+                label={label}
                 options={rule.options.map((option) => ({ id: option.value, label: option.label }))}
                 value={value}
                 onChange={onChange}
@@ -46,7 +66,7 @@ function RuleField({ rule, value, onChange }: { rule: RuleDescriptor; value: Rul
     }
     return (
         <div className="flex flex-col gap-2">
-            <span className={FIELD_LABEL_CLASS}>{rule.label}</span>
+            <span className={FIELD_LABEL_CLASS}>{label}</span>
             <CustomSelect
                 className="w-32"
                 size="md"
@@ -60,17 +80,34 @@ function RuleField({ rule, value, onChange }: { rule: RuleDescriptor; value: Rul
     );
 }
 
-export function GameRulesFields({ catalog, value, onChange }: Props) {
+export function GameRulesFields({ catalog, value, onChange, showScope = false }: Props) {
     return (
-        <div className="flex flex-col gap-5">
-            {catalog.map((rule) => (
-                <RuleField
-                    key={rule.key}
-                    rule={rule}
-                    value={value[rule.key] ?? rule.default}
-                    onChange={(next) => onChange({ ...value, [rule.key]: next })}
-                />
-            ))}
+        <div className="flex flex-col gap-3">
+            {rulesBySection(catalog).map((section) => {
+                const isChanged = section.rules.some((rule) => (value[rule.key] ?? rule.default) !== rule.default);
+                return (
+                    <FormSection
+                        key={section.key}
+                        title={section.label}
+                        icon={SECTION_ICONS[section.key]}
+                        isOpenByDefault
+                        onReset={isChanged
+                            ? () => onChange({ ...value, ...Object.fromEntries(section.rules.map((rule) => [rule.key, rule.default])) })
+                            : undefined}
+                    >
+                        {section.rules.map((rule) => (
+                            <div key={rule.key} className="col-span-full">
+                                <RuleField
+                                    rule={rule}
+                                    value={value[rule.key] ?? rule.default}
+                                    onChange={(next) => onChange({ ...value, [rule.key]: next })}
+                                    showScope={showScope}
+                                />
+                            </div>
+                        ))}
+                    </FormSection>
+                );
+            })}
         </div>
     );
 }
@@ -78,9 +115,9 @@ export function GameRulesFields({ catalog, value, onChange }: Props) {
 /** Stands in for `GameRulesFields` while the catalog loads: one field and its help line per rule. */
 export function GameRulesFieldsSkeleton({ rows = 3 }: { rows?: number }) {
     return (
-        <div className="flex flex-col gap-5 animate-pulse" aria-label="Loading game rules">
+        <div className="flex flex-col gap-3 animate-pulse" aria-label="Loading game rules">
             {Array.from({ length: rows }, (_, index) => (
-                <div key={index} className="flex flex-col gap-2">
+                <div key={index} className="flex flex-col gap-2 px-3 py-2.5 border border-form-element rounded-card bg-secondary">
                     <div className="h-4 w-28 rounded-plate bg-(--background-tertiary)" />
                     <div className="h-8 w-64 rounded-plate bg-(--background-tertiary)" />
                     <div className="h-3 w-full max-w-md rounded-plate bg-(--background-tertiary)" />

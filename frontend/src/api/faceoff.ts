@@ -9,7 +9,7 @@ import type { SimGameResultJson, SimTeamIdentityJson } from "../domain/adapters/
 import type { ShowdownBotCardAPIResponse } from "./showdownBotCard";
 import type { ManagerPreference } from "./manager";
 import type { CardSource } from "../types/cardSource";
-import type { RuleChoices } from "./gameRules";
+import type { GameRules, RuleChoices } from "./gameRules";
 
 /** Faceoffs are hidden in the UI for now (the backend stays live). Flip to true to bring back the
  * Faceoff button, the team Faceoffs tab, the Recent Faceoffs shelf and the /teams/faceoffs/:id page. */
@@ -42,6 +42,8 @@ export type FaceoffSummary = {
     opponent_identity: SimTeamIdentityJson;
     is_mine: boolean;
     game_scores: FaceoffGameScore[];
+    /** The rules it was played under (`GameRules`). */
+    rules: GameRules;
 };
 
 /** A side as it stood when the Faceoff was played. */
@@ -76,8 +78,8 @@ export type StartFaceoffPayload = {
     rules?: RuleChoices;
 };
 
-/** The same matchup again: both teams as they're saved now, with this Faceoff's starters and
- *  managers. Null when a side has no team to play. */
+/** The same matchup again: both teams as they're saved now, with this Faceoff's starters,
+ *  managers and rules. Null when a side has no team to play. */
 export function rematchPayload(faceoff: Faceoff): StartFaceoffPayload | null {
     const { challenger, opponent } = faceoff.teams;
     if (!challenger.team_id || !opponent.team_id) return null;
@@ -89,6 +91,7 @@ export function rematchPayload(faceoff: Faceoff): StartFaceoffPayload | null {
         manager: challenger.manager ?? undefined,
         opponent_starter_card_id: opponent.starter_card_id ?? undefined,
         opponent_manager: opponent.manager ?? undefined,
+        rules: faceoff.rules,
     };
 }
 

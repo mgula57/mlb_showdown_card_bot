@@ -48,15 +48,15 @@ export default function GameRulesSettings() {
             id="game-rules"
             title="Game Rules"
             icon={<FaDiceD20 />}
-            description="The rules your live games and Faceoffs start with. You can still change them when you set up a game."
+            description="The rules your live games, Faceoffs and season sims start with. You can still change them when you set one up."
         >
             {error ? (
                 <RetryableError onRetry={() => setReloadKey((key) => key + 1)}>{error}</RetryableError>
             ) : !catalog || !draft ? (
-                <GameRulesFieldsSkeleton />
+                <GameRulesFieldsSkeleton rows={5} />
             ) : (
                 <div className="flex flex-col gap-5">
-                    <GameRulesFields catalog={catalog} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
+                    <GameRulesFields showScope catalog={catalog} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
                     {saveError && <InlineError>{saveError}</InlineError>}
                     <div className="flex flex-wrap items-center gap-2">
                         <button

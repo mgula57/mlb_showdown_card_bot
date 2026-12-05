@@ -15,8 +15,8 @@ ADDING A RULE
   2. Read it in the engine (`Game.simulate`, `PlateAppearance`, `DefenseRules`), from
      `game.rules` / `team.rules`, never from a separate argument.
   3. Set it in a preset (`season`, `tabletop`) if one of them plays by it.
-  4. If players choose it, give the field `json_schema_extra=_choosable(...)`: its label, help
-     line, options, and the kinds of game it's chosen for (leave a kind out when its games can't
+  4. If players choose it, give the field `json_schema_extra=_choosable(...)`: its section
+     (`RuleSection`, the editor's grouping), label, help line, options, and the kinds of game it's chosen for (leave a kind out when its games can't
      use it, like a dice nudge the live board wouldn't show). That puts it in
      `GameRules.catalog()`, which every rules editor (Account page, game and season setup) draws
      itself from, and in what a saved ruleset keeps (`saved_choices`). The client sends it in a
@@ -51,6 +51,29 @@ class FatigueRule(str, Enum):
     OFF = 'off'
 
 
+class RuleSection(str, Enum):
+    """The groups a rules editor shows the rules in, in this order."""
+
+    CARDS = 'cards'
+    PITCHING = 'pitching'
+    DICE = 'dice'
+    SUBSTITUTIONS = 'substitutions'
+
+    @property
+    def label(self) -> str:
+        return {
+            RuleSection.CARDS: 'Cards',
+            RuleSection.PITCHING: 'Pitching',
+            RuleSection.DICE: 'Dice Rolls',
+            RuleSection.SUBSTITUTIONS: 'Substitutions',
+        }[self]
+
+
+class RuleSectionDescriptor(BaseModel):
+    key: RuleSection
+    label: str
+
+
 class RuleOption(BaseModel):
     value: Any
     label: str
@@ -60,6 +83,8 @@ class RuleDescriptor(BaseModel):
     """A rule a player can choose, as the rules editor shows it."""
 
     key: str
+    # THE EDITOR'S GROUP FOR IT. THE CATALOG LISTS RULES IN `RuleSection` ORDER.
+    section: RuleSectionDescriptor
     label: str
     description: str
     # A TOGGLE IS ON/OFF; A CHOICE PICKS ONE OF `options`.
@@ -72,12 +97,13 @@ class RuleDescriptor(BaseModel):
 
 
 def _choosable(
-    label: str, description: str, options: Optional[list[tuple[Any, str]]] = None,
+    section: RuleSection, label: str, description: str, options: Optional[list[tuple[Any, str]]] = None,
     game_kinds: tuple[GameKind, ...] = tuple(GameKind),
 ) -> dict:
     """A field's metadata for the rules editor. Marks it as a rule players choose."""
     return {
         'choosable': True,
+        'section': section.value,
         'label': label,
         'description': description,
         'options': [{'value': value, 'label': text} for value, text in (options or [])],
@@ -96,11 +122,11 @@ class GameRules(BaseModel):
 
     # THE CARDS' ICONS (THE TABLETOP'S ADVANCED RULES, `icons.py`).
     icons: bool = Field(False, json_schema_extra=_choosable(
-        'Icons',
+        RuleSection.CARDS, 'Icons',
         'Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none.',
     ))
     fatigue: FatigueRule = Field(FatigueRule.MANAGED, json_schema_extra=_choosable(
-        'Pitcher fatigue',
+        RuleSection.PITCHING, 'Pitcher fatigue',
         'A pitcher left in past his IP loses 1 Control for each inning over, and 1 IP for every 3 runs he allows.',
         [
             (FatigueRule.MANAGED.value, 'Clubs a person plays'),
@@ -112,14 +138,14 @@ class GameRules(BaseModel):
     # (`PlateAppearance.random_plus_or_minus_to_roll`). OFF WHEREVER THE DICE ARE SHOWN, SO THEY'RE
     # THE RAW D20S: CHOSEN FOR SEASONS ONLY.
     random_roll_adjustments: bool = Field(True, json_schema_extra=_choosable(
-        'Random roll nudges',
+        RuleSection.DICE, 'Random roll nudges',
         'Now and then a pitch or swing roll moves up or down 1 to 3, a stand-in for strategy cards, so the same matchup doesn\'t always play out the same way.',
         game_kinds=(GameKind.SEASON,),
     ))
     # HANDEDNESS: HOW MANY PIPS A SAME- OR OPPOSITE-HANDED MATCHUP SHIFTS THE PITCH AND SWING
     # (`PlateAppearance._platoon_edge`). 0 IS OFF. SEASONS ONLY: THE LIVE BOARD DOESN'T SHOW IT.
     platoon_roll_adjustment: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
-        'Handedness',
+        RuleSection.DICE, 'Handedness',
         'Same-handed matchups (RHP vs RHB, LHP vs LHB) move the pitch and swing rolls toward the pitcher; opposite-handed ones, including every switch hitter, toward the hitter. 1 is roughly real career platoon splits.',
         [(0, 'Off'), (1, '1'), (2, '2'), (3, '3')],
         game_kinds=(GameKind.SEASON,),
@@ -127,7 +153,7 @@ class GameRules(BaseModel):
     # THE FIRST INNING A BACKUP (A BENCH PLAYER BOUGHT AT THE BENCH DISCOUNT) CAN TAKE THE FIELD OR
     # PINCH HIT IN. THE HOME CLUB CAN PINCH HIT WITH ONE IN THE BOTTOM OF THE INNING BEFORE.
     backup_inning: int = Field(7, ge=min(_INNINGS), le=max(_INNINGS), json_schema_extra=_choosable(
-        'Backups come in',
+        RuleSection.SUBSTITUTIONS, 'Backups come in',
         'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before.',
         [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
     ))
@@ -187,13 +213,16 @@ class GameRules(BaseModel):
 
     @classmethod
     def catalog(cls) -> list[RuleDescriptor]:
-        """Every rule players choose, in order, for the rules editor."""
+        """Every rule players choose, for the rules editor: by section (`RuleSection` order), then
+        in field order within one."""
         descriptors = []
         for key in cls.choosable_keys():
             meta = cls.model_fields[key].json_schema_extra
             game_kinds = [GameKind(kind) for kind in meta['game_kinds']]
+            section = RuleSection(meta['section'])
             descriptors.append(RuleDescriptor(
                 key=key,
+                section=RuleSectionDescriptor(key=section, label=section.label),
                 label=meta['label'],
                 description=meta['description'],
                 kind='toggle' if cls.model_fields[key].annotation is bool else 'choice',
@@ -201,7 +230,8 @@ class GameRules(BaseModel):
                 game_kinds=game_kinds,
                 default=cls.preset(game_kinds[0]).choices()[key],
             ))
-        return descriptors
+        section_order = list(RuleSection)
+        return sorted(descriptors, key=lambda rule: section_order.index(rule.section.key))
 
     def choices(self) -> dict[str, Any]:
         """Just the rules players choose, as JSON."""

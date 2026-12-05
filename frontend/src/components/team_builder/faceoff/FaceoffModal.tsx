@@ -45,7 +45,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
     const [opponentManager, setOpponentManager] = useState<ManagerPreference>(NEUTRAL_MANAGER);
     const [error, setError] = useState<string | null>(null);
     const [isStarting, setIsStarting] = useState(false);
-    const rules = useGameRulesForGame(token);
+    const rules = useGameRulesForGame(token, 'tabletop');
 
     const challenger = isOwnTeam ? team : picked;
     const opponent = isOwnTeam ? picked : team;
