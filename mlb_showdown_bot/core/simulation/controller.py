@@ -1,4 +1,5 @@
 """Who makes a game's decisions: the seam between the play loop and whoever is managing each club.
+What the game allows is a separate question, answered by its rules (`rules.py`).
 
 `Game.simulate` asks its controller at each point where a manager would act: whether to change
 pitchers, whether to pinch hit or pinch run, how to set the defense, and (for a game people play)
@@ -39,10 +40,9 @@ class GameController:
     list of actions.
     """
 
-    def applies_fatigue(self, team: 'SimTeam') -> bool:
-        """Whether `team`'s pitcher, left in past his IP, loses control for it
-        (`SimPitcher.fatigue_penalty`). Only for a club a person manages: the sim's manager pulls
-        tired pitchers itself and sometimes lets a dominant starter run long on purpose."""
+    def is_managed_by_person(self, team: 'SimTeam') -> bool:
+        """Whether a person is managing `team` right now, rather than the sim's manager. Rules
+        that treat the two differently read it (`GameRules.fatigue`)."""
         return False
 
     def choose_pitcher(self, team: 'SimTeam', suggested: Optional[SimPitcher], inning: Inning) -> Optional[SimPitcher]:

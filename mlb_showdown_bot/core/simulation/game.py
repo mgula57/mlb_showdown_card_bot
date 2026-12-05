@@ -3,6 +3,7 @@ from datetime import date
 from random import Random
 from typing import Callable, Optional
 
+from ..card.utils.shared_functions import convert_number_to_ordinal
 from ..shared.icon import Icon
 from ..shared.player_position import PlayerType
 from .controller import AUTO_CONTROLLER, GameController, RollKind
@@ -28,11 +29,10 @@ from .models import (
 from .plate_appearance import PlateAppearance
 from .player import SimPitcher
 from .result import Result
+from .rules import SEASON_RULES, GameRules
 from .stats import StatCategory, Stats, real_card_id
 
 _RUNS_SCORED = StatCategory.RUNS_SCORED.value
-
-_ORDINAL_SUFFIXES = {1: "st", 2: "nd", 3: "rd"}
 
 # STUCK-GAME GUARDS. A NINE-INNING GAME IS ~75 PLATE APPEARANCES; THE LONGEST GAME IN MLB HISTORY
 # (26 INNINGS) WAS ~225. THESE CEILINGS SIT AN ORDER OF MAGNITUDE ABOVE ANYTHING PLAUSIBLE, SO
@@ -49,11 +49,6 @@ class _GoAheadRun:
     team: object
     winning_pitcher_id: str
     losing_pitcher_id: str
-
-
-def _ordinal(n: int) -> str:
-    suffix = "th" if 11 <= n % 100 <= 13 else _ORDINAL_SUFFIXES.get(n % 10, "th")
-    return f"{n}{suffix}"
 
 
 def _ip_string(outs: int) -> str:
@@ -148,7 +143,9 @@ class Game:
         self.logs: list[GameLogEntry] = []
         # THE PLATE APPEARANCE IN PROGRESS, FOR A PLAYED GAME THAT STOPS MID-AT-BAT TO WAIT ON A SWING.
         self.current_plate_appearance: Optional[PlateAppearance] = None
-        # CARD ICONS IN PLAY: ONLY IN A GAME PLAYED WITH THEM (`simulate(use_icons=True)`), NEVER A SEASON'S.
+        # WHAT THE GAME ALLOWS (`rules.py`), SET IN `simulate`.
+        self.rules: GameRules = SEASON_RULES
+        # CARD ICONS IN PLAY: ONLY IN A GAME WHOSE RULES PLAY THEM (`GameRules.icons`).
         self.icons: Optional[IconBook] = None
         # THE HALF-INNING IN WHICH THE PREVIOUS PLATE APPEARANCE WAS A 1B+, OR None. COMPARED BY
         # IDENTITY SO THE BATTER'S AUTOMATIC STEAL OF SECOND NEVER CARRIES ACROSS A HALF-INNING.
@@ -229,13 +226,15 @@ class Game:
         home_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.away.runs_scored)
         away_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.home.runs_scored)
 
-    def simulate(self, rng: Random, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, platoon_roll_adjustment: int = 0, keep_innings: bool = True, random_roll_adjustments: bool = True, controller: Optional[GameController] = None, use_icons: bool = False):
-        """Play the game to the end. `controller` makes each manager decision and gates each roll
-        (see `controller.py`); left out, the sim's own manager runs both clubs. `use_icons` plays the
-        cards' icons (`icons.py`), which only a live game that chose them does."""
+    def simulate(self, rng: Random, rules: GameRules = SEASON_RULES, controller: Optional[GameController] = None, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, keep_innings: bool = True):
+        """Play the game to the end under `rules` (`rules.py`). `controller` makes each manager
+        decision and gates each roll (see `controller.py`); left out, the sim's own manager runs
+        both clubs. The rest only say what to keep from the game."""
 
         controller = controller or AUTO_CONTROLLER
-        self.icons = IconBook() if use_icons else None
+        self.rules = rules
+        self.home_team.rules = self.away_team.rules = rules
+        self.icons = IconBook() if rules.icons else None
         self._collect_box_score = collect_box_score
         self._keep_innings = keep_innings
 
@@ -292,7 +291,7 @@ class Game:
             is_walk = controller.choose_intentional_walk(team_pitching, hitter, inning)
             is_bunt = controller.choose_bunt(team_hitting, inning) and not is_walk and PlateAppearance.can_bunt(inning.runners)
             pitch_icons, pitch_control = self._pitch_icons(team_pitching, pitcher, inning, controller) if not (is_walk or is_bunt) else ([], 0)
-            plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=(pitcher.fatigue_penalty(inning) if controller.applies_fatigue(team_pitching) else 0), was_last_result_single_plus=(self._single_plus_inning is inning), manager=team_hitting.manager, platoon_roll_adjustment=platoon_roll_adjustment, year=self.date.year, random_roll_adjustments=random_roll_adjustments,
+            plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=self.pitcher_fatigue(team_pitching, controller), was_last_result_single_plus=(self._single_plus_inning is inning), manager=team_hitting.manager, year=self.date.year, rules=rules,
                 # THE FIELDING CLUB THROWS ON EVERY STEAL AND EXTRA-BASE SEND, SO A PLAYED GAME WAITS ON IT THERE.
                 throw_gate=lambda kind, team=team_pitching, half=inning: controller.before_roll(kind, team, half),
                 # A MANAGER'S BASERUNNING CALLS: THE OFFENSE SENDS RUNNERS, THE DEFENSE PICKS WHO IT THROWS AT.
@@ -479,6 +478,13 @@ class Game:
         """The club in the field in the current half-inning."""
         return self.home_team if self.innings[-1].is_top else self.away_team
 
+    def pitcher_fatigue(self, team, controller: GameController) -> int:
+        """Control `team`'s pitcher loses to fatigue on his next pitch (`SimPitcher.fatigue_penalty`),
+        when the rules make this club pay it (`GameRules.applies_fatigue`)."""
+        if not self.rules.applies_fatigue(controller.is_managed_by_person(team)):
+            return 0
+        return team.current_pitcher().fatigue_penalty(self.innings[-1])
+
     def next_pitch_steal_options(self) -> list:
         """The runners who can steal on the next pitch (`PlateAppearance.steal_options`), as the
         play loop will offer them. None while a 1B+ batter is about to take 2nd by himself."""
@@ -563,7 +569,7 @@ class Game:
         message = (
             f"Simulated game got stuck: {reason}. "
             f"{self.away_team_name} @ {self.home_team_name} on {self.date.isoformat()}, "
-            f"{context['half']} {_ordinal(inning.inning)}, {inning.outs} out, bases {context['bases']}, "
+            f"{context['half']} {convert_number_to_ordinal(inning.inning)}, {inning.outs} out, bases {context['bases']}, "
             f"score {away_score}-{home_score} after {total_pa} plate appearances "
             f"({half_inning_pa} this half-inning)."
         )
@@ -744,7 +750,7 @@ class Game:
             bottom = next((i for i in played if i.inning == num and not i.is_top), None)
             innings.append(InningLineScore(
                 num=num,
-                ordinal_num=_ordinal(num),
+                ordinal_num=convert_number_to_ordinal(num),
                 away_runs=top.runs if top is not None else None,
                 home_runs=bottom.runs if bottom is not None else None,
             ))

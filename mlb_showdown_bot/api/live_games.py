@@ -35,6 +35,7 @@ from ..core.simulation.live_card_images import LiveCardImages
 from ..core.simulation.live_contexts import LIVE_GAME_CONTEXTS as _CONTEXTS, LiveGameContext
 from ..core.simulation.matchup import MatchupClub, MatchupError, load_club_cards
 from ..core.simulation.models import GameStuckError
+from ..core.simulation.rules import GameRules
 from ..core.simulation.team import SimTeam
 from .image_libraries import UserImageLibraries
 from .sim import _faceoff_team_row, _is_uuid, _parse_manager_preference, _RequestError, _roster_error
@@ -150,7 +151,7 @@ class LiveGameSession:
             seed=int(row['seed']),
             sim_sides=frozenset(side for side in LiveSide if row.get(f'{side.value}_controller') == 'sim'),
             every_roll_by_hand=settings.every_roll_by_hand,
-            icons=settings.icons,
+            rules=settings.rules,
         )
 
     def sides_for(self, user_id: Optional[str]) -> list[LiveSide]:
@@ -321,7 +322,9 @@ class _CreateRequest(_SeatRequest):
     my_side: LiveSide = LiveSide.AWAY
     opponent: _OpponentRequest = _OpponentRequest()
     idle_autopilot_minutes: Optional[int] = None
-    # PLAY THE CARDS' ICONS (`core/simulation/icons.py`).
+    # THE GAME'S RULES (`core/simulation/rules.py`), OVER THE TABLETOP'S. `icons` IS THE OLDER WAY
+    # TO ASK FOR ICONS, STILL ACCEPTED; `rules.icons` WINS WHEN BOTH ARE SENT.
+    rules: Optional[dict] = None
     icons: bool = False
     showdown_set: str = _DEFAULT_SHOWDOWN_SET
 
@@ -342,7 +345,8 @@ def create_live_game():
             return jsonify({'error': 'Pick a team for the other side.'}), 400
 
         mine, theirs = body.my_side, body.my_side.other
-        settings = LiveMatchSettings(idle_autopilot_minutes=body.idle_autopilot_minutes, icons=body.icons).model_dump(mode='json')
+        rules = GameRules.from_request({'icons': body.icons, **(body.rules or {})})
+        settings = LiveMatchSettings(idle_autopilot_minutes=body.idle_autopilot_minutes, rules=rules).model_dump(mode='json')
         with PostgresDB() as db:
             if opponent.controller == 'invite':
                 open_invites = [row for row in db.fetch_live_games_for_user(g.user_id, limit=50) if row['status'] == 'invited']

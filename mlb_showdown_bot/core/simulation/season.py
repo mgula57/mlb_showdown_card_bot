@@ -421,7 +421,7 @@ class Season:
             home_team.update_roster_for_date(game_date=game.date, rng=self.rng)
             away_team.update_roster_for_date(game_date=game.date, rng=self.rng)
             game.setup(home_team=home_team, away_team=away_team)
-            game.simulate(rng=self.rng, collect_log=config.include_game_logs, log_callback=log_callback, collect_box_score=config.should_collect_box_scores, platoon_roll_adjustment=config.platoon_roll_adjustment, keep_innings=config.keep_game_innings)
+            game.simulate(rng=self.rng, collect_log=config.include_game_logs, log_callback=log_callback, collect_box_score=config.should_collect_box_scores, rules=config.rules, keep_innings=config.keep_game_innings)
 
             self.league_stats.merge(game.home_team.stats)
             self.league_stats.merge(game.away_team.stats)
@@ -468,7 +468,7 @@ class Season:
                 format=postseason_format,
                 start_date=postseason_start_date,
                 collect_box_score=config.should_collect_box_scores,
-                platoon_roll_adjustment=config.platoon_roll_adjustment,
+                rules=config.rules,
                 keep_innings=config.keep_game_innings,
                 real_bracket=real_bracket,
             )

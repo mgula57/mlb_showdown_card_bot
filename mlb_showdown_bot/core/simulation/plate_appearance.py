@@ -11,6 +11,7 @@ from .models import NEUTRAL_MANAGER, ManagerPreference, league_steal_factor
 from .narration import PlateAppearanceNarrator
 from .player import SimPitcher, SimPlayer
 from .result import Result
+from .rules import SEASON_RULES, GameRules
 from .runners import Runner, Runners
 from .stats import StatCategory, Stats
 
@@ -38,13 +39,6 @@ _SWING_21_PLUS = StatCategory.SWING_ROLL_21_PLUS.value
 _SH = StatCategory.SH.value
 _IBB = StatCategory.IBB.value
 
-# DEFAULT PLATOON EDGE: HOW MANY PIPS (OUT OF THE D20) A HANDEDNESS MATCHUP SHIFTS THE PITCH/SWING
-# ROLLS BY DEFAULT. OVERRIDABLE PER RUN VIA `SeasonSimulationConfig.platoon_roll_adjustment`, WHICH
-# FLOWS DOWN THROUGH `Game.simulate`/`Postseason` INTO `PlateAppearance.__init__` BELOW. A
-# SAME-HANDED MATCHUP (RHP-RHB, LHP-LHB) FAVORS THE PITCHER; AN OPPOSITE-HANDED ONE (INCLUDING
-# EVERY SWITCH HITTER, WHO ALWAYS BATS FROM THE OPPOSITE SIDE) FAVORS THE HITTER. SEE
-# `PlateAppearance._platoon_edge`.
-_DEFAULT_PLATOON_ROLL_ADJUSTMENT = 0
 
 
 def _stat_event(id: str, totals: dict[str, float], name: str = "", player_type=None, position=None, team=None, speed: int = 0, command: float = 0, positions_played: Optional[dict[str, int]] = None) -> Stats:
@@ -88,7 +82,7 @@ class Roll:
 
 class PlateAppearance:
 
-    def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, platoon_roll_adjustment: int = _DEFAULT_PLATOON_ROLL_ADJUSTMENT, year: Optional[int] = None, random_roll_adjustments: bool = True, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None,
+    def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, year: Optional[int] = None, rules: GameRules = SEASON_RULES, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None,
                  choose_steals: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
                  choose_sends: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
                  choose_throw_target: Optional[Callable[[RollKind, list['Roll']], Optional[str]]] = None,
@@ -106,12 +100,9 @@ class PlateAppearance:
         # HOW THIS YEAR'S REAL MLB SB/TEAM-GAME RATE COMPARES TO THE SIM'S OWN REFERENCE RATE -
         # SEE `league_steal_factor`. 1.0 (NO-OP) WHEN `year` IS UNSET OR HAS NO LEAGUE-AVERAGE DATA.
         self.league_steal_factor = league_steal_factor(year)
-        # SEE `SeasonSimulationConfig.platoon_roll_adjustment` - HOW MANY PIPS A HANDEDNESS
-        # MATCHUP SHIFTS THE PITCH/SWING ROLLS. 0 DISABLES THE HANDEDNESS MECHANIC ENTIRELY.
-        self.platoon_roll_adjustment = platoon_roll_adjustment
-        # WHETHER THE PITCH/SWING ROLLS GET THE SMALL RANDOM +/- NUDGE (`random_plus_or_minus_to_roll`).
-        # OFF FOR LIVE-GAME SIMS, WHERE THE DICE SHOULD BE EXACTLY WHAT THE UI SHOWS.
-        self.random_roll_adjustments = random_roll_adjustments
+        # THE GAME'S RULES (`rules.py`): HANDEDNESS (`platoon_roll_adjustment`) AND THE RANDOM
+        # +/- NUDGES (`random_roll_adjustments`) ARE READ HERE.
+        self.rules = rules
         # CONTROL THE PITCHER HAS LOST TO FATIGUE (`SimPitcher.fatigue_penalty`). 0 OUTSIDE A GAME
         # PEOPLE MANAGE.
         self.pitcher_fatigue = pitcher_fatigue
@@ -175,7 +166,7 @@ class PlateAppearance:
             dice_roll = self.__random_dice_roll(adjustment=random_adjustment)
             # A SAME-HANDED MATCHUP NUDGES total_pitch UP (MORE LIKELY PITCHER_ADVANTAGE); AN
             # OPPOSITE-HANDED ONE NUDGES IT DOWN (MORE LIKELY HITTER_ADVANTAGE).
-            total_pitch = dice_roll + self.pitcher.chart.command + self.pitch_control_bonus - self.pitcher_fatigue - self._platoon_edge() * self.platoon_roll_adjustment
+            total_pitch = dice_roll + self.pitcher.chart.command + self.pitch_control_bonus - self.pitcher_fatigue - self._platoon_edge() * self.rules.platoon_roll_adjustment
             result = (Result.HITTER_ADVANTAGE if total_pitch <= self.hitter.chart.command else Result.PITCHER_ADVANTAGE)
             self.pitch = Roll(roll = dice_roll, result=result, adjustment=random_adjustment)
 
@@ -188,7 +179,7 @@ class PlateAppearance:
             # PITCHER'S (NEGATIVE), REGARDLESS OF WHOSE CHART THE ROLL IS BEING READ AGAINST - SO
             # IT'S FLIPPED WHEN THE PITCHER HAS THE ADVANTAGE, SINCE A HIGHER ROLL THERE TRENDS
             # TOWARD THE PITCHER'S OWN (BETTER-FOR-THE-PITCHER) RESULTS, NOT THE HITTER'S.
-            platoon_adjustment = self._platoon_edge() * self.platoon_roll_adjustment * (1 if hitter_has_advantage else -1)
+            platoon_adjustment = self._platoon_edge() * self.rules.platoon_roll_adjustment * (1 if hitter_has_advantage else -1)
             dice_roll = self.__random_dice_roll(adjustment=random_adjustment + platoon_adjustment)
             self.swing = Roll(roll = dice_roll, result=player_with_advantage.result_for_roll(dice_roll), adjustment=random_adjustment)
             self.runners_before_swing = self.runners.snapshot()
@@ -262,7 +253,7 @@ class PlateAppearance:
         A nudge lands on `occurance_probability` of rolls; within that, the wider swings are the
         rarer ones - the smallest slice (`/4`) is ±3, the next (`/2`) ±2, the rest ±1. Always 0
         (and no RNG is consumed) when `random_roll_adjustments` is off."""
-        if not self.random_roll_adjustments:
+        if not self.rules.random_roll_adjustments:
             return 0
         randomizer = self.rng.randint(1, 100)
         if randomizer <= occurance_probability * 100 / 4: return self.rng.randint(-3, 3)

@@ -17,6 +17,7 @@ from ..card.team_builder.team import Team as BuilderTeam
 from .controller import GameController
 from .game import Game
 from .models import ManagerPreference
+from .rules import GameRules
 from .stats import builder_sim_id
 from .team import SimTeam
 
@@ -81,8 +82,7 @@ def setup_game(home: SimTeam, away: SimTeam, game_number: int = 1, game_date: da
     return game
 
 
-def play_game(game: Game, rng: Random, controller: Optional[GameController] = None, use_icons: bool = False) -> None:
+def play_game(game: Game, rng: Random, rules: Optional[GameRules] = None, controller: Optional[GameController] = None) -> None:
     """Play a game whose dice are shown (a Faceoff, a live game, an MLB game sim), with its log and
-    box scores. Seasons and postseasons call `Game.simulate` themselves."""
-    # NO RANDOM +/- ROLL NUDGES: THESE GAMES SHOW THEIR DICE, SO THEY SHOULD BE THE RAW D20S.
-    game.simulate(rng=rng, collect_log=True, collect_box_score=True, random_roll_adjustments=False, controller=controller, use_icons=use_icons)
+    box scores, under `rules` (the tabletop's, left out). Seasons call `Game.simulate` themselves."""
+    game.simulate(rng=rng, rules=rules or GameRules.tabletop(), controller=controller, collect_log=True, collect_box_score=True)

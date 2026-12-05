@@ -7,6 +7,7 @@ from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES, Team as Buil
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from ..shared.team import Team as ShowdownTeam
 from .defense import DefenseAssignment, DefenseRules
+from .rules import SEASON_RULES, GameRules
 from .game import Game
 from .inning import Inning
 from .models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity, TeamRecord, TeamStartState
@@ -77,6 +78,8 @@ class SimTeam:
         # PER-RUN MANAGER TENDENCIES. NEUTRAL FOR EVERY REAL CLUB; SET ONLY FOR A USER'S TAKEOVER
         # TEAM (SEASON/OPEN SIM) OR EITHER SIDE OF A SINGLE-GAME SIM. NEUTRAL IS A NO-OP.
         self.manager = manager or NEUTRAL_MANAGER
+        # THE RULES OF THE GAME BEING PLAYED, SET BY `Game.simulate` (`rules.py`).
+        self.rules: GameRules = SEASON_RULES
 
         self.position_players = position_players
         self.rotation = rotation
@@ -799,7 +802,7 @@ class SimTeam:
         return self.bench_pts_multiplier < 1 and player.id in self.bench_player_ids
 
     def can_pinch_hit(self, player: SimPlayer, inning: Inning) -> bool:
-        return not self.is_backup(player) or DefenseRules.backups_can_pinch_hit(inning.inning, inning.is_top)
+        return not self.is_backup(player) or self.rules.backups_can_pinch_hit(inning.inning, inning.is_top)
 
     def has_batted(self, player: SimPlayer) -> bool:
         """A starter must bat once before anyone pinch hits for him."""
@@ -830,11 +833,12 @@ class SimTeam:
             pairs, eligible={pid: DefenseRules.eligible_slots(p) for pid, p in players.items()},
             names={pid: p.name for pid, p in players.items()},
             backup_ids={pid for pid, p in players.items() if self.is_backup(p)}, entering_ids=entering, field_inning=field_inning,
+            rules=self.rules,
         )
 
     def best_defense(self, field_inning: int, allow_out_of_position: bool = False) -> Optional[list[DefenseAssignment]]:
         """The sim manager's legal defense for `field_inning` (`DefenseRules.best`), or None if there's none."""
-        can_field = lambda p: not self.is_backup(p) or DefenseRules.backups_can_field(field_inning)
+        can_field = lambda p: not self.is_backup(p) or self.rules.backups_can_field(field_inning)
         return DefenseRules.best(
             lineup=self.batting_order, bench=self.bench_hitters(), allow_out_of_position=allow_out_of_position,
             can_enter=can_field, can_field=can_field,

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from ..database.postgres_db import PostgresDB
 from .faceoff import FaceoffGameResult, FaceoffResult, FaceoffSide, live_seats
+from .live_game import LiveMatchSettings
 from .matchup import MatchupClub
 
 if TYPE_CHECKING:
@@ -42,7 +43,10 @@ class FaceoffLiveContext(LiveGameContext):
     def result(self, row: dict, state: 'LiveMatchState') -> tuple[FaceoffResult, bool]:
         """The Faceoff this game makes, and whether both teams are one user's."""
         entrants = {side: MatchupClub(**row['setup'][seat.value]['club']) for side, seat in self.SEATS.items()}
-        result = FaceoffResult.tally(best_of=1, seed=int(row['seed']), entrants=entrants, played=[FaceoffGameResult.from_live(1, self.HOME_SIDE, state)])
+        result = FaceoffResult.tally(
+            best_of=1, seed=int(row['seed']), rules=LiveMatchSettings(**(row.get('settings') or {})).rules,
+            entrants=entrants, played=[FaceoffGameResult.from_live(1, self.HOME_SIDE, state)],
+        )
         owners = {entrant.team.user_id for entrant in entrants.values()}
         return result, len(owners) == 1 and None not in owners
 

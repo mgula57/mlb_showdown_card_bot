@@ -38,6 +38,7 @@ from flask import Flask, g
 
 import mlb_showdown_bot.api.live_games as live_api
 import mlb_showdown_bot.api.sim as sim_api
+from mlb_showdown_bot.core.simulation.rules import GameRules
 import mlb_showdown_bot.core.simulation.live_contexts as live_contexts
 
 from mlb_showdown_bot.core.card.showdown_player_card import ShowdownPlayerCard
@@ -91,7 +92,7 @@ def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand:
                 side_cards[card_id].icons = card_icon_list
     return LiveMatch(
         clubs={AWAY: tf.entrant(away), HOME: tf.entrant(OPPONENT)}, cards=cards,
-        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand, icons=icons,
+        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand, rules=GameRules.tabletop(icons=icons),
     )
 
 

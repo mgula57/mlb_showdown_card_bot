@@ -245,9 +245,9 @@ class SimPitcher(SimPlayer):
         """Taken off the pitch total for fatigue: 1 for each inning he has pitched in past his IP,
         as the tabletop rulebook plays it. The inning he's pitching now counts, and so does the
         inning he entered, however many outs it already had (an IP 6 starter is at -3 in the 9th;
-        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). Only a club a person
-        manages pays it (`GameController.applies_fatigue`), since the sim's own manager pulls a
-        tired pitcher before it matters."""
+        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). Who pays it is the
+        game's rules (`GameRules.fatigue`, `Game.pitcher_fatigue`): by default only a club a person
+        manages, since the sim's own manager pulls a tired pitcher before it matters."""
         # THE EPSILON KEEPS A TAKEOVER'S DERIVED START (`inning_num_full - real IP`, SEE models.py)
         # LIKE 2.9999999 FROM FLOORING INTO THE INNING BEFORE.
         entry_inning = int(self.start_inning + 1e-6) if self.start_inning else 1

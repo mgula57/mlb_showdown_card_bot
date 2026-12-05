@@ -2,12 +2,13 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..card.sets import Set
 from ..card.team_builder.team import CardSource, Team as BuilderTeam
 from ..data.mlb_season_averages import MLB_SEASON_AVGS
 from ..shared.player_position import PlayerSubType, PositionSlotParent
+from .rules import GameRules
 from .runners import Runners
 from .stats import Stats
 
@@ -212,10 +213,20 @@ class SeasonSimulationConfig(BaseModel):
     postseason_format: PostseasonFormat = PostseasonFormat.DYNAMIC
     seed: Optional[int] = None
 
-    # HANDEDNESS. HOW MANY PIPS (OUT OF THE D20) A SAME-/OPPOSITE-HANDED MATCHUP SHIFTS THE
-    # PITCH AND SWING ROLLS - SEE `PlateAppearance._platoon_edge`. 0 DISABLES THE MECHANIC AND
-    # REPRODUCES THE OLD HANDEDNESS-BLIND BEHAVIOR.
-    platoon_roll_adjustment: int = 0
+    # THE RULES EVERY GAME OF THE SEASON AND POSTSEASON IS PLAYED UNDER (`rules.py`), HANDEDNESS
+    # (`platoon_roll_adjustment`) INCLUDED.
+    rules: GameRules = Field(default_factory=GameRules.season)
+
+    @model_validator(mode='before')
+    @classmethod
+    def _rules_from_legacy_fields(cls, data):
+        """A config stored before `rules` kept handedness at the top level."""
+        if isinstance(data, dict) and 'platoon_roll_adjustment' in data:
+            data = dict(data)
+            legacy = data.pop('platoon_roll_adjustment')
+            if 'rules' not in data:
+                data['rules'] = GameRules.season(platoon_roll_adjustment=int(legacy or 0))
+        return data
 
     # ROSTER REQUIREMENTS
     min_pa: int = 100

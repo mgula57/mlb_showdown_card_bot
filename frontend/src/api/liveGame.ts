@@ -65,13 +65,25 @@ export type LiveAction = {
 export const IDLE_AUTOPILOT_CHOICES = [null, 2, 5, 15, 60] as const;
 export type IdleAutopilotMinutes = (typeof IDLE_AUTOPILOT_CHOICES)[number];
 
+/** What a game allows (`core/simulation/rules.py` `GameRules`). Sent as a partial over the
+ *  tabletop's rules; every field comes back filled in. */
+export type GameRules = {
+    /** The cards' icons are in play. */
+    icons: boolean;
+    /** Who pays for a pitcher left in past his IP: a club a person manages, every club, or none. */
+    fatigue: "managed" | "always" | "off";
+    random_roll_adjustments: boolean;
+    platoon_roll_adjustment: number;
+    /** The first inning a backup can take the field or pinch hit in. */
+    backup_inning: number;
+};
+
 export type LiveGameSettings = {
     idle_autopilot_minutes: IdleAutopilotMinutes;
     /** Every roll waits for a button, a side on autopilot's too (any seated player rolls for it). Off
      *  only for games stored before it. */
     every_roll_by_hand?: boolean;
-    /** The cards' icons are in play. */
-    icons?: boolean;
+    rules: GameRules;
 };
 
 /** A runner who can go: the base he'd leave and the throw's test (out when `defense` + roll >
@@ -244,8 +256,8 @@ export type CreateLiveGamePayload = LiveSeatChoice & {
     my_side: LiveSide;
     opponent: LiveSeatChoice & { controller: OpponentController };
     idle_autopilot_minutes: IdleAutopilotMinutes;
-    /** Play the cards' icons. */
-    icons?: boolean;
+    /** The game's rules, over the tabletop's. */
+    rules?: Partial<GameRules>;
     /** The set a club from history is built in. */
     showdown_set: string;
 };

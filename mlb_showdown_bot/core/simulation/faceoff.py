@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..card.team_builder.team import Team as BuilderTeam, TeamRosterSlot
@@ -10,6 +10,7 @@ from .live_game import LiveMatch, LiveMatchState, LiveSide
 from .matchup import MatchupClub, MatchupError, load_club_cards
 from .models import GameResult, ManagerPreference, SimTeamIdentity
 from .postseason import top_seed_is_home
+from .rules import GameRules
 from .team import SimTeam
 
 # ONLY A SINGLE GAME IS OFFERED TODAY. THE SIMULATOR, STORAGE AND API ARE ALL SHAPED AROUND A SERIES,
@@ -60,6 +61,8 @@ class FaceoffGameResult(BaseModel):
 class FaceoffResult(BaseModel):
     best_of: int
     seed: int
+    # WHAT EVERY GAME WAS PLAYED UNDER. A FACEOFF STORED BEFORE RULES WERE KEPT PLAYED THE TABLETOP'S.
+    rules: GameRules = Field(default_factory=GameRules.tabletop)
     challenger: FaceoffTeamSnapshot
     opponent: FaceoffTeamSnapshot
     challenger_wins: int = 0
@@ -68,12 +71,13 @@ class FaceoffResult(BaseModel):
     games: list[FaceoffGameResult] = []
 
     @classmethod
-    def tally(cls, best_of: int, seed: int, entrants: dict[FaceoffSide, FaceoffEntrant], played: list[tuple[FaceoffGameResult, FaceoffSide]]) -> 'FaceoffResult':
+    def tally(cls, best_of: int, seed: int, rules: GameRules, entrants: dict[FaceoffSide, FaceoffEntrant], played: list[tuple[FaceoffGameResult, FaceoffSide]]) -> 'FaceoffResult':
         """The Faceoff its games make: each game with its winner, in order."""
         wins = {side: sum(winner == side for _, winner in played) for side in FaceoffSide}
         return cls(
             best_of=best_of,
             seed=seed,
+            rules=rules,
             challenger=faceoff_snapshot(entrants[FaceoffSide.CHALLENGER]),
             opponent=faceoff_snapshot(entrants[FaceoffSide.OPPONENT]),
             challenger_wins=wins[FaceoffSide.CHALLENGER],
@@ -115,12 +119,13 @@ class TeamMatchupSimulator:
     to the next.
     """
 
-    def __init__(self, challenger: FaceoffEntrant, opponent: FaceoffEntrant, seed: int, best_of: int = 1) -> None:
+    def __init__(self, challenger: FaceoffEntrant, opponent: FaceoffEntrant, seed: int, best_of: int = 1, rules: Optional[GameRules] = None) -> None:
         if best_of < 1 or best_of % 2 == 0:
             raise FaceoffError('A Faceoff series needs an odd number of games.')
         self.entrants = {FaceoffSide.CHALLENGER: challenger, FaceoffSide.OPPONENT: opponent}
         self.seed = seed
         self.best_of = best_of
+        self.rules = rules or GameRules.tabletop()
 
     def simulate(self) -> FaceoffResult:
         cards = {side: self._load_cards(entrant.team) for side, entrant in self.entrants.items()}
@@ -136,6 +141,7 @@ class TeamMatchupSimulator:
                 # GAME 1 PLAYS FROM THE FACEOFF'S OWN SEED, EACH LATER GAME FROM THE NEXT ONE.
                 seed=self.seed + game_number - 1,
                 sim_sides=frozenset(LiveSide),
+                rules=self.rules,
             )
             try:
                 state = live.replay([])
@@ -150,7 +156,7 @@ class TeamMatchupSimulator:
             if wins[winner] >= wins_needed(self.best_of):
                 break
 
-        return FaceoffResult.tally(self.best_of, self.seed, self.entrants, played)
+        return FaceoffResult.tally(self.best_of, self.seed, self.rules, self.entrants, played)
 
     def _home_side(self, game_number: int) -> FaceoffSide:
         return FaceoffSide.OPPONENT if top_seed_is_home(game_number, self.best_of) else FaceoffSide.CHALLENGER

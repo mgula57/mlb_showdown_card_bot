@@ -33,10 +33,11 @@ Two of them are turns the game waits on:
     (`ANSWER_CHANGE`);
   - a club taking the field without a legal defense (after a pinch hitter or runner) sets one
     (`SET_DEFENSE`), from the sim's suggestion or its own.
-Backups (a discounted bench) wait until the 7th to pinch hit or take the field (`defense.py`).
+Backups (a discounted bench) wait until `GameRules.backup_inning` to pinch hit or take the field.
+The game's rules (`rules.py`) are chosen when it's created and kept in `LiveMatchSettings.rules`.
 In place of the pitch, the defense may walk the batter on purpose (`INTENTIONAL_WALK`, its pitch
 turn), and the club at bat may queue a sacrifice bunt (`BUNT`) while the defense is about to pitch;
-a walk calls the bunt off. A game played with icons (`LiveMatchSettings.icons`, see `icons.py`) lets
+a walk calls the bunt off. A game played with icons (`GameRules.icons`, see `icons.py`) lets
 each manager call them: 20 and RP on the pitch roll, G on a throw's roll, SB with a steal, and V, HR,
 S and K on the swing's result, a turn (`ICON`) the game waits on while a club has one it can call.
 Baserunning is each manager's call, as on the tabletop:
@@ -57,7 +58,7 @@ from enum import Enum
 from random import Random
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..shared.player_position import PositionSlot
@@ -71,6 +72,7 @@ from .matchup import MatchupClub, MatchupError, build_club, play_game, setup_gam
 from .models import GameLogEntry, GameResult
 from .plate_appearance import PlateAppearance, Roll
 from .player import SimPitcher, SimPlayer
+from .rules import GameRules
 from .stats import real_card_id
 from .team import SimTeam
 
@@ -151,7 +153,9 @@ class LiveAction(BaseModel):
 
 
 class LiveMatchSettings(BaseModel):
-    """Chosen when the game is created."""
+    """Chosen when the game is created: how it's played (`rules`), and how its seats take turns."""
+
+    rules: GameRules = Field(default_factory=GameRules.tabletop)
 
     # A SIDE THAT HASN'T MOVED FOR THIS LONG WHILE IT'S ITS TURN GOES ON AUTOPILOT. NONE TURNS THE
     # TIMER OFF, FOR A GAME PLAYED A TURN AT A TIME OVER HOURS OR DAYS.
@@ -159,8 +163,17 @@ class LiveMatchSettings(BaseModel):
     # EVERY ROLL WAITS FOR A PLAYER, A SIDE ON AUTOPILOT'S TOO (ANY SEATED PLAYER ROLLS FOR IT). OFF
     # FOR GAMES STORED BEFORE IT, WHOSE ACTIONS HAVE NO ROLLS FOR THOSE SIDES.
     every_roll_by_hand: bool = False
-    # PLAY THE CARDS' ICONS (THE TABLETOP'S ADVANCED RULES). OFF UNLESS CHOSEN.
-    icons: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def _rules_from_legacy_fields(cls, data):
+        """A game stored before `rules` kept its icons choice at the top level."""
+        if isinstance(data, dict) and 'icons' in data:
+            data = dict(data)
+            icons = bool(data.pop('icons'))
+            if 'rules' not in data:
+                data['rules'] = GameRules.tabletop(icons=icons)
+        return data
 
 
 class RunnerOption(BaseModel):
@@ -301,8 +314,8 @@ class ScriptedController(GameController):
     that hasn't been made. Non-roll actions are read as the game reaches them and wait in a queue
     per side until they apply."""
 
-    def applies_fatigue(self, team: SimTeam) -> bool:
-        # A CLUB ON AUTOPILOT IS THE SIM'S TO MANAGE, SO IT PLAYS BY THE SIM'S RULES.
+    def is_managed_by_person(self, team: SimTeam) -> bool:
+        # A CLUB ON AUTOPILOT IS THE SIM'S TO MANAGE.
         return not self.autopilot[self._side(team)]
 
     def __init__(
@@ -512,9 +525,9 @@ class LiveMatch:
         cards: dict[LiveSide, dict[str, ShowdownPlayerCard]],
         sim_sides: frozenset[LiveSide] = frozenset(),
         every_roll_by_hand: bool = False,
-        icons: bool = False,
+        rules: Optional[GameRules] = None,
     ) -> None:
-        self.icons = icons
+        self.rules = rules or GameRules.tabletop()
         self.clubs = clubs
         self.seed = seed
         self.cards = cards
@@ -537,7 +550,7 @@ class LiveMatch:
 
         pending: Optional[PendingRoll] = None
         try:
-            play_game(game, Random(self.seed), controller, use_icons=self.icons)
+            play_game(game, Random(self.seed), self.rules, controller)
         except _AwaitingRoll as waiting:
             pending = waiting.pending
         if controller.consumed < len(actions) and any(a.kind in _TURN_KINDS for a in actions[controller.consumed:]):
@@ -640,7 +653,7 @@ class LiveMatch:
             side=side,
             autopilot=controller.autopilot[side],
             pitcher_id=real_card_id(pitcher.id),
-            pitcher_fatigue=pitcher.fatigue_penalty(inning),
+            pitcher_fatigue=game.pitcher_fatigue(club, controller),
             # NO RNG: THE HINT MUST NOT DRAW FROM THE GAME'S DICE, AND WITHOUT IT THERE'S NO
             # "DOMINANT STARTER STAYS IN" EXTENSION, SO IT SAYS TIRED AS SOON AS HE IS.
             pitcher_is_tired=pitcher.is_tired(inning=inning, ip_adjustment=club.manager.hook_ip_adjustment),
@@ -657,8 +670,8 @@ class LiveMatch:
             eligible_positions={real_card_id(p.id): DefenseRules.eligible_slots(p) for p in club.batting_order + bench},
             unbatted_ids=[real_card_id(p.id) for p in club.batting_order if not club.can_be_pinch_hit_for(p)],
             backup_ids=[real_card_id(p.id) for p in club.position_players if club.is_backup(p)],
-            backups_can_pinch_hit=DefenseRules.backups_can_pinch_hit(bat_inning, bat_is_top),
-            backups_can_field=DefenseRules.backups_can_field(field_inning),
+            backups_can_pinch_hit=game.rules.backups_can_pinch_hit(bat_inning, bat_is_top),
+            backups_can_field=game.rules.backups_can_field(field_inning),
             field_inning=field_inning,
             icons_left={real_card_id(pid): icons for pid, icons in game.icons.remaining([*club.batting_order, pitcher]).items()} if game.icons is not None else {},
         )
@@ -761,15 +774,13 @@ class LiveMatch:
         if any(a.kind in (LiveActionKind.STEAL, LiveActionKind.BUNT) for a in mine.queued):
             raise LiveMatchError('A steal or a bunt is already on.')
 
-    @staticmethod
-    def _validate_pinch_hitter(mine: LiveSideState, player_id: Optional[str], queued_ids: set[Optional[str]], backups: set[str]) -> None:
+    def _validate_pinch_hitter(self, mine: LiveSideState, player_id: Optional[str], queued_ids: set[Optional[str]], backups: set[str]) -> None:
         if player_id not in mine.bench_ids or player_id in queued_ids:
             raise LiveMatchError('That player is not available to pinch hit.')
         if player_id in backups and not mine.backups_can_pinch_hit:
-            raise LiveMatchError('A backup can only pinch hit from the 7th inning (the bottom of the 6th at home).')
+            raise LiveMatchError(f'A backup can only pinch hit {self.rules.backup_rule_text}.')
 
-    @staticmethod
-    def _validate_defense(state: LiveMatchState, mine: LiveSideState, assignments: Optional[list[DefenseAssignment]], queued_ids: set[Optional[str]]) -> None:
+    def _validate_defense(self, state: LiveMatchState, mine: LiveSideState, assignments: Optional[list[DefenseAssignment]], queued_ids: set[Optional[str]]) -> None:
         """A defense names every batting slot once, brings in only free bench players, and is legal
         when the club next takes the field (`DefenseRules.problems`)."""
         assignments = assignments or []
@@ -783,7 +794,7 @@ class LiveMatch:
             raise LiveMatchError('That player is not on the bench.')
         problems = DefenseRules.problems(
             [(a.player_id, a.position) for a in assignments], eligible=mine.eligible_positions, names=state.player_names,
-            backup_ids=set(mine.backup_ids), entering_ids=entering, field_inning=mine.field_inning,
+            backup_ids=set(mine.backup_ids), entering_ids=entering, field_inning=mine.field_inning, rules=self.rules,
         )
         if problems:
             raise LiveMatchError(problems[0])

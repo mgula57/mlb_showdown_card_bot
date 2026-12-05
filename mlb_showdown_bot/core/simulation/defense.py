@@ -17,14 +17,12 @@ from typing import Optional
 from pydantic import BaseModel
 
 from ..shared.player_position import PlayerType, PositionSlot
+from ..card.utils.shared_functions import convert_number_to_ordinal
 from .player import FIELD_SLOTS, SimPlayer
+from .rules import GameRules
 
 # THE NINE SPOTS IN A LINEUP: THE FIELD AND THE DH.
 LINEUP_SLOTS = (*FIELD_SLOTS, PositionSlot.DH)
-
-# THE FIRST INNING A BACKUP CAN TAKE THE FIELD OR PINCH HIT IN (THE HOME CLUB PINCH HITS IN THE BOTTOM
-# OF THE INNING BEFORE IT).
-BACKUP_INNING = 7
 
 
 class DefenseAssignment(BaseModel):
@@ -47,21 +45,14 @@ class DefenseRules:
             if slot == PositionSlot.DH or player.qualifies_at(slot) or (slot == PositionSlot._1B and player.player_type == PlayerType.HITTER)
         ]
 
-    @staticmethod
-    def backups_can_field(inning: int) -> bool:
-        return inning >= BACKUP_INNING
-
-    @staticmethod
-    def backups_can_pinch_hit(inning: int, is_top: bool) -> bool:
-        return inning >= BACKUP_INNING or (inning == BACKUP_INNING - 1 and not is_top)
-
     @classmethod
     def problems(
         cls, assignments: list[tuple[str, PositionSlot]], eligible: dict[str, list[PositionSlot]], names: dict[str, str],
-        backup_ids: set[str], entering_ids: set[str], field_inning: int,
+        backup_ids: set[str], entering_ids: set[str], field_inning: int, rules: GameRules,
     ) -> list[str]:
         """What keeps a lineup (player id, spot) from being a legal defense in `field_inning`, as
-        sentences for the player. Empty when it's legal. `entering_ids` are bench players coming in."""
+        sentences for the player. Empty when it's legal. `entering_ids` are bench players coming in;
+        when a backup may take the field is `rules.backup_inning`."""
         name = lambda player_id: names.get(player_id, 'A player')
         problems: list[str] = []
         by_slot: dict[PositionSlot, list[str]] = {}
@@ -73,12 +64,12 @@ class DefenseRules:
                 problems.append(f'No one is at {slot.value}.')
             elif len(held) > 1:
                 problems.append(f'{" and ".join(name(p) for p in held)} are both at {slot.value}.')
-        backups_can_field = cls.backups_can_field(field_inning)
+        backups_can_field = rules.backups_can_field(field_inning)
         for player_id, slot in assignments:
             if slot not in eligible.get(player_id, []):
                 problems.append(f"{name(player_id)} can't play {slot.value}.")
             elif player_id in backup_ids and not backups_can_field and (slot != PositionSlot.DH or player_id in entering_ids):
-                problems.append(f"{name(player_id)} is a backup and can't come in before the {BACKUP_INNING}th.")
+                problems.append(f"{name(player_id)} is a backup and can't come in before the {convert_number_to_ordinal(rules.backup_inning)}.")
         return problems
 
     @classmethod

@@ -97,7 +97,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                 my_side: mySide,
                 opponent: { controller, team: opponentRef },
                 idle_autopilot_minutes: controller === "invite" ? pace : null,
-                icons: isIconsOn,
+                rules: { icons: isIconsOn },
                 showdown_set: userShowdownSet,
             }, token);
             onCreated(live_game_id);

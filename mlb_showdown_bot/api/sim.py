@@ -27,6 +27,7 @@ from ..core.simulation.faceoff import SUPPORTED_BEST_OF, FaceoffEntrant, TeamMat
 from ..core.simulation.matchup import MatchupError
 from ..core.simulation.mlb_game import MLBGameLineupSlot, MLBGameSetup, MLBGameSimulator, MLBGameTeamSetup
 from ..core.simulation.models import GameStuckError, ManagerPreference, PostseasonFormat, PostseasonRound, SeasonSimulationConfig
+from ..core.simulation.rules import GameRules
 from ..core.simulation.roster import RESERVE_MIN_IP_PITCHER, RESERVE_MIN_PA_POSITION
 from ..core.simulation.schedule import normalized_team_abbr
 from ..core.simulation.season import ROSTER_NOTES_PREFIX, Season
@@ -562,9 +563,12 @@ def _parse_engine_settings(payload: dict) -> dict:
         'enable_trade_deadline': enable_trade_deadline,
         'trade_deadline_respects_standings': trade_deadline_respects_standings,
         'regress_small_sample_stats': bool(payload.get('regress_small_sample_stats')),
-        # HANDEDNESS. THE CLIENT ONLY SEES AN ON/OFF TOGGLE - `SeasonSimulationConfig`'S UNDERLYING
-        # MAGNITUDE (PIPS ON THE D20) ISN'T USER-TUNABLE, SO "ON" ALWAYS MEANS THE DEFAULT STRENGTH.
-        'platoon_roll_adjustment': 1 if payload.get('enable_platoon_effect') else 0,
+        # THE RULES EVERY GAME IS PLAYED UNDER (`GameRules`). HANDEDNESS IS AN ON/OFF TOGGLE IN THE
+        # CLIENT - ITS MAGNITUDE (PIPS ON THE D20) ISN'T USER-TUNABLE, SO "ON" IS THE DEFAULT STRENGTH.
+        # ANY OTHER RULE COMES IN `rules`.
+        'rules': GameRules.from_request(
+            payload.get('rules'), base=GameRules.season(platoon_roll_adjustment=1 if payload.get('enable_platoon_effect') else 0),
+        ),
     }
 
 
@@ -585,7 +589,9 @@ def _settings_to_stored_config(settings: dict) -> dict:
         'enable_trade_deadline': settings['enable_trade_deadline'],
         'trade_deadline_respects_standings': settings['trade_deadline_respects_standings'],
         'regress_small_sample_stats': settings['regress_small_sample_stats'],
-        'platoon_roll_adjustment': settings['platoon_roll_adjustment'],
+        'rules': settings['rules'].model_dump(mode='json'),
+        # KEPT FLAT TOO: THE CLIENT'S RERUN PRESET READS IT HERE.
+        'platoon_roll_adjustment': settings['rules'].platoon_roll_adjustment,
     }
 
 
@@ -606,7 +612,10 @@ def _config_kwargs_from_stored(stored: dict) -> dict:
         'enable_trade_deadline': bool(stored.get('enable_trade_deadline')),
         'trade_deadline_respects_standings': bool(stored.get('trade_deadline_respects_standings')),
         'regress_small_sample_stats': bool(stored.get('regress_small_sample_stats')),
-        'platoon_roll_adjustment': int(stored.get('platoon_roll_adjustment') or 0),
+        # A CONFIG STORED BEFORE `rules` HAS ONLY THE FLAT HANDEDNESS SETTING.
+        'rules': GameRules.from_request(
+            stored.get('rules'), base=GameRules.season(platoon_roll_adjustment=int(stored.get('platoon_roll_adjustment') or 0)),
+        ),
     }
 
 
@@ -1923,12 +1932,13 @@ def _faceoff_team_row(db: PostgresDB, team_id, user_id: str) -> dict:
     return row
 
 
-def _start_live_faceoff(team_id: str, opponent_team_id: str, payload: dict, is_own_matchup: bool):
+def _start_live_faceoff(team_id: str, opponent_team_id: str, payload: dict, is_own_matchup: bool, rules: GameRules):
     """A Faceoff played by hand: a live game in the 'faceoff' context, the user's team away and the
     challenged team home, as in an instant Faceoff. The user plays the challenged team too when it's
     theirs; a public opponent is played by the sim, with its saved starter and a neutral manager."""
     # LOCAL: `live_games` IMPORTS THIS MODULE'S HELPERS.
     from .live_games import LiveClubResolver, TeamRef, open_live_game
+    from ..core.simulation.live_game import LiveMatchSettings
 
     with PostgresDB() as db:
         resolver = LiveClubResolver(db, g.user_id)
@@ -1946,7 +1956,8 @@ def _start_live_faceoff(team_id: str, opponent_team_id: str, payload: dict, is_o
                 'team_ref': home_ref.model_dump(mode='json'),
             },
         }
-        live_game_id = open_live_game(db, g.user_id, seats, {'away': away, 'home': home}, context_kind='faceoff')
+        settings = LiveMatchSettings(rules=rules).model_dump(mode='json')
+        live_game_id = open_live_game(db, g.user_id, seats, {'away': away, 'home': home}, settings=settings, context_kind='faceoff')
     return jsonify({'live_game_id': live_game_id}), 201
 
 
@@ -1975,6 +1986,7 @@ def start_faceoff():
         try:
             manager = _parse_manager_preference(payload.get('manager'))
             opponent_manager = _parse_manager_preference(payload.get('opponent_manager'))
+            rules = GameRules.from_request(payload.get('rules'))
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
 
@@ -1991,7 +2003,7 @@ def start_faceoff():
         # TO CHOOSE, SO IT PLAYS ITS SAVED ROSTER: ITS FIRST STARTER AND A NEUTRAL MANAGER.
         is_own_matchup = opponent_row.get('user_id') == g.user_id
         if payload.get('play_live'):
-            return _start_live_faceoff(team_id, opponent_team_id, payload, is_own_matchup)
+            return _start_live_faceoff(team_id, opponent_team_id, payload, is_own_matchup, rules)
         result = TeamMatchupSimulator(
             challenger=FaceoffEntrant.from_team_row(team_row, starter_card_id=payload.get('starter_card_id'), manager=manager),
             opponent=FaceoffEntrant.from_team_row(
@@ -2001,6 +2013,7 @@ def start_faceoff():
             ),
             seed=random.randrange(2 ** 31),
             best_of=best_of,
+            rules=rules,
         ).simulate()
 
         result_payload = result.model_dump(mode='json')

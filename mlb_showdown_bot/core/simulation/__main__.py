@@ -11,6 +11,7 @@ try:
 except ImportError:
     tqdm = None
 
+from .rules import GameRules
 from ..card.team_builder.team import Team as BuilderTeam
 from .models import PostseasonFormat, SeasonSimulationConfig
 from .reporting import SeasonReport
@@ -82,7 +83,7 @@ def main():
         full_roster_size=args.full_roster_size,
         enable_trade_deadline=args.trade_deadline,
         trade_deadline_respects_standings=args.trade_deadline_respects_standings,
-        platoon_roll_adjustment=1 if args.enable_handedness else 0,
+        rules=GameRules.season(platoon_roll_adjustment=1 if args.enable_handedness else 0),
     )
 
     # WIRE CLI PROGRESS + GAME LOG + SETUP STATUS OUTPUT INTO THE PRINT-FREE CORE

@@ -32,6 +32,7 @@ from ..shared.player_position import Position
 from ..shared.team import Team as ShowdownTeam
 from .game import Game
 from .matchup import play_game
+from .rules import GameRules
 from .models import (
     BoxScoreBattingStats,
     CompletedHalfInning,
@@ -925,8 +926,8 @@ class MLBGameSimulator:
             away_team_game_number=1,
         )
         game.setup(home_team=teams['home'], away_team=teams['away'], start_state=setup.start_state)
-        # A GAME THAT SHOWS ITS DICE IN THE UI, LIKE A FACEOFF OR A LIVE GAME (`play_game`).
-        play_game(game, Random(seed))
+        # A GAME THAT SHOWS ITS DICE IN THE UI, LIKE A FACEOFF OR A LIVE GAME: THE TABLETOP'S RULES.
+        play_game(game, Random(seed), GameRules.tabletop())
 
         return MLBGameSimResult(
             game_pk=setup.game_pk,

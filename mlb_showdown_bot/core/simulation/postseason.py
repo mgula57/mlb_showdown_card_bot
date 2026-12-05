@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from random import Random
 from typing import Optional
 
+from .rules import SEASON_RULES, GameRules
 from .game import Game
 from .models import PostseasonFormat, PostseasonResult, PostseasonRound, SeriesResult
 from .real_postseason import RealPostseasonBracket
@@ -167,7 +168,7 @@ class Postseason:
 
     def __init__(
         self, year: int, standings: Standings, format: PostseasonFormat, start_date: date,
-        collect_box_score: bool = False, platoon_roll_adjustment: int = 0,
+        collect_box_score: bool = False, rules: GameRules = SEASON_RULES,
         real_bracket: Optional[RealPostseasonBracket] = None, keep_innings: bool = True,
     ) -> None:
         self.year = year
@@ -175,7 +176,7 @@ class Postseason:
         self.format = self.default_format_for_year(year=year) if format == PostseasonFormat.DYNAMIC else format
         self.start_date = start_date
         self.collect_box_score = collect_box_score
-        self.platoon_roll_adjustment = platoon_roll_adjustment
+        self.rules = rules
         self.keep_innings = keep_innings
         # SET ONLY FOR A `resume_from_real_postseason` RUN - SEE `simulate` FOR HOW EACH SERIES
         # GETS SEEDED FROM IT.
@@ -425,7 +426,7 @@ class Postseason:
                         home_team.process_il_returns_for_date(game_date=game.date)
                         away_team.process_il_returns_for_date(game_date=game.date)
                         game.setup(home_team=home_team, away_team=away_team, postseason=True)
-                        game.simulate(rng=rng, collect_box_score=self.collect_box_score, platoon_roll_adjustment=self.platoon_roll_adjustment, keep_innings=self.keep_innings)
+                        game.simulate(rng=rng, rules=self.rules, collect_box_score=self.collect_box_score, keep_innings=self.keep_innings)
                         if series.series_stats is not None:
                             series.series_stats.merge(game.home_team.stats)
                             series.series_stats.merge(game.away_team.stats)
