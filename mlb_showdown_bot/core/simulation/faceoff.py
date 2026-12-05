@@ -6,8 +6,8 @@ from pydantic import BaseModel
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..card.team_builder.team import Team as BuilderTeam, TeamRosterSlot
 from ..database.postgres_db import PostgresDB
-from .live_game import LiveMatch, LiveSide
-from .matchup import MatchupClub, MatchupError
+from .live_game import LiveMatch, LiveMatchState, LiveSide
+from .matchup import MatchupClub, MatchupError, load_club_cards
 from .models import GameResult, ManagerPreference, SimTeamIdentity
 from .postseason import top_seed_is_home
 from .team import SimTeam
@@ -27,12 +27,6 @@ class FaceoffSide(str, Enum):
     @property
     def other(self) -> 'FaceoffSide':
         return FaceoffSide.CHALLENGER if self == FaceoffSide.OPPONENT else FaceoffSide.OPPONENT
-
-    @property
-    def schedule_key(self) -> str:
-        """The name each club runs under in the engine. Fixed per side rather than the team's own
-        abbreviation, which two teams can share and which would then collide `builder_sim_id`s."""
-        return self.value.upper()
 
 
 # ONE SIDE OF A FACEOFF, AS REQUESTED: THE SAME CLUB ANY MATCHUP TAKES.
@@ -56,6 +50,12 @@ class FaceoffGameResult(BaseModel):
     home_side: FaceoffSide
     game: GameResult
 
+    @classmethod
+    def from_live(cls, game_number: int, home_side: FaceoffSide, state: LiveMatchState) -> tuple['FaceoffGameResult', FaceoffSide]:
+        """A finished live game as a game of a Faceoff, and the side that won it."""
+        winner = next(side for side, seat in live_seats(home_side).items() if seat == state.winner_side)
+        return cls(game_number=game_number, home_side=home_side, game=state.game), winner
+
 
 class FaceoffResult(BaseModel):
     best_of: int
@@ -66,6 +66,25 @@ class FaceoffResult(BaseModel):
     opponent_wins: int = 0
     winner_side: Optional[FaceoffSide] = None
     games: list[FaceoffGameResult] = []
+
+    @classmethod
+    def tally(cls, best_of: int, seed: int, entrants: dict[FaceoffSide, FaceoffEntrant], played: list[tuple[FaceoffGameResult, FaceoffSide]]) -> 'FaceoffResult':
+        """The Faceoff its games make: each game with its winner, in order."""
+        wins = {side: sum(winner == side for _, winner in played) for side in FaceoffSide}
+        return cls(
+            best_of=best_of,
+            seed=seed,
+            challenger=faceoff_snapshot(entrants[FaceoffSide.CHALLENGER]),
+            opponent=faceoff_snapshot(entrants[FaceoffSide.OPPONENT]),
+            challenger_wins=wins[FaceoffSide.CHALLENGER],
+            opponent_wins=wins[FaceoffSide.OPPONENT],
+            winner_side=next((side for side, count in wins.items() if count >= wins_needed(best_of)), None),
+            games=[game for game, _ in played],
+        )
+
+
+def wins_needed(best_of: int) -> int:
+    return best_of // 2 + 1
 
 
 def faceoff_snapshot(entrant: FaceoffEntrant) -> 'FaceoffTeamSnapshot':
@@ -106,9 +125,8 @@ class TeamMatchupSimulator:
     def simulate(self) -> FaceoffResult:
         cards = {side: self._load_cards(entrant.team) for side, entrant in self.entrants.items()}
         wins = {side: 0 for side in FaceoffSide}
-        wins_needed = self.best_of // 2 + 1
 
-        games: list[FaceoffGameResult] = []
+        played: list[tuple[FaceoffGameResult, FaceoffSide]] = []
         for game_number in range(1, self.best_of + 1):
             home_side = self._home_side(game_number)
             seats = live_seats(home_side)
@@ -126,31 +144,20 @@ class TeamMatchupSimulator:
             except MatchupError as exc:
                 raise FaceoffError(str(exc)) from exc
 
-            winner_side = home_side if state.winner_side == LiveSide.HOME else home_side.other
-            wins[winner_side] += 1
-            games.append(FaceoffGameResult(game_number=game_number, home_side=home_side, game=state.game))
-            if wins[winner_side] >= wins_needed:
+            game, winner = FaceoffGameResult.from_live(game_number, home_side, state)
+            played.append((game, winner))
+            wins[winner] += 1
+            if wins[winner] >= wins_needed(self.best_of):
                 break
 
-        return FaceoffResult(
-            best_of=self.best_of,
-            seed=self.seed,
-            challenger=faceoff_snapshot(self.entrants[FaceoffSide.CHALLENGER]),
-            opponent=faceoff_snapshot(self.entrants[FaceoffSide.OPPONENT]),
-            challenger_wins=wins[FaceoffSide.CHALLENGER],
-            opponent_wins=wins[FaceoffSide.OPPONENT],
-            winner_side=next((side for side, count in wins.items() if count >= wins_needed), None),
-            games=games,
-        )
+        return FaceoffResult.tally(self.best_of, self.seed, self.entrants, played)
 
     def _home_side(self, game_number: int) -> FaceoffSide:
         return FaceoffSide.OPPONENT if top_seed_is_home(game_number, self.best_of) else FaceoffSide.CHALLENGER
 
     def _load_cards(self, team: BuilderTeam) -> dict[str, ShowdownPlayerCard]:
-        """Hydrate a roster, refusing one with a missing card: a hole in the lineup would otherwise
-        surface as a confusing failure partway through the game."""
         with PostgresDB() as db:
-            cards = db.fetch_cards_for_roster_slots(slots=team.roster, strip_diagnostics=True)
-        if any(slot.card_id not in cards for slot in team.roster):
-            raise FaceoffError(f"{team.name} has a card that can no longer be loaded.")
-        return cards
+            try:
+                return load_club_cards(db, team)
+            except MatchupError as exc:
+                raise FaceoffError(str(exc)) from exc

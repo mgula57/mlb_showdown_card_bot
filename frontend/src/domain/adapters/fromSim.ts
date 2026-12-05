@@ -304,6 +304,19 @@ const decisionsFromBoxscores = (...boxes: (TeamBoxscore | undefined)[]): GameDec
     return decisions.winner || decisions.loser ? decisions : undefined;
 };
 
+/** A sim play's dice. None for an intentional walk (no pitch, no swing); no pitch die on a
+ *  sacrifice bunt, whose swing is read off the pitcher's chart. */
+const simRollOf = (entry: SimGameLogEntryJson): PlayEntry["roll"] => {
+    const hasPlay = entry.swing_result !== "na";
+    if (hasPlay && !entry.pitch_roll && !entry.swing_roll) return undefined;
+    return {
+        pitchRoll: hasPlay && !entry.pitch_roll ? undefined : entry.pitch_roll,
+        pitchResult: entry.pitch_result,
+        swingRoll: entry.swing_roll,
+        swingResult: entry.swing_result,
+    };
+};
+
 /**
  * Sim game log to play entries, newest-first to match `fromGamePlays`. Populates `roll` — the
  * sim's two d20s stand in for the pitch count a real game reports.
@@ -326,12 +339,7 @@ export const fromSimPlays = (log: SimGameLogEntryJson[]): PlayEntry[] =>
             isScoringPlay: (entry.runs_scored ?? 0) > 0,
             outs: entry.outs,
             source: "SIM",
-            roll: {
-                pitchRoll: entry.pitch_roll,
-                pitchResult: entry.pitch_result,
-                swingRoll: entry.swing_roll,
-                swingResult: entry.swing_result,
-            },
+            roll: simRollOf(entry),
         }))
         .reverse();
 
@@ -649,10 +657,7 @@ export const fromSimTimeline = (game: SimGameResultJson, gameId: number | string
             isScoringPlay: runsScored > 0,
             outs: entry.outs,
             source: "SIM",
-            roll: {
-                pitchRoll: entry.pitch_roll, pitchResult: entry.pitch_result,
-                swingRoll: entry.swing_roll, swingResult: entry.swing_result,
-            },
+            roll: simRollOf(entry),
         };
 
         type SimLeg = {

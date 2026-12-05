@@ -33,7 +33,7 @@ from ..core.notifications import Notifier
 from ..core.simulation.live_game import LiveAction, LiveActionKind, LiveMatch, LiveMatchError, LiveMatchSettings, LiveMatchState, LiveSide
 from ..core.simulation.live_card_images import LiveCardImages
 from ..core.simulation.live_contexts import LIVE_GAME_CONTEXTS as _CONTEXTS, LiveGameContext
-from ..core.simulation.matchup import MatchupClub, MatchupError
+from ..core.simulation.matchup import MatchupClub, MatchupError, load_club_cards
 from ..core.simulation.models import GameStuckError
 from ..core.simulation.team import SimTeam
 from .image_libraries import UserImageLibraries
@@ -81,8 +81,8 @@ class LiveClubResolver:
         """The club `ref` names, the concrete ref it resolved to, and its points."""
         try:
             if ref.kind == 'saved':
-                row = _faceoff_team_row(self.db, ref.team_id, self.user_id)
-                return ref, BuilderTeam.from_db_row(row), int(row.get('total_points') or 0)
+                club = MatchupClub.from_team_row(_faceoff_team_row(self.db, ref.team_id, self.user_id))
+                return ref, club.team, club.total_points
             if ref.kind == 'random_historical':
                 pick = self.db.fetch_random_historical_team(sport_id=ref.sport_id, season=ref.season)
                 if pick is None:
@@ -108,9 +108,10 @@ class LiveClubResolver:
         """A seat's frozen setup: its club (team, starter, manager), branding and every card."""
         ref, team, total_points = self.team(ref)
         club = MatchupClub(team=team, total_points=total_points, starter_card_id=starter_card_id, manager=_parse_manager_preference(manager))
-        cards = self.db.fetch_cards_for_roster_slots(slots=team.roster, strip_diagnostics=True)
-        if any(slot.card_id not in cards for slot in team.roster):
-            raise _RequestError(f"{team.name} has a card that can no longer be loaded.", 422)
+        try:
+            cards = load_club_cards(self.db, team)
+        except MatchupError as exc:
+            raise _RequestError(str(exc), 422) from exc
         return ref, {
             'club': club.model_dump(mode='json'),
             'identity': SimTeam.builder_team_identity(team).model_dump(mode='json'),
@@ -149,6 +150,7 @@ class LiveGameSession:
             seed=int(row['seed']),
             sim_sides=frozenset(side for side in LiveSide if row.get(f'{side.value}_controller') == 'sim'),
             every_roll_by_hand=settings.every_roll_by_hand,
+            icons=settings.icons,
         )
 
     def sides_for(self, user_id: Optional[str]) -> list[LiveSide]:
@@ -319,6 +321,8 @@ class _CreateRequest(_SeatRequest):
     my_side: LiveSide = LiveSide.AWAY
     opponent: _OpponentRequest = _OpponentRequest()
     idle_autopilot_minutes: Optional[int] = None
+    # PLAY THE CARDS' ICONS (`core/simulation/icons.py`).
+    icons: bool = False
     showdown_set: str = _DEFAULT_SHOWDOWN_SET
 
 
@@ -338,7 +342,7 @@ def create_live_game():
             return jsonify({'error': 'Pick a team for the other side.'}), 400
 
         mine, theirs = body.my_side, body.my_side.other
-        settings = LiveMatchSettings(idle_autopilot_minutes=body.idle_autopilot_minutes).model_dump(mode='json')
+        settings = LiveMatchSettings(idle_autopilot_minutes=body.idle_autopilot_minutes, icons=body.icons).model_dump(mode='json')
         with PostgresDB() as db:
             if opponent.controller == 'invite':
                 open_invites = [row for row in db.fetch_live_games_for_user(g.user_id, limit=50) if row['status'] == 'invited']

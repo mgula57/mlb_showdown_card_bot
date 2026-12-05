@@ -42,6 +42,8 @@ import mlb_showdown_bot.core.simulation.live_contexts as live_contexts
 
 from mlb_showdown_bot.core.card.showdown_player_card import ShowdownPlayerCard
 from mlb_showdown_bot.core.card.team_builder.team import Team
+from mlb_showdown_bot.core.shared.icon import Icon
+from mlb_showdown_bot.core.simulation.stats import real_card_id
 from mlb_showdown_bot.core.simulation.controller import RollKind
 from mlb_showdown_bot.core.simulation.live_game import (
     LiveAction,
@@ -79,11 +81,17 @@ def frozen_cards(rows: list[dict]) -> dict[str, ShowdownPlayerCard]:
     return {card_id: ShowdownPlayerCard(**card.model_dump(mode='json')) for card_id, card in cards.items()}
 
 
-def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand: bool = False, away: dict = CHALLENGER) -> LiveMatch:
+def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand: bool = False, away: dict = CHALLENGER,
+          icons: bool = False, card_icons: dict | None = None) -> LiveMatch:
+    """`card_icons` puts icons on cards by id (the stub cards are from a set without them)."""
+    cards = {AWAY: frozen_cards(away["roster"]), HOME: frozen_cards(OPPONENT["roster"])}
+    for side_cards in cards.values():
+        for card_id, card_icon_list in (card_icons or {}).items():
+            if card_id in side_cards:
+                side_cards[card_id].icons = card_icon_list
     return LiveMatch(
-        clubs={AWAY: tf.entrant(away), HOME: tf.entrant(OPPONENT)},
-        cards={AWAY: frozen_cards(away["roster"]), HOME: frozen_cards(OPPONENT["roster"])},
-        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand,
+        clubs={AWAY: tf.entrant(away), HOME: tf.entrant(OPPONENT)}, cards=cards,
+        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand, icons=icons,
     )
 
 
@@ -97,6 +105,8 @@ def move(state: LiveMatchState) -> LiveAction:
     pending = state.pending
     if pending.decision == LiveActionKind.ANSWER_CHANGE:
         return LiveAction(side=pending.side, kind=LiveActionKind.ANSWER_CHANGE)
+    if pending.decision == LiveActionKind.ICON:
+        return LiveAction(side=pending.side, kind=LiveActionKind.ICON)
     if pending.decision == LiveActionKind.SET_DEFENSE:
         return LiveAction(side=pending.side, kind=LiveActionKind.SET_DEFENSE, defense=pending.suggested_defense)
     if pending.decision == LiveActionKind.SEND:
@@ -119,11 +129,11 @@ def play_out(live: LiveMatch, actions: list[LiveAction]) -> tuple[list[LiveActio
     return actions, state
 
 
-def first_state(test, seeds=range(1, 80), steal: bool = False, away: dict = CHALLENGER) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
+def first_state(test, seeds=range(1, 80), steal: bool = False, away: dict = CHALLENGER, **match_args) -> tuple[LiveMatch, list[LiveAction], LiveMatchState]:
     """The first game state (by seed) where `test(state)` holds, with the actions that got there.
     `steal` sends every runner who can steal on each pitch along the way."""
     for seed in seeds:
-        live, actions = match(seed=seed, away=away), []
+        live, actions = match(seed=seed, away=away, **match_args), []
         state = live.replay(actions)
         while not state.is_final:
             if test(state):
@@ -437,6 +447,146 @@ def test_lineup_moves() -> None:
     check("but he doesn't take the field before the 7th", position is not None and position.value == "DH", str(position))
 
 
+def last_play(live: LiveMatch, actions: list[LiveAction]):
+    """The plate appearance the actions finished: play on to the next pitch, then read the log."""
+    _, state = until(live, actions, lambda s: s.is_final or s.pending.roll == RollKind.PITCH)
+    return state, state.game.log[-1]
+
+
+def test_calls() -> None:
+    print("\nINTENTIONAL WALK AND BUNT")
+    K = LiveActionKind
+
+    # INTENTIONAL WALK: THE DEFENSE'S PITCH TURN, NO DICE; THE BATTER TAKES 1ST.
+    live, actions, state = first_state(away_pitch)
+    hitter = state.sides[AWAY].due_up_id
+    check("the club at bat can't walk its own batter", refused(live, actions, LiveAction(side=AWAY, kind=K.INTENTIONAL_WALK)))
+    walk = LiveAction(side=HOME, kind=K.INTENTIONAL_WALK)
+    state, play = last_play(live, [*actions, walk])
+    check("an intentional walk puts the batter on", real_card_id(play.hitter_id) == hitter and play.event == "Intent Walk" and play.pitch_roll == 0 and play.swing_roll == 0,
+          f"{play.event} {play.pitch_roll} {play.swing_roll}")
+    check("and on 1st", any(real_card_id(r.id) == hitter and r.base == 1 for r in play.bases_detail), str(play.bases_detail))
+    _, final = play_out(live, [*actions, walk])
+    line = next(l for l in final.game.away_box_score.batting if l.id == hitter)
+    check("it's his walk in the box score, no at bat", line.stats.base_on_balls >= 1, str(line.stats))
+    on_autopilot = [*actions, LiveAction(side=HOME, kind=K.AUTOPILOT, enabled=True)]
+    check("autopilot can't walk a batter", refused(live, on_autopilot, walk))
+
+    # SACRIFICE BUNT: QUEUED WHILE THE DEFENSE IS ABOUT TO PITCH, RUNNERS ON AND NOBODY ON 3RD.
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].can_bunt)
+    bunt = LiveAction(side=AWAY, kind=K.BUNT)
+    actions = [*actions, bunt]
+    check("a steal can't go with a bunt", not state.sides[AWAY].steal_options
+          or refused(live, actions, LiveAction(side=AWAY, kind=K.STEAL, player_ids=[state.sides[AWAY].steal_options[0].runner_id])))
+    outs, runners = state.situation.outs, set(state.sides[AWAY].runner_ids)
+    state = live.replay([*actions, roll(state)])
+    check("the bunt waits on the swing, with no pitch", state.pending.roll == RollKind.SWING and state.pending.call == "bunt" and state.pending.pitch_roll is None, str(state.pending))
+    state, play = last_play(live, [*actions, roll(live.replay(actions)), roll(state)])
+    check("the batter is out", play.event in ("Sac Bunt", "Pop Out") and (play.outs == outs + 1 or play.outs == 3), f"{play.event} {play.outs}")
+    if play.event == "Sac Bunt" and play.outs < 3:
+        moved = {real_card_id(r.id): r.base for r in play.bases_detail}
+        before = {real_card_id(r.id): r.base for r in live.replay(actions).game.log[-1].bases_detail} if live.replay(actions).game.log else {}
+        check("a sacrifice moves every runner up", all(moved.get(r, 0) == before.get(r, 0) + 1 for r in runners) and real_card_id(play.hitter_id) not in moved,
+              f"{before} -> {moved}")
+    live, actions, state = first_state(lambda s: away_pitch(s) and len(s.sides[AWAY].runner_ids) > 0 and not s.sides[AWAY].can_bunt)
+    check("no bunt with a runner on 3rd", refused(live, actions, LiveAction(side=AWAY, kind=K.BUNT)))
+    live, actions, state = first_state(lambda s: away_pitch(s) and s.sides[AWAY].can_bunt)
+    state, play = last_play(live, [*actions, LiveAction(side=AWAY, kind=K.BUNT), LiveAction(side=HOME, kind=K.INTENTIONAL_WALK)])
+    check("a walk calls the bunt off", play.event == "Intent Walk" and not any(a.kind == K.BUNT for a in state.sides[AWAY].queued), play.event)
+
+
+def test_icons() -> None:
+    print("\nICONS")
+    K = LiveActionKind
+    hitter_icons = {f"a{p}": [Icon.V, Icon.HR, Icon.S, Icon.SB] for p in tf.LINEUP_POSITIONS}
+    pitcher_icons = {f"b{p}": [Icon._20, Icon.K, Icon.CY] for p in ("SP1", "SP2", "SP3", "SP4", "SP5")}
+    pitcher_icons.update({f"b{p}": [Icon.RP] for p in ("RP1", "RP2", "RP3", "RP4", "RP5")})
+    pitcher_icons.update({f"b{p}": [Icon.G] for p in ("CA", "LF", "CF", "RF")})
+    with_icons = {"icons": True, "card_icons": {**hitter_icons, **pitcher_icons}}
+
+    plain = first_state(away_pitch)[2]
+    check("a game without icons offers none", plain.pending.icon_options == [] and plain.sides[AWAY].icons_left == {})
+
+    live, actions, state = first_state(away_pitch, **with_icons)
+    check("the pitch offers the starter's 20", Icon._20 in state.pending.icon_options, str(state.pending.icon_options))
+    check("each side sees what it has left", Icon.V in state.sides[AWAY].icons_left.get(state.sides[AWAY].due_up_id, []))
+    check("an icon he doesn't have is refused", refused(live, actions, LiveAction(side=HOME, kind=K.ROLL, roll=RollKind.PITCH, icons=[Icon.RP])))
+    actions = [*actions, LiveAction(side=HOME, kind=K.ROLL, roll=RollKind.PITCH, icons=[Icon._20])]
+    actions, state = until(live, actions, lambda s: s.is_final or (away_pitch(s) and len(s.game.log) > 0))
+    check("the 20 is in the play", "20 icon" in state.game.log[-1].description or any("20 icon" in e.description for e in state.game.log), state.game.log[-1].description)
+    if not state.is_final and state.situation.is_top:
+        check("and once an inning", Icon._20 not in state.pending.icon_options, str(state.pending.icon_options))
+
+    # ON THE RESULT: THE BATTER'S V ON AN OUT, OR HR / S ON A HIT, IS A TURN.
+    live, actions, state = first_state(lambda s: s.pending.decision == K.ICON and s.pending.side == AWAY, **with_icons)
+    options = state.pending.icon_options
+    check("the club at bat is asked about its icon", len(options) > 0 and state.pending.icon_player_id is not None, str(state.pending))
+    check("an icon not on offer is refused", refused(live, actions, LiveAction(side=AWAY, kind=K.ICON, icons=[Icon.K])))
+    use = LiveAction(side=AWAY, kind=K.ICON, icons=[options[0]])
+    after = live.apply(actions, use)
+    _, play = last_play(live, [*actions, use])
+    check("using it shows in the play", f"{options[0].value} icon" in play.description, play.description)
+    if options[0] == Icon.HR:
+        check("HR makes it a home run", play.swing_result == "hr", play.swing_result)
+    check("it's used up", after.sides[AWAY].icons_left.get(state.pending.icon_player_id, []).count(options[0]) < state.sides[AWAY].icons_left[state.pending.icon_player_id].count(options[0]))
+
+    # THE DEFENSE'S K ON A RESULT.
+    live, actions, state = first_state(lambda s: s.pending.decision == K.ICON and s.pending.side == HOME, **with_icons)
+    check("the pitcher is offered his K", state.pending.icon_options == [Icon.K], str(state.pending.icon_options))
+    _, play = last_play(live, [*actions, LiveAction(side=HOME, kind=K.ICON, icons=[Icon.K])])
+    check("K makes it a strikeout", play.swing_result == "so" and "K icon" in play.description, f"{play.swing_result} {play.description}")
+
+    # SB: A STEAL WITHOUT A THROW.
+    live, actions, state = first_state(lambda s: away_pitch(s) and len(s.sides[AWAY].steal_options) > 0, **with_icons)
+    lead = max(state.sides[AWAY].steal_options, key=lambda o: o.base)
+    blocked = [o for o in state.sides[AWAY].steal_options if o.blocked_by is None]
+    runner = blocked[0] if blocked else lead
+    check("SB is refused for two runners", len(state.sides[AWAY].steal_options) < 2
+          or refused(live, actions, LiveAction(side=AWAY, kind=K.STEAL, player_ids=[o.runner_id for o in state.sides[AWAY].steal_options], icons=[Icon.SB])))
+    steal = LiveAction(side=AWAY, kind=K.STEAL, player_ids=[runner.runner_id], icons=[Icon.SB])
+    state = live.apply(actions, steal)
+    actions = [*actions, steal, roll(state)]
+    state = live.replay(actions)
+    check("the SB steal needs no throw", state.pending.roll != RollKind.STEAL, str(state.pending))
+    _, final = play_out(live, actions)
+    line = next(l for l in final.game.away_box_score.batting if l.id == runner.runner_id)
+    check("and he's credited the steal", line.stats.stolen_bases >= 1, str(line.stats))
+
+    # THE SIM'S MANAGER CALLS ICONS FOR BOTH SEATS AND PLAYS TO A FINAL.
+    live = match(seed=5, sim_sides=frozenset({AWAY, HOME}), **with_icons)
+    final = live.replay([])
+    used = [e.description for e in final.game.log if "icon" in e.description or "Gold Glove" in e.description]
+    check("the sim plays a game with icons to the end", final.is_final and len(used) > 0, f"{len(used)} icon plays")
+
+
+def test_icon_book() -> None:
+    print("\nICON BOOK")
+    from mlb_showdown_bot.core.simulation.icons import IconBook
+    from mlb_showdown_bot.core.simulation.inning import Inning
+    row = with_bench(tf.CHALLENGER, "a")
+    cards = frozen_cards(row["roster"])
+    cards["aSP1"].icons = [Icon.CY]
+    team = build_club(tf.entrant(row), cards, schedule_key="AWAY")
+    setup_game(home=build_club(tf.entrant(OPPONENT), frozen_cards(OPPONENT["roster"]), schedule_key="HOME"), away=team)
+    pitcher = team.current_pitcher()
+    book = IconBook()
+    first = Inning(inning=1, is_top=True)
+    for _ in range(3):
+        book.record_plate_appearance(first, pitcher, reached=False, double_play=False)
+    book.end_half_inning(first, pitcher)
+    check("a 1-2-3 inning earns CY an inning", pitcher.icon_bonus_ip == 1 and pitcher.effective_ip == pitcher.ip + 1)
+    second = Inning(inning=2, is_top=True)
+    book.record_plate_appearance(second, pitcher, reached=False, double_play=True)
+    book.record_plate_appearance(second, pitcher, reached=False, double_play=False)
+    book.end_half_inning(second, pitcher)
+    check("a double play doesn't count", pitcher.icon_bonus_ip == 1)
+    third = Inning(inning=3, is_top=True)
+    for reached in (True, False, False, False):
+        book.record_plate_appearance(third, pitcher, reached=reached, double_play=False)
+    book.end_half_inning(third, pitcher)
+    check("nor does a baserunner", pitcher.icon_bonus_ip == 1)
+
+
 def test_defense_rules() -> None:
     print("\nDEFENSE RULES")
     row = with_bench(tf.CHALLENGER, "a", suffixes=("BE1", "BESS"))
@@ -613,7 +763,7 @@ def play_through_api(game_id: str, players: dict[str, str]) -> tuple[dict, int]:
     """Make whatever roll or call the game waits on, as whoever plays that seat, until it's final."""
     _, data = call(live_api.get_live_game, user=next(iter(players.values())), live_game_id=game_id)
     moves = 0
-    while data["state"]["pending"] is not None and moves < 400:
+    while data["state"]["pending"] is not None and moves < 2000:
         pending = data["state"]["pending"]
         action = move(LiveMatchState.model_validate(data["state"])).model_dump(mode="json", exclude_none=True)
         status, data = call(live_api.post_live_game_action, method="POST", user=players[pending["side"]], live_game_id=game_id,
@@ -773,6 +923,9 @@ if __name__ == "__main__":
     test_moves()
     test_lineup_moves()
     test_defense_rules()
+    test_calls()
+    test_icons()
+    test_icon_book()
     test_autopilot()
     test_api()
     test_faceoff()

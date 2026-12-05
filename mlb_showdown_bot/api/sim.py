@@ -1993,12 +1993,9 @@ def start_faceoff():
         if payload.get('play_live'):
             return _start_live_faceoff(team_id, opponent_team_id, payload, is_own_matchup)
         result = TeamMatchupSimulator(
-            challenger=FaceoffEntrant(
-                team=BuilderTeam.from_db_row(team_row), total_points=int(team_row.get('total_points') or 0),
-                starter_card_id=payload.get('starter_card_id'), manager=manager,
-            ),
-            opponent=FaceoffEntrant(
-                team=BuilderTeam.from_db_row(opponent_row), total_points=int(opponent_row.get('total_points') or 0),
+            challenger=FaceoffEntrant.from_team_row(team_row, starter_card_id=payload.get('starter_card_id'), manager=manager),
+            opponent=FaceoffEntrant.from_team_row(
+                opponent_row,
                 starter_card_id=payload.get('opponent_starter_card_id') if is_own_matchup else None,
                 manager=opponent_manager if is_own_matchup else None,
             ),

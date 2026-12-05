@@ -15,11 +15,13 @@ class Result(Enum):
     HITTER_ADVANTAGE = "hadv"
     OUT = "out"
     SAFE = "safe"
+    # A SACRIFICE BUNT THAT MOVED THE RUNNERS UP: THE BATTER IS OUT, NO AT BAT.
+    SAC = "sac"
     NONE = "na"
 
     @property
     def is_out(self):
-        return self.name in ['PU','SO','GB','FB','OUT']
+        return self.name in ['PU','SO','GB','FB','OUT','SAC']
     
     @property
     def is_hit(self):
@@ -37,7 +39,7 @@ class Result(Enum):
     
     @property
     def count_as_ab(self):
-        return self.name not in ['BB','NONE']
+        return self.name not in ['BB','SAC','NONE']
 
     @property
     def bases(self):

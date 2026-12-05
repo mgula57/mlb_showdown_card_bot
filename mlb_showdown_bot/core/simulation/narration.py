@@ -9,6 +9,7 @@ Kept out of `plate_appearance.py` on purpose: this is presentation, and it is th
 engine that cares how a result should be worded.
 """
 
+from ..shared.icon import Icon
 from .result import Result
 
 # THE MLB FEED NAMES BASES THIS WAY IN ITS DESCRIPTIONS ("Gavin Sheets to 2nd", "Judge scores").
@@ -43,6 +44,19 @@ _EVENTS = {
 }
 
 
+# HOW EACH ICON READS WHEN IT'S PLAYED.
+_ICON_PHRASES = {
+    Icon._20: "calls his 20 icon (+3 Control)",
+    Icon.RP: "calls his RP icon (+3 Control this inning)",
+    Icon.G: "uses his Gold Glove (+10 on the throw)",
+    Icon.SB: "uses his SB icon",
+    Icon.V: "uses his V icon to reroll",
+    Icon.HR: "uses his HR icon",
+    Icon.S: "uses his S icon",
+    Icon.K: "uses his K icon",
+}
+
+
 def base_name(base: int) -> str:
     return _BASE_NAMES.get(base, str(base))
 
@@ -69,6 +83,10 @@ class PlateAppearanceNarrator:
         if pa.swing.is_empty():
             # THE HALF-INNING ENDED ON THE BASEPATHS - THERE WAS NO SWING TO LABEL.
             return "Caught Stealing" if self._caught_stealing else "Stolen Base" if pa.steal_attempts else ""
+        if pa.call == 'ibb':
+            return "Intent Walk"
+        if pa.swing.result == Result.SAC:
+            return "Sac Bunt"
         if self._grounded_into_double_play:
             return "Grounded Into DP"
         if self._fielders_choice:
@@ -78,7 +96,8 @@ class PlateAppearanceNarrator:
     @property
     def description(self) -> str:
         """The full sentence, in the order the events actually happened."""
-        parts = self._steal_sentences()
+        parts = [f"{name} {_ICON_PHRASES[icon]}." for _, name, icon in self.pa.icons_used if icon in _ICON_PHRASES]
+        parts.extend(self._steal_sentences())
         if not self.pa.swing.is_empty():
             parts.append(self._batter_sentence())
             parts.extend(self._runner_sentences())
@@ -121,6 +140,12 @@ class PlateAppearanceNarrator:
     def _batter_sentence(self) -> str:
         pa = self.pa
         name = pa.hitter.name
+        if pa.call == 'ibb':
+            return f"{name} is intentionally walked."
+        if pa.swing.result == Result.SAC:
+            return f"{name} lays down a sacrifice bunt."
+        if pa.call == 'bunt':
+            return f"{name} pops out on a bunt attempt."
         if self._grounded_into_double_play:
             return f"{name} grounds into a double play."
         if self._fielders_choice:

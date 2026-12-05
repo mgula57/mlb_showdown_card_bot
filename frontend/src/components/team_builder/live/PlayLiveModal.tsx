@@ -12,6 +12,7 @@ import {
 } from "../../../api/liveGame";
 import { managerPayload, NEUTRAL_MANAGER, type ManagerPreference } from "../../../api/manager";
 import type { Team, TeamSummary } from "../../../api/userTeams";
+import FormEnabler from "../../customs/FormEnabler";
 import { buttonClass } from "../../shared/buttonStyles";
 import { choiceClass } from "../../shared/choiceStyles";
 import { FIELD_LABEL_CLASS, fieldClass } from "../../shared/fieldStyles";
@@ -70,6 +71,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
     const [picked, setPicked] = useState<TeamSummary | null>(null);
     const [historySeason, setHistorySeason] = useState("");
     const [pace, setPace] = useState<IdleAutopilotMinutes>(null);
+    const [isIconsOn, setIsIconsOn] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [isCreating, setIsCreating] = useState(false);
 
@@ -95,6 +97,7 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                 my_side: mySide,
                 opponent: { controller, team: opponentRef },
                 idle_autopilot_minutes: controller === "invite" ? pace : null,
+                icons: isIconsOn,
                 showdown_set: userShowdownSet,
             }, token);
             onCreated(live_game_id);
@@ -160,6 +163,14 @@ export function PlayLiveModal({ team, token, onBeforeStart, onClose, onCreated }
                         </label>
                     )}
                 </section>
+
+                <FormEnabler
+                    size="sm"
+                    label="Icons"
+                    description="Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none."
+                    isEnabled={isIconsOn}
+                    onChange={setIsIconsOn}
+                />
 
                 {controller === "invite" && (
                     <section className="flex flex-col gap-2">

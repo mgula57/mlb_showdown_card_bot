@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from ..card.chart import Chart
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..shared.hand import Hand
+from ..shared.icon import Icon
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from .result import Result
 from .runners import Runner
@@ -116,6 +117,10 @@ class SimPlayer(BaseModel):
     def has_position(self, position: Position) -> bool:
         return self.card.has_position(position)
 
+    def has_icon(self, icon: Icon) -> bool:
+        """His card carries `icon`. Only sets with icons give them out (2003 on)."""
+        return icon in (self.card.icons or [])
+
     def qualifies_at(self, position_slot: PositionSlot) -> bool:
         """His card lists a position that covers `position_slot`."""
         return any(self.card.has_position(position) for position in position_slot.valid_positions)
@@ -220,6 +225,9 @@ class SimPitcher(SimPlayer):
     # DERIVES W / L / SV / BS FROM THESE PLUS THE FINAL SCORE.
     team_runs_at_entry: int = 0
     opp_runs_at_entry: int = 0
+    # INNINGS EARNED BACK THIS GAME WITH HIS CY ICON (A 1-2-3 INNING EACH). ONLY A GAME PLAYED WITH
+    # ICONS (`icons.IconBook`) EVER SETS IT.
+    icon_bonus_ip: int = 0
 
     # SEASON-LONG ROTATION STATE, NOT CLEARED BY `reset()` BELOW - `Rotation.starter_for_date`
     # READS THESE ACROSS GAMES TO PICK POSTSEASON STARTERS BY REST. UNUSED IN THE REGULAR SEASON.
@@ -250,8 +258,8 @@ class SimPitcher(SimPlayer):
     def effective_ip(self) -> int:
         """His IP less 1 for every 3 runs charged to him (the rulebook's expert innings pitched),
         from the pitch after the third run. Can go below 0. An IP 7 pitcher who has given up 12
-        runs pitches as an IP 3, so he's at -2 in the 5th."""
-        return self.ip - self.runs_allowed // 3
+        runs pitches as an IP 3, so he's at -2 in the 5th. Plus any innings his CY icon has earned."""
+        return self.ip - self.runs_allowed // 3 + self.icon_bonus_ip
 
     def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None) -> bool:
         """Args:
@@ -325,5 +333,6 @@ class SimPitcher(SimPlayer):
         self.start_inning = None
         self.end_inning = None
         self.runs_allowed = 0
+        self.icon_bonus_ip = 0
         self.team_runs_at_entry = 0
         self.opp_runs_at_entry = 0

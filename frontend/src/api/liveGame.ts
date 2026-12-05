@@ -28,9 +28,13 @@ export type ThrowKind = Extract<RollKind, "steal" | "advance">;
  *  doesn't) and `set_defense` (a club taking the field without a legal defense sets one). */
 export type LiveActionKind =
     | "roll" | "pitching_change" | "pinch_hit" | "autopilot" | "steal" | "send" | "throw_at"
-    | "pinch_run" | "defense" | "answer_change" | "set_defense";
-/** A call the game waits on. */
-export type LiveDecision = Extract<LiveActionKind, "send" | "throw_at" | "answer_change" | "set_defense">;
+    | "pinch_run" | "defense" | "answer_change" | "set_defense"
+    | "intentional_walk" | "bunt" | "icon";
+/** A call the game waits on. `icon`: the club may call an icon on the swing's result. */
+export type LiveDecision = Extract<LiveActionKind, "send" | "throw_at" | "answer_change" | "set_defense" | "icon">;
+
+/** A card icon a manager calls, in a game played with icons (`core/simulation/icons.py`). */
+export type IconCode = "20" | "RP" | "G" | "SB" | "V" | "HR" | "S" | "K";
 
 /** The nine spots in a lineup, as the engine names them (`CA` is the catcher). */
 export const LINEUP_SLOTS = ["CA", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"] as const;
@@ -50,6 +54,9 @@ export type LiveAction = {
     for_player_id?: string | null;
     /** `defense` / `set_defense`: every batting slot after the change. */
     defense?: DefenseAssignment[] | null;
+    /** Icons called: 20 / RP with the pitch roll, G with a throw's roll, SB with a steal, the one
+     *  picked on an `icon` turn (empty passes). */
+    icons?: IconCode[] | null;
     enabled?: boolean | null;
     by_timeout?: boolean;
 };
@@ -63,6 +70,8 @@ export type LiveGameSettings = {
     /** Every roll waits for a button, a side on autopilot's too (any seated player rolls for it). Off
      *  only for games stored before it. */
     every_roll_by_hand?: boolean;
+    /** The cards' icons are in play. */
+    icons?: boolean;
 };
 
 /** A runner who can go: the base he'd leave and the throw's test (out when `defense` + roll >
@@ -86,6 +95,13 @@ export type PendingRoll = {
     throw_kind?: ThrowKind | null;
     /** The runners the call is about. */
     options?: RunnerOption[];
+    /** A roll: icons that can be called with it. `icon`: the icons on offer, whose they are, and the
+     *  result they'd change. */
+    icon_options?: IconCode[];
+    icon_player_id?: string | null;
+    swing_result?: string | null;
+    /** A swing on a sacrifice bunt: read off the pitcher's chart, no pitch. */
+    call?: "bunt" | "ibb" | null;
     /** `set_defense`: the sim's legal defense, and what's wrong with the one on the field. */
     suggested_defense?: DefenseAssignment[];
     problems?: string[];
@@ -132,6 +148,10 @@ export type LiveSideState = {
     backups_can_field?: boolean;
     /** The inning the club next takes the field in. */
     field_inning?: number;
+    /** The club at bat, while the defense is about to pitch: it can lay down a bunt. */
+    can_bunt?: boolean;
+    /** In a game with icons: what each player in the game can still call (V once per use left). */
+    icons_left?: Record<string, IconCode[]>;
 };
 
 export type LiveGameState = {
@@ -224,6 +244,8 @@ export type CreateLiveGamePayload = LiveSeatChoice & {
     my_side: LiveSide;
     opponent: LiveSeatChoice & { controller: OpponentController };
     idle_autopilot_minutes: IdleAutopilotMinutes;
+    /** Play the cards' icons. */
+    icons?: boolean;
     /** The set a club from history is built in. */
     showdown_set: string;
 };

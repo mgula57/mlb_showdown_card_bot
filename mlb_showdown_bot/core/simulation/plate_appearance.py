@@ -3,6 +3,7 @@ from random import Random
 from typing import Callable, Optional
 
 from ..shared.hand import Hand
+from ..shared.icon import Icon
 from ..shared.player_position import PlayerType, PositionSlot
 from .controller import RollKind
 from .inning import Inning
@@ -34,6 +35,8 @@ _HR_OWN_CHART = StatCategory.HR_OWN_CHART.value
 _XB = StatCategory.EXTRA_BASE_SAFE.value
 _XBA = StatCategory.EXTRA_BASE_ATTEMPTS.value
 _SWING_21_PLUS = StatCategory.SWING_ROLL_21_PLUS.value
+_SH = StatCategory.SH.value
+_IBB = StatCategory.IBB.value
 
 # DEFAULT PLATOON EDGE: HOW MANY PIPS (OUT OF THE D20) A HANDEDNESS MATCHUP SHIFTS THE PITCH/SWING
 # ROLLS BY DEFAULT. OVERRIDABLE PER RUN VIA `SeasonSimulationConfig.platoon_roll_adjustment`, WHICH
@@ -88,7 +91,11 @@ class PlateAppearance:
     def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, platoon_roll_adjustment: int = _DEFAULT_PLATOON_ROLL_ADJUSTMENT, year: Optional[int] = None, random_roll_adjustments: bool = True, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None,
                  choose_steals: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
                  choose_sends: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
-                 choose_throw_target: Optional[Callable[[RollKind, list['Roll']], Optional[str]]] = None) -> None:
+                 choose_throw_target: Optional[Callable[[RollKind, list['Roll']], Optional[str]]] = None,
+                 pitch_control_bonus: int = 0,
+                 throw_bonus: Optional[Callable[[RollKind, 'Roll'], int]] = None,
+                 result_icons: Optional[Callable[['PlateAppearance'], None]] = None,
+                 steal_icon: Optional[Callable[[Runner], bool]] = None) -> None:
         self.state = PlateAppearanceState.PITCH
         self.hitter = hitter
         self.pitcher = pitcher
@@ -118,6 +125,17 @@ class PlateAppearance:
         self.choose_steals = choose_steals
         self.choose_sends = choose_sends
         self.choose_throw_target = choose_throw_target
+        # ICONS, IN A GAME PLAYED WITH THEM (`icons.py`): CONTROL CALLED FOR THIS PITCH (20, RP), A
+        # THROW'S BONUS (G), THE RESULT'S ICONS (V, HR, S, K) AND A FREE STEAL (SB). EACH HOOK DOES
+        # ITS OWN ASKING AND SPENDING; LEFT OUT, NO ICON PLAYS.
+        self.pitch_control_bonus = pitch_control_bonus
+        self.throw_bonus = throw_bonus
+        self.result_icons = result_icons
+        self.steal_icon = steal_icon
+        # (PLAYER ID, PLAYER NAME, ICON) FOR EACH ICON PLAYED IN THIS PLATE APPEARANCE.
+        self.icons_used: list[tuple[str, str, Icon]] = []
+        # A MANAGER'S CALL IN PLACE OF THE PITCH: AN INTENTIONAL WALK ("ibb") OR A SACRIFICE BUNT ("bunt").
+        self.call: Optional[str] = None
         self.pitch = Roll()
         self.swing = Roll()
         self.double_play_roll = None
@@ -135,7 +153,7 @@ class PlateAppearance:
         # REMOVED FROM `self.runners` BY THEN. `retired_runners` WALKS BOTH SNAPSHOTS SO A
         # CAUGHT-STEALING RUNNER IS STILL ACCOUNTED FOR IN THE STRUCTURED GAME LOG, EVEN THOUGH
         # NARRATION DESCRIBES THEM SEPARATELY (VIA `steal_attempts`, NOT THIS DIFF).
-        self.runners_at_start: list[tuple[str, str, int]] = [(r.id, r.name, r.base) for r in inning.runners.runners]
+        self.runners_at_start: list[tuple[str, str, int]] = inning.runners.snapshot()
         # BASE STATE AS THE BALL WAS PUT IN PLAY - (id, name, base) TUPLES RATHER THAN THE Runner
         # OBJECTS, WHICH ARE MUTATED IN PLACE AS THE PLAY RESOLVES. THIS IS WHAT THE NARRATION
         # DIFFS AGAINST TO WORK OUT WHO ADVANCED, SCORED, OR WAS RETIRED. SET IN `execute_swing`,
@@ -157,7 +175,7 @@ class PlateAppearance:
             dice_roll = self.__random_dice_roll(adjustment=random_adjustment)
             # A SAME-HANDED MATCHUP NUDGES total_pitch UP (MORE LIKELY PITCHER_ADVANTAGE); AN
             # OPPOSITE-HANDED ONE NUDGES IT DOWN (MORE LIKELY HITTER_ADVANTAGE).
-            total_pitch = dice_roll + self.pitcher.chart.command - self.pitcher_fatigue - self._platoon_edge() * self.platoon_roll_adjustment
+            total_pitch = dice_roll + self.pitcher.chart.command + self.pitch_control_bonus - self.pitcher_fatigue - self._platoon_edge() * self.platoon_roll_adjustment
             result = (Result.HITTER_ADVANTAGE if total_pitch <= self.hitter.chart.command else Result.PITCHER_ADVANTAGE)
             self.pitch = Roll(roll = dice_roll, result=result, adjustment=random_adjustment)
 
@@ -173,10 +191,63 @@ class PlateAppearance:
             platoon_adjustment = self._platoon_edge() * self.platoon_roll_adjustment * (1 if hitter_has_advantage else -1)
             dice_roll = self.__random_dice_roll(adjustment=random_adjustment + platoon_adjustment)
             self.swing = Roll(roll = dice_roll, result=player_with_advantage.result_for_roll(dice_roll), adjustment=random_adjustment)
-            self.runners_before_swing = [(runner.id, runner.name, runner.base) for runner in self.runners.runners]
-            self.outs += int(self.swing.result.is_out)
-            self.pitcher_runs_allowed, self.runners_scored = self.runners.move(result=self.swing.result,outs=self.total_outs,hitter=self.hitter,pitcher=self.pitcher, is_double_play_attempt=self.is_double_play_opportunity)
-            self.runs_scored = sum(self.pitcher_runs_allowed.values())
+            self.runners_before_swing = self.runners.snapshot()
+            if self.result_icons is not None:
+                self.result_icons(self)
+            self._resolve_swing()
+
+    def _resolve_swing(self) -> None:
+        """Put the swing's result into play: the out, and every runner's move."""
+        self.outs += int(self.swing.result.is_out)
+        self.pitcher_runs_allowed, self.runners_scored = self.runners.move(result=self.swing.result,outs=self.total_outs,hitter=self.hitter,pitcher=self.pitcher, is_double_play_attempt=self.is_double_play_opportunity)
+        self.runs_scored = sum(self.pitcher_runs_allowed.values())
+
+    # ------------------------------------------------------------------
+    # ICONS ON THE RESULT, AND A MANAGER'S CALLS IN PLACE OF THE PITCH
+    # ------------------------------------------------------------------
+
+    def play_result_icon(self, player: SimPlayer, icon: Icon) -> None:
+        """Change the swing's result with an icon, before it's put into play: V rerolls the swing on
+        the same chart, HR makes it a home run, S a double, K a strikeout."""
+        self.icons_used.append((player.id, player.name, icon))
+        match icon:
+            case Icon.V:
+                chart = self.hitter if self.pitch.result == Result.HITTER_ADVANTAGE else self.pitcher
+                dice_roll = self.__random_dice_roll()
+                self.swing = Roll(roll=dice_roll, result=chart.result_for_roll(dice_roll))
+            case Icon.HR:
+                self.swing = Roll(roll=self.swing.roll, result=Result.HOMERUN, adjustment=self.swing.adjustment)
+            case Icon.S:
+                self.swing = Roll(roll=self.swing.roll, result=Result.DOUBLE, adjustment=self.swing.adjustment)
+            case Icon.K:
+                self.swing = Roll(roll=self.swing.roll, result=Result.SO, adjustment=self.swing.adjustment)
+
+    @staticmethod
+    def can_bunt(runners: Runners) -> bool:
+        """A sacrifice bunt needs someone to move up, and nobody on 3rd."""
+        return runners.count() > 0 and runners.runner_for_base(3) is None
+
+    def execute_intentional_walk(self) -> None:
+        """The defense puts the batter on: no pitch, no swing, runners move up only if forced."""
+        self.call = 'ibb'
+        if self.total_outs >= 3:
+            return
+        self.swing = Roll(result=Result.BB)
+        self.runners_before_swing = self.runners.snapshot()
+        self._resolve_swing()
+
+    def execute_bunt(self) -> None:
+        """A sacrifice bunt (the 2004 rule): no pitch; the swing is read off the pitcher's chart. On
+        a PU the batter pops out and the runners hold; on anything else he's out and every runner
+        moves up one."""
+        self.call = 'bunt'
+        if self.total_outs >= 3:
+            return
+        dice_roll = self.__random_dice_roll()
+        chart_result = self.pitcher.result_for_roll(dice_roll)
+        self.swing = Roll(roll=dice_roll, result=Result.PU if chart_result == Result.PU else Result.SAC)
+        self.runners_before_swing = self.runners.snapshot()
+        self._resolve_swing()
 
     def _platoon_edge(self) -> int:
         """+1 when the hitter has the handedness advantage (batting opposite the pitcher's
@@ -235,7 +306,7 @@ class PlateAppearance:
                 self.runners_scored = []
 
     def check_and_execute_steal(self, catcher: SimPlayer) -> None:
-        catcher_arm = catcher.defense_for_position_slot(PositionSlot.CA) if catcher else 0
+        catcher_arm = self.catcher_arm(catcher)
         # ASKED BEFORE THE 1B+ STEAL SO A MANAGER'S CALL IS ALWAYS READ IN THE PLATE APPEARANCE IT
         # WAS MADE FOR, EVEN WHEN THE 1B+ TAKES ITS PLACE.
         options = self.steal_options(self.runners, catcher_arm)
@@ -246,9 +317,16 @@ class PlateAppearance:
 
         if chosen_ids is not None:
             chosen = self.runnable([option for option in options if option.runner.id in chosen_ids], self.runners)
-            if chosen:
+            if len(chosen) == 1 and self.steal_icon is not None and self.steal_icon(chosen[0].runner):
+                # SB ICON: HE TAKES THE BASE WITHOUT A THROW.
+                runner = chosen[0].runner
+                self.icons_used.append((runner.id, runner.name, Icon.SB))
+                self.steal_attempts.append(Roll(result=Result.SAFE, runner=runner, base=runner.base))
+                self.runners.advance_runner(runner.base)
+            elif chosen:
                 self._run_on_one_throw(RollKind.STEAL, chosen, self.steal_attempts)
-                self.bases_snapshot_after_steal = [(r.id, r.name, r.base) for r in self.runners.runners]
+            if chosen:
+                self.bases_snapshot_after_steal = self.runners.snapshot()
             return
 
         if self.runners.count() < 1 or self.runners.bases_occupied == [3]:
@@ -270,8 +348,8 @@ class PlateAppearance:
 
                     # ADD RUNNER'S PROBABILITY OF SUCCESS, SCALED BY THE MANAGER'S STEAL AGGRESSION
                     # (`steal_attempt_factor` IS EXACTLY 1.0 FOR A NEUTRAL MANAGER).
-                    runner_bonus = -5 if runner.base == 2 else 0
-                    probability_of_safe = self.probability_of_advance(defense=catcher_arm, speed=runner.speed, runner_bonus=runner_bonus)
+                    option = self.steal_option(runner, catcher_arm)
+                    probability_of_safe = self.probability_of_advance(defense=option.defense, speed=option.target)
                     probability_of_steal_attempt += (probability_of_safe * 85) * self.manager.steal_attempt_factor
 
                     # REMOVE IF 2 OUTS AND RUNNER IS ON SECOND
@@ -289,18 +367,10 @@ class PlateAppearance:
                     # WAY A REAL YEAR-OVER-YEAR LEAGUE RATE CHANGE WOULD.
                     attempt_probability = max(0.0, min(1.0, ((probability_of_steal_attempt - 34) / 66) * self.league_steal_factor))
                     if self.rng.random() < attempt_probability:
-                        dice_roll = self._throw_roll(RollKind.STEAL, Roll(runner=runner, base=runner.base, defense=catcher_arm, target=runner.speed + runner_bonus))
-                        steal_result = Result.OUT if ( (catcher_arm + dice_roll) > (runner.speed + runner_bonus) ) else Result.SAFE
-                        steal_roll = Roll(roll=dice_roll, result=steal_result, runner=runner, base=runner.base, defense=catcher_arm, target=runner.speed + runner_bonus)
-                        self.steal_attempts.append(steal_roll)
-                        self.outs += int(steal_result.is_out)
-                        if steal_result == Result.SAFE:
-                            self.runners.advance_runner(runner.base)
-                        else:
-                            self.runners.remove_runner(runner.base)
+                        self._run_on_one_throw(RollKind.STEAL, [option], self.steal_attempts)
 
         if self.steal_attempts:
-            self.bases_snapshot_after_steal = [(r.id, r.name, r.base) for r in self.runners.runners]
+            self.bases_snapshot_after_steal = self.runners.snapshot()
 
     def check_and_execute_single_plus_steal(self) -> bool:
         """1B+: the batter who hit it takes second automatically on the next plate appearance of
@@ -308,13 +378,13 @@ class PlateAppearance:
         successful steal so it flows through SB stats, narration, and the replay like any other.
         Counts as this plate appearance's one steal, so no other runner tries to steal behind it.
         Returns True when it happened."""
-        runner = self.runners.runner_for_base(1)
-        if not self.was_last_result_single_plus or runner is None or self.runners.runner_for_base(2) is not None:
+        if not self.single_plus_steal_due(self.was_last_result_single_plus, self.runners):
             return False
 
+        runner = self.runners.runner_for_base(1)
         self.steal_attempts.append(Roll(result=Result.SAFE, runner=runner, base=runner.base))
         self.runners.advance_runner(runner.base)
-        self.bases_snapshot_after_steal = [(r.id, r.name, r.base) for r in self.runners.runners]
+        self.bases_snapshot_after_steal = self.runners.snapshot()
         return True
 
     def check_and_execute_advance(self, outfield_defense:int, probability_threshold: Optional[float] = None) -> None:
@@ -323,7 +393,7 @@ class PlateAppearance:
         # EXTRA-BASE SEND ROLLED HERE - THE REPLAY DIFFS THE SWING BEAT AGAINST THIS, THEN THE
         # SEND BEAT FROM THIS TO THE FINAL STATE. ONLY SURFACED IN THE LOG WHEN A SEND ACTUALLY
         # HAPPENED (SEE `Game.simulate`).
-        self.bases_snapshot_after_swing = [(r.id, r.name, r.base) for r in self.runners.runners]
+        self.bases_snapshot_after_swing = self.runners.snapshot()
 
         # THE MANAGER'S BASERUNNING AGGRESSION SETS THE SEND THRESHOLD; `advance_probability_threshold`
         # IS EXACTLY 0.5 (THE OLD DEFAULT) FOR A NEUTRAL MANAGER. AN EXPLICIT ARG STILL WINS.
@@ -355,9 +425,9 @@ class PlateAppearance:
 
                     probability_of_safe = self.probability_of_advance(defense=outfield_defense, speed=runner.speed, runner_bonus=runner_bonus)
                     if probability_of_safe >= threshold:
-                        dice_roll = self._throw_roll(RollKind.ADVANCE, Roll(runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + runner_bonus))
-                        advance_result = Result.OUT if ( (outfield_defense + dice_roll) > (runner.speed + runner_bonus) ) else Result.SAFE
-                        advance_roll = Roll(roll=dice_roll, result=advance_result, runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + runner_bonus)
+                        dice_roll, defense = self._throw_roll(RollKind.ADVANCE, Roll(runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + runner_bonus))
+                        advance_result = Result.OUT if ( (defense + dice_roll) > (runner.speed + runner_bonus) ) else Result.SAFE
+                        advance_roll = Roll(roll=dice_roll, result=advance_result, runner=runner, base=runner.base, defense=defense, target=runner.speed + runner_bonus)
                         self.advance_attempts.append(advance_roll)
                         self.outs += int(advance_result.is_out)
                         if advance_result == Result.SAFE:
@@ -372,14 +442,16 @@ class PlateAppearance:
                         else:
                             self.runners.remove_runner(runner.base)
 
-    def _throw_roll(self, kind: RollKind, attempt: Roll) -> int:
-        """The fielding club's die on a throw to a base. `throw_gate` is called first, with
-        `attempt` (no roll yet) held in `awaiting_throw`, so a game people play can wait on it."""
+    def _throw_roll(self, kind: RollKind, attempt: Roll) -> tuple[int, int]:
+        """The fielding club's die on a throw to a base, and the defense it's added to (the
+        attempt's, plus a G icon called with it). `throw_gate` is called first, with `attempt` (no
+        roll yet) held in `awaiting_throw`, so a game people play can wait on it."""
         if self.throw_gate is not None:
             self.awaiting_throw = attempt
             self.throw_gate(kind)
             self.awaiting_throw = None
-        return self.__random_dice_roll()
+        bonus = self.throw_bonus(kind, attempt) if self.throw_bonus is not None else 0
+        return self.__random_dice_roll(), attempt.defense + bonus
 
     # ------------------------------------------------------------------
     # A MANAGER'S BASERUNNING CALLS (TABLETOP RULES): ANY RUNNER WHO CAN GO MAY GO, THE DEFENSE
@@ -387,16 +459,27 @@ class PlateAppearance:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def catcher_arm(catcher: Optional[SimPlayer]) -> int:
+        """The defense a steal is thrown against: the catcher's arm, 0 with nobody behind the plate."""
+        return catcher.defense_for_position_slot(PositionSlot.CA) if catcher else 0
+
+    @staticmethod
+    def steal_option(runner: Runner, catcher_arm: int) -> Roll:
+        """A steal's throw, before the die: out when the catcher's arm + the roll > the runner's
+        Speed. Stealing 3rd adds +5 to the throw, kept as -5 on the runner's target."""
+        return Roll(runner=runner, base=runner.base, defense=catcher_arm, target=runner.speed + (-5 if runner.base == 2 else 0))
+
+    @staticmethod
+    def single_plus_steal_due(was_last_result_single_plus: bool, runners: Runners) -> bool:
+        """Whether the batter who just hit a 1B+ takes 2nd by himself on this pitch (2nd is open)."""
+        return was_last_result_single_plus and runners.runner_for_base(1) is not None and runners.runner_for_base(2) is None
+
+    @staticmethod
     def steal_options(runners: Runners, catcher_arm: int) -> list[Roll]:
         """The runners who may steal now: on 1st or 2nd, with the base ahead open or its runner able
-        to go too (a double steal). Stealing 3rd adds +5 to the catcher's throw, kept as -5 on the
-        runner's target the way the sim's own steals have it. Home is never stolen."""
+        to go too (a double steal). Home is never stolen."""
         candidates = [runner for runner in (runners.runner_for_base(2), runners.runner_for_base(1)) if runner is not None]
-        options = [
-            Roll(runner=runner, base=runner.base, defense=catcher_arm, target=runner.speed + (-5 if runner.base == 2 else 0))
-            for runner in candidates
-        ]
-        return PlateAppearance.runnable(options, runners)
+        return PlateAppearance.runnable([PlateAppearance.steal_option(runner, catcher_arm) for runner in candidates], runners)
 
     def send_options(self, outfield_defense: int) -> list[Roll]:
         """The runners who may try for an extra base on this ball in play: anyone on 2nd or 3rd
@@ -430,15 +513,15 @@ class PlateAppearance:
             target_id = self.choose_throw_target(kind, chosen) if self.choose_throw_target is not None else None
             target = next((option for option in chosen if option.runner.id == target_id), None) or self._likeliest_out(chosen)
 
-        dice_roll = self._throw_roll(kind, target)
-        thrown_out = (target.defense + dice_roll) > target.target
+        dice_roll, defense = self._throw_roll(kind, target)
+        thrown_out = (defense + dice_roll) > target.target
 
         for option in chosen:  # LEAD RUNNER FIRST, SO NOBODY MOVES ONTO A BASE STILL TAKEN
             runner = option.runner
             is_out = option is target and thrown_out
             attempts.append(Roll(
                 roll=dice_roll if option is target else 0, result=Result.OUT if is_out else Result.SAFE,
-                runner=runner, base=option.base, defense=option.defense, target=option.target,
+                runner=runner, base=option.base, defense=defense if option is target else option.defense, target=option.target,
             ))
             if is_out:
                 self.outs += 1
@@ -477,6 +560,16 @@ class PlateAppearance:
         return self.pitch.result == Result.HITTER_ADVANTAGE
 
     @property
+    def _result_totals(self) -> dict[str, int]:
+        """The result's own stat: its count, a sacrifice as SH, an intentional walk as BB and IBB."""
+        if self.swing.result == Result.SAC:
+            return {_SH: 1}
+        totals = {self.swing.result.value: 1}
+        if self.call == 'ibb':
+            totals[_IBB] = 1
+        return totals
+
+    @property
     def pitcher_stats(self) -> Stats:
         return _stat_event(
             id=self.pitcher.id,
@@ -489,7 +582,7 @@ class PlateAppearance:
                 _PA: 1,
                 _AB: int(self.swing.result.count_as_ab),
                 _HITS: int(self.swing.result.is_hit),
-                self.swing.result.value: 1,
+                **self._result_totals,
                 _IP: (self.outs / 3.0),
                 _EARNED_RUNS: self.pitcher_runs_allowed.get(self.pitcher.id, 0),
                 _HADV: int(self._hitter_had_advantage),
@@ -514,7 +607,7 @@ class PlateAppearance:
                 _PA: 1,
                 _AB: int(self.swing.result.count_as_ab),
                 _HITS: int(self.swing.result.is_hit),
-                self.swing.result.value: 1,
+                **self._result_totals,
                 _RBI: 0 if self.outs > 1 else self.runs_scored,
                 _HADV: int(self._hitter_had_advantage),
                 _PADV: int(self._pitcher_had_advantage),

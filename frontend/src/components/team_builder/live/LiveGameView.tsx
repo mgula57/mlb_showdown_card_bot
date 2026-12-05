@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FaCheck, FaGear, FaLink, FaShareNodes } from "react-icons/fa6";
 
-import { cancelLiveGame, fetchLiveGameCards, inviteUrl, type LiveAction, type LiveGame } from "../../../api/liveGame";
+import { cancelLiveGame, fetchLiveGameCards, inviteUrl, type IconCode, type LiveAction, type LiveGame } from "../../../api/liveGame";
 import type { ShowdownBotCardAPIResponse } from "../../../api/showdownBotCard";
 import { fromSimTimeline } from "../../../domain/adapters/fromSim";
 import type { AdvantageSide } from "../../../domain/play";
@@ -35,10 +35,11 @@ import { Heading } from "../../shared/Heading";
 import { InlineError } from "../../shared/InlineError";
 import { actingSide, controllerLabel, defaultPickerMode, liveTurnLabel, isMyTurn, LIVE_SIDES, liveEdgeOf, otherSide, pendingThrowOf, sidesInPlay, teamName, type SubPickerMode } from "./liveGameState";
 import LiveCardImagesProvider from "./LiveCardImages";
+import { LiveIconCallPanel } from "./LiveIconCalls";
 import { LiveLineupCallPanel } from "./LiveLineupCalls";
 import { LiveRunnerCallPanel } from "./LiveRunnerCalls";
 import LiveSubPanel from "./LiveSubPanel";
-import LiveActionButton, { LiveTurnStatus, ManagerButton, StealButton } from "./LiveTurnControls";
+import LiveActionButton, { IconsButton, LiveTurnStatus, ManagerButton, StealButton } from "./LiveTurnControls";
 import LiveStrategyPrototype from "./LiveStrategyPrototype";
 import { useLiveCardView } from "./useLiveCardView";
 import { useLiveTeamMoves } from "./useLiveTeamMoves";
@@ -137,10 +138,14 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
 
     // Only a roll on its way makes its die hop; a sub or autopilot toggle leaves the dice still
     const [isRolling, setIsRolling] = useState(false);
+    // Icons called ahead of this player's next roll (Calls tab), sent with it, then cleared.
+    const [armedIcons, setArmedIcons] = useState<IconCode[]>([]);
     const roll = () => {
         if (!pending?.roll) return;
+        const icons = armedIcons.filter((icon) => pending.icon_options?.includes(icon));
         setIsRolling(true);
-        submit({ side: pending.side, kind: "roll", roll: pending.roll }).finally(() => setIsRolling(false));
+        setArmedIcons([]);
+        submit({ side: pending.side, kind: "roll", roll: pending.roll, ...(icons.length ? { icons } : {}) }).finally(() => setIsRolling(false));
     };
     // A call this player owes (a send, a throw, an answer to a pitching change, a defense to set)
     // opens its panel once the field has caught up, until they close it (by the seq it was closed
@@ -234,6 +239,7 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                     boardTools={!state.is_final && (
                                         <>
                                             <StealButton game={game} onOpen={() => setPicker("steal")} />
+                                            <IconsButton game={game} armedCount={armedIcons.length} onOpen={() => setPicker("calls")} />
                                             <ManagerButton game={game} onOpen={openManager} />
                                         </>
                                     )}
@@ -255,6 +261,14 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                 >
                                     <LiveRunnerCallPanel
                                         pending={isMyCall ? pending : null}
+                                        isOpen={isMyCall && isCaughtUp && callClosedAt !== state.seq}
+                                        isSubmitting={isSubmitting}
+                                        onClose={() => setCallClosedAt(state.seq)}
+                                        onSubmit={submit}
+                                    />
+                                    <LiveIconCallPanel
+                                        pending={isMyCall ? pending : null}
+                                        names={state.player_names}
                                         isOpen={isMyCall && isCaughtUp && callClosedAt !== state.seq}
                                         isSubmitting={isSubmitting}
                                         onClose={() => setCallClosedAt(state.seq)}
@@ -282,6 +296,9 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                             cardMap={cardMap}
                                             isFielding={defaultPickerMode(game) === "pitcher"}
                                             isSubmitting={isSubmitting}
+                                            pending={pending}
+                                            armedIcons={armedIcons}
+                                            onArmIcons={setArmedIcons}
                                             onPick={submit}
                                             onToggleAutopilot={toggleAutopilot}
                                             onClose={() => setPicker(null)}

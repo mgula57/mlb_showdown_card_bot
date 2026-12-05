@@ -37,13 +37,31 @@ class MatchupClub(BaseModel):
     starter_card_id: Optional[str] = None  # NONE = THE ROTATION'S FIRST STARTER
     manager: Optional[ManagerPreference] = None
 
+    @classmethod
+    def from_team_row(cls, row: dict, starter_card_id: Optional[str] = None, manager: Optional[ManagerPreference] = None) -> 'MatchupClub':
+        """A saved Team Builder team (its database row) as a club."""
+        return cls(team=BuilderTeam.from_db_row(row), total_points=int(row.get('total_points') or 0), starter_card_id=starter_card_id, manager=manager)
+
+
+def check_club_cards(team: BuilderTeam, cards: dict[str, ShowdownPlayerCard]) -> None:
+    """Refuse a roster with a card that didn't load: a hole in the lineup would otherwise surface as
+    a confusing failure partway through the game."""
+    if any(slot.card_id not in cards for slot in team.roster):
+        raise MatchupError(f"{team.name} has a card that can no longer be loaded.")
+
+
+def load_club_cards(db, team: BuilderTeam) -> dict[str, ShowdownPlayerCard]:
+    """Every card on `team`'s roster, as it is now (`check_club_cards`)."""
+    cards = db.fetch_cards_for_roster_slots(slots=team.roster, strip_diagnostics=True)
+    check_club_cards(team, cards)
+    return cards
+
 
 def build_club(club: MatchupClub, cards: dict[str, ShowdownPlayerCard], schedule_key: str) -> SimTeam:
     """Field a club under `schedule_key`, the name it plays under in the engine. Fixed per side
     rather than the team's own abbreviation, which two clubs can share and which would then collide
     `builder_sim_id`s."""
-    if any(slot.card_id not in cards for slot in club.team.roster):
-        raise MatchupError(f"{club.team.name} has a card that can no longer be loaded.")
+    check_club_cards(club.team, cards)
     sim_team = SimTeam.from_builder_team(
         team=club.team, cards=cards, year=MATCHUP_START_DATE.year, name_override=schedule_key, manager=club.manager,
     )
@@ -63,6 +81,8 @@ def setup_game(home: SimTeam, away: SimTeam, game_number: int = 1, game_date: da
     return game
 
 
-def play_game(game: Game, rng: Random, controller: Optional[GameController] = None) -> None:
+def play_game(game: Game, rng: Random, controller: Optional[GameController] = None, use_icons: bool = False) -> None:
+    """Play a game whose dice are shown (a Faceoff, a live game, an MLB game sim), with its log and
+    box scores. Seasons and postseasons call `Game.simulate` themselves."""
     # NO RANDOM +/- ROLL NUDGES: THESE GAMES SHOW THEIR DICE, SO THEY SHOULD BE THE RAW D20S.
-    game.simulate(rng=rng, collect_log=True, collect_box_score=True, random_roll_adjustments=False, controller=controller)
+    game.simulate(rng=rng, collect_log=True, collect_box_score=True, random_roll_adjustments=False, controller=controller, use_icons=use_icons)

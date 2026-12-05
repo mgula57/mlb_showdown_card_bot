@@ -31,6 +31,7 @@ from ..mlb_stats_api.models.teams.roster import RosterTypeEnum
 from ..shared.player_position import Position
 from ..shared.team import Team as ShowdownTeam
 from .game import Game
+from .matchup import play_game
 from .models import (
     BoxScoreBattingStats,
     CompletedHalfInning,
@@ -924,9 +925,8 @@ class MLBGameSimulator:
             away_team_game_number=1,
         )
         game.setup(home_team=teams['home'], away_team=teams['away'], start_state=setup.start_state)
-        # NO RANDOM +/- ROLL NUDGES: A LIVE-GAME SIM SHOWS ITS DICE IN THE UI, SO THE ROLLS SHOULD BE
-        # THE RAW D20S. EVERY OTHER SIM (SEASON, POSTSEASON) KEEPS THEM.
-        game.simulate(rng=Random(seed), collect_log=True, collect_box_score=True, random_roll_adjustments=False)
+        # A GAME THAT SHOWS ITS DICE IN THE UI, LIKE A FACEOFF OR A LIVE GAME (`play_game`).
+        play_game(game, Random(seed))
 
         return MLBGameSimResult(
             game_pk=setup.game_pk,

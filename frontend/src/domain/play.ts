@@ -25,7 +25,8 @@ export type PlayEntry = {
      * needs to know where the handoff happened. */
     source?: "MLB" | "SIM";
     roll?: {                  // SIM ONLY - MLB plays have a pitch count instead
-        pitchRoll: number;
+        /** Undefined on a sacrifice bunt, which has no pitch. */
+        pitchRoll?: number;
         pitchResult: string;
         swingRoll: number;
         swingResult: string;

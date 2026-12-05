@@ -34,6 +34,11 @@ Two of them are turns the game waits on:
   - a club taking the field without a legal defense (after a pinch hitter or runner) sets one
     (`SET_DEFENSE`), from the sim's suggestion or its own.
 Backups (a discounted bench) wait until the 7th to pinch hit or take the field (`defense.py`).
+In place of the pitch, the defense may walk the batter on purpose (`INTENTIONAL_WALK`, its pitch
+turn), and the club at bat may queue a sacrifice bunt (`BUNT`) while the defense is about to pitch;
+a walk calls the bunt off. A game played with icons (`LiveMatchSettings.icons`, see `icons.py`) lets
+each manager call them: 20 and RP on the pitch roll, G on a throw's roll, SB with a steal, and V, HR,
+S and K on the swing's result, a turn (`ICON`) the game waits on while a club has one it can call.
 Baserunning is each manager's call, as on the tabletop:
   - a steal is queued by the club at bat while the defense is about to pitch (`STEAL`, its runners),
     and runs on that pitch;
@@ -57,15 +62,16 @@ from pydantic import BaseModel
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..shared.player_position import PositionSlot
 from .controller import GameController, RollKind
+from ..shared.icon import Icon
 from .defense import DefenseAssignment, DefenseRules
+from .icons import IconCall, IconMoment
 from .game import Game
 from .inning import Inning
 from .matchup import MatchupClub, MatchupError, build_club, play_game, setup_game
 from .models import GameLogEntry, GameResult
 from .plate_appearance import PlateAppearance, Roll
-from .result import Result
 from .player import SimPitcher, SimPlayer
-from .stats import StatCategory, real_card_id
+from .stats import real_card_id
 from .team import SimTeam
 
 
@@ -102,10 +108,20 @@ class LiveActionKind(str, Enum):
     DEFENSE = 'defense'
     ANSWER_CHANGE = 'answer_change'
     SET_DEFENSE = 'set_defense'
+    # CALLS IN PLACE OF THE PITCH: A WALK IS THE DEFENSE'S PITCH TURN; A BUNT IS QUEUED.
+    INTENTIONAL_WALK = 'intentional_walk'
+    BUNT = 'bunt'
+    # ICONS ON THE SWING'S RESULT, A TURN WHILE A CLUB HAS ONE TO CALL.
+    ICON = 'icon'
 
 
 # ACTIONS THE GAME STOPS AND WAITS FOR, IN ORDER. EVERYTHING ELSE IS QUEUED UNTIL IT CAN APPLY.
-_TURN_KINDS = frozenset({LiveActionKind.ROLL, LiveActionKind.SEND, LiveActionKind.THROW_AT, LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE})
+_TURN_KINDS = frozenset({
+    LiveActionKind.ROLL, LiveActionKind.SEND, LiveActionKind.THROW_AT, LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE,
+    LiveActionKind.INTENTIONAL_WALK, LiveActionKind.ICON,
+})
+# TURNS THAT ARE A MANAGER'S CALL RATHER THAN A DIE (A WALK IS THE PITCH TURN ITSELF).
+_DECISION_KINDS = _TURN_KINDS - {LiveActionKind.ROLL, LiveActionKind.INTENTIONAL_WALK}
 # CALLS MADE BEFORE THE PLATE APPEARANCE STARTS, SO NO MATCHUP IS LOCKED IN WHILE THE GAME WAITS ON ONE.
 _BEFORE_PITCH_DECISIONS = frozenset({LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE})
 
@@ -125,6 +141,9 @@ class LiveAction(BaseModel):
     for_player_id: Optional[str] = None
     # DEFENSE / SET_DEFENSE: EVERY BATTING SLOT'S PLAYER AND SPOT AFTER THE CHANGE.
     defense: Optional[list[DefenseAssignment]] = None
+    # ICONS CALLED: 20 / RP WITH THE PITCH ROLL, G WITH A THROW'S ROLL, SB WITH A STEAL, ONE OF THE
+    # OPTIONS ON AN ICON TURN (NONE OR EMPTY PASSES).
+    icons: Optional[list[Icon]] = None
     # AUTOPILOT: ON OR OFF.
     enabled: Optional[bool] = None
     # AUTOPILOT: SWITCHED ON BY THE IDLE TIMER RATHER THAN THE PLAYER.
@@ -140,6 +159,8 @@ class LiveMatchSettings(BaseModel):
     # EVERY ROLL WAITS FOR A PLAYER, A SIDE ON AUTOPILOT'S TOO (ANY SEATED PLAYER ROLLS FOR IT). OFF
     # FOR GAMES STORED BEFORE IT, WHOSE ACTIONS HAVE NO ROLLS FOR THOSE SIDES.
     every_roll_by_hand: bool = False
+    # PLAY THE CARDS' ICONS (THE TABLETOP'S ADVANCED RULES). OFF UNLESS CHOSEN.
+    icons: bool = False
 
 
 class RunnerOption(BaseModel):
@@ -180,6 +201,13 @@ class PendingRoll(BaseModel):
     throw_kind: Optional[RollKind] = None
     # THE RUNNERS THE DECISION IS ABOUT.
     options: list[RunnerOption] = []
+    # A ROLL: ICONS THAT CAN BE CALLED WITH IT. ICON: THE ICONS ON OFFER, WHOSE THEY ARE, AND THE
+    # RESULT THEY'D CHANGE.
+    icon_options: list[Icon] = []
+    icon_player_id: Optional[str] = None
+    swing_result: Optional[str] = None
+    # SWING ON A SACRIFICE BUNT ("bunt"): READ OFF THE PITCHER'S CHART, NO PITCH.
+    call: Optional[str] = None
     # SET_DEFENSE: THE SIM MANAGER'S LEGAL DEFENSE, AND WHAT'S WRONG WITH THE ONE ON THE FIELD.
     suggested_defense: list[DefenseAssignment] = []
     problems: list[str] = []
@@ -232,6 +260,10 @@ class LiveSideState(BaseModel):
     backups_can_pinch_hit: bool = True
     backups_can_field: bool = True
     field_inning: int = 1
+    # THE CLUB AT BAT, WHILE THE DEFENSE IS ABOUT TO PITCH: WHETHER IT CAN BUNT (RUNNERS ON, NOBODY ON 3RD).
+    can_bunt: bool = False
+    # IN A GAME WITH ICONS: WHAT EACH PLAYER IN THE GAME HAS LEFT TO CALL (A V TWICE WHILE IT'S UNUSED).
+    icons_left: dict[str, list[Icon]] = {}
 
 
 class LiveSituation(BaseModel):
@@ -285,6 +317,11 @@ class ScriptedController(GameController):
         self.queued: dict[LiveSide, list[LiveAction]] = {side: [] for side in LiveSide}
         # A RUNNER PINCH RUN FOR -> HIS PINCH RUNNER, SO A STEAL CALLED FOR THE RUNNER GOES WITH HIS SUB.
         self._ran_for: dict[str, str] = {}
+        # PER SIDE: THE ICONS CALLED WITH ITS LAST ROLL, WHETHER ITS LAST PITCH TURN WAS A WALK, AND
+        # WHETHER ITS LAST STEAL CALLED THE SB ICON.
+        self._roll_icons: dict[LiveSide, list[Icon]] = {side: [] for side in LiveSide}
+        self._walk: dict[LiveSide, bool] = {side: False for side in LiveSide}
+        self._steal_icon: dict[LiveSide, bool] = {side: False for side in LiveSide}
 
     def _side(self, team: SimTeam) -> LiveSide:
         return self._side_for_team[id(team)]
@@ -370,37 +407,69 @@ class ScriptedController(GameController):
             return None
         action = self._await_decision(side, LiveActionKind.SET_DEFENSE, PendingRoll(
             side=side, decision=LiveActionKind.SET_DEFENSE, problems=problems,
-            suggested_defense=[a.model_copy(update={'for_player_id': real_card_id(a.for_player_id), 'player_id': real_card_id(a.player_id)}) for a in suggested],
+            suggested_defense=self._remap_ids(suggested, real_card_id),
         ))
         return self._sim_ids(team, action.defense)
 
-    @staticmethod
-    def _sim_ids(team: SimTeam, assignments: Optional[list[DefenseAssignment]]) -> list[DefenseAssignment]:
+    @classmethod
+    def _sim_ids(cls, team: SimTeam, assignments: Optional[list[DefenseAssignment]]) -> list[DefenseAssignment]:
         """A player's assignments, from the bare card ids the client knows to the engine's ids."""
         sim_id = {real_card_id(p.id): p.id for p in team.position_players}
-        return [
-            a.model_copy(update={'for_player_id': sim_id.get(a.for_player_id, a.for_player_id), 'player_id': sim_id.get(a.player_id, a.player_id)})
-            for a in assignments or []
-        ]
+        return cls._remap_ids(assignments or [], lambda player_id: sim_id.get(player_id, player_id))
+
+    @staticmethod
+    def _remap_ids(assignments: list[DefenseAssignment], id_for) -> list[DefenseAssignment]:
+        """`assignments` with both player ids passed through `id_for`."""
+        return [a.model_copy(update={'for_player_id': id_for(a.for_player_id), 'player_id': id_for(a.player_id)}) for a in assignments]
 
     def before_roll(self, kind: RollKind, team: SimTeam, inning: Inning) -> None:
         side = self._side(team)
         self._drain()
+        self._roll_icons[side] = []
+        self._walk[side] = False
         if self.autopilot[side] and not self._every_roll_by_hand:
             return
         if self._next < len(self._actions):
             action = self._actions[self._next]
-            if action.side != side or action.kind != LiveActionKind.ROLL or action.roll != kind:
+            is_walk = kind == RollKind.PITCH and action.kind == LiveActionKind.INTENTIONAL_WALK
+            if action.side != side or not (is_walk or (action.kind == LiveActionKind.ROLL and action.roll == kind)):
                 raise LiveMatchError(f"It's not {action.side.value}'s {action.roll.value if action.roll else action.kind.value}.")
             self._next += 1
+            self._walk[side] = is_walk
+            self._roll_icons[side] = list(action.icons or [])
             return
         raise _AwaitingRoll(PendingRoll(side=side, roll=kind))
+
+    def choose_intentional_walk(self, team: SimTeam, hitter: SimPlayer, inning: Inning) -> bool:
+        return self._walk[self._side(team)]
+
+    def choose_bunt(self, team: SimTeam, inning: Inning) -> bool:
+        self._drain()
+        # TAKEN OFF THE QUEUE EITHER WAY: A BUNT IS FOR THE PITCH IT WAS CALLED BEFORE.
+        return self._pop(self._side(team), LiveActionKind.BUNT) is not None
+
+    def choose_icons(self, team: SimTeam, call: IconCall) -> list[Icon]:
+        side = self._side(team)
+        if self.autopilot[side]:
+            return super().choose_icons(team, call)
+        if call.moment in (IconMoment.PITCH, IconMoment.THROW):
+            called, self._roll_icons[side] = self._roll_icons[side], []
+            return [icon for icon in called if icon in call.options]
+        action = self._await_decision(side, LiveActionKind.ICON, PendingRoll(
+            side=side, decision=LiveActionKind.ICON, icon_options=call.options, icon_player_id=real_card_id(call.player.id),
+            swing_result=call.result.value if call.result else None,
+        ))
+        return list(action.icons or [])
+
+    def called_steal_icon(self, team: SimTeam) -> bool:
+        return self._steal_icon[self._side(team)]
 
     def choose_steals(self, team: SimTeam, options: list[Roll]) -> Optional[list[str]]:
         side = self._side(team)
         self._drain()
         # A STEAL IS FOR THE PITCH IT WAS QUEUED BEFORE, SO IT'S TAKEN OFF THE QUEUE HERE EITHER WAY.
         steal = self._pop(side, LiveActionKind.STEAL)
+        self._steal_icon[side] = steal is not None and Icon.SB in (steal.icons or [])
         if steal is not None:
             ids = {self._ran_for.get(player_id, player_id) for player_id in steal.player_ids or []}
             return [option.runner.id for option in options if real_card_id(option.runner.id) in ids]
@@ -443,7 +512,9 @@ class LiveMatch:
         cards: dict[LiveSide, dict[str, ShowdownPlayerCard]],
         sim_sides: frozenset[LiveSide] = frozenset(),
         every_roll_by_hand: bool = False,
+        icons: bool = False,
     ) -> None:
+        self.icons = icons
         self.clubs = clubs
         self.seed = seed
         self.cards = cards
@@ -466,7 +537,7 @@ class LiveMatch:
 
         pending: Optional[PendingRoll] = None
         try:
-            play_game(game, Random(self.seed), controller)
+            play_game(game, Random(self.seed), controller, use_icons=self.icons)
         except _AwaitingRoll as waiting:
             pending = waiting.pending
         if controller.consumed < len(actions) and any(a.kind in _TURN_KINDS for a in actions[controller.consumed:]):
@@ -484,24 +555,20 @@ class LiveMatch:
             if pa.awaiting_throw is not None:
                 throw = pa.awaiting_throw
                 update.update(runner_id=real_card_id(throw.runner.id), runner=throw.runner.name, base=throw.base, defense=throw.defense, target=throw.target)
+            if pa.call is not None:
+                update['call'] = pa.call
             pending = pending.model_copy(update=update)
             play_in_progress = self._play_in_progress(game)
 
-        result = game.as_result().model_copy(update={'date': date.today()})
-        if not game.is_game_over:
-            # `as_result` only fills the score, box scores and team identities in at the final out.
-            result = result.model_copy(update={
-                'home_team_identity': game.home_team.identity,
-                'away_team_identity': game.away_team.identity,
-                'home_score': int(game.home_team.current_game_stats.stat(StatCategory.RUNS_SCORED)),
-                'away_score': int(game.away_team.current_game_stats.stat(StatCategory.RUNS_SCORED)),
-                'home_box_score': game._build_team_box_score(game.home_team),
-                'away_box_score': game._build_team_box_score(game.away_team),
-            })
+        if pending is not None and pending.roll is not None and game.icons is not None and not controller.autopilot[pending.side]:
+            pending = pending.model_copy(update={'icon_options': self._roll_icon_options(game, teams[pending.side], pending)})
 
+        batting_side = self._batting_side(game)
+        # THE CLUB AT BAT'S CALLS BEFORE THE DEFENSE'S PITCH: STEAL, PINCH RUN, BUNT.
+        before_pitch = not game.is_game_over and pending is not None and pending.roll == RollKind.PITCH
         return LiveMatchState(
             seq=len(actions),
-            game=result,
+            game=game.as_result().model_copy(update={'date': date.today()}),
             is_final=game.is_game_over,
             winner_side=(LiveSide.HOME if game.winning_team is teams[LiveSide.HOME] else LiveSide.AWAY) if game.is_game_over else None,
             pending=pending,
@@ -512,14 +579,24 @@ class LiveMatch:
             player_names={real_card_id(p.id): p.name for team in teams.values() for p in (team.position_players + team.rotation.players + team.bullpen.players)},
             sides={
                 side: self._side_state(
-                    side, teams[side], game, controller, at_bat if side == self._batting_side(game) else None,
-                    steal_options=self._steal_options(game, pending) if side == self._batting_side(game) and not game.is_game_over else [],
-                    runner_ids=[real_card_id(r.id) for r in game.innings[-1].runners.runners]
-                        if side == self._batting_side(game) and not game.is_game_over and pending is not None and pending.roll == RollKind.PITCH else [],
+                    side, teams[side], game, controller, at_bat if side == batting_side else None,
+                    steal_options=RunnerOption.from_rolls(game.next_pitch_steal_options()) if side == batting_side and before_pitch else [],
+                    runner_ids=[real_card_id(r.id) for r in game.innings[-1].runners.runners] if side == batting_side and before_pitch else [],
+                    can_bunt=side == batting_side and before_pitch and PlateAppearance.can_bunt(game.innings[-1].runners),
                 )
                 for side in LiveSide
             },
         )
+
+    @staticmethod
+    def _roll_icon_options(game: Game, team: SimTeam, pending: PendingRoll) -> list[Icon]:
+        """Icons the side rolling can call with it: 20 / RP on its pitch, G on its throw."""
+        inning = game.innings[-1]
+        if pending.roll == RollKind.PITCH:
+            return game.icons.pitch_options(team.current_pitcher(), inning)
+        if pending.roll in (RollKind.STEAL, RollKind.ADVANCE):
+            return [Icon.G] if game.icons.gold_glove_for(team, is_steal=pending.roll == RollKind.STEAL) is not None else []
+        return []
 
     @staticmethod
     def _locked_matchup(game: Game, pending: Optional[PendingRoll]) -> Optional[SimPlayer]:
@@ -533,38 +610,20 @@ class LiveMatch:
     def _batting_side(game: Game) -> LiveSide:
         return LiveSide.AWAY if game.innings[-1].is_top else LiveSide.HOME
 
-    @classmethod
-    def _play_in_progress(cls, game: Game) -> Optional[GameLogEntry]:
+    @staticmethod
+    def _play_in_progress(game: Game) -> Optional[GameLogEntry]:
         """The plate appearance the game is stopped in, as a log line counting what's happened in it
         so far, or None while nothing has (waiting on a steal throw before anything else)."""
         pa = game.current_plate_appearance
         if pa.bases_snapshot_after_steal is None and pa.swing.is_empty():
             return None
         inning = game.innings[-1]
-        runs = {side: int(game.home_team.current_game_stats.stat(StatCategory.RUNS_SCORED) if side == LiveSide.HOME else game.away_team.current_game_stats.stat(StatCategory.RUNS_SCORED)) for side in LiveSide}
-        runs[cls._batting_side(game)] += int(pa.runs_scored)
-        return game.log_entry(pa, inning=inning, outs=inning.outs + pa.outs, away_score=runs[LiveSide.AWAY], home_score=runs[LiveSide.HOME])
+        # THIS PLATE APPEARANCE'S RUNS AREN'T ON THE SCOREBOARD UNTIL IT ENDS.
+        runs = {team: game.score(team) + (int(pa.runs_scored) if team is game.batting_team else 0) for team in (game.away_team, game.home_team)}
+        return game.log_entry(pa, inning=inning, outs=inning.outs + pa.outs, away_score=runs[game.away_team], home_score=runs[game.home_team])
 
     @staticmethod
-    def _steal_options(game: Game, pending: Optional[PendingRoll]) -> list[RunnerOption]:
-        """The runners the club at bat can send on the pitch the defense is about to roll: the
-        same options the engine reads (`PlateAppearance.steal_options`), none outside that window.
-        None after a 1B+, whose batter takes second on this pitch by himself."""
-        if pending is None or pending.roll != RollKind.PITCH:
-            return []
-        inning = game.innings[-1]
-        runners = inning.runners
-        on_first = runners.runner_for_base(1)
-        last = game.current_plate_appearance
-        if (last is not None and on_first is not None and last.swing.result == Result.SINGLE_PLUS
-                and last.hitter.id == on_first.id and runners.runner_for_base(2) is None):
-            return []
-        fielding = game.home_team if inning.is_top else game.away_team
-        catcher_arm = fielding.catcher.defense_for_position_slot(PositionSlot.CA) if fielding.catcher else 0
-        return RunnerOption.from_rolls(PlateAppearance.steal_options(runners, catcher_arm))
-
-    @staticmethod
-    def _side_state(side: LiveSide, club: SimTeam, game: Game, controller: ScriptedController, at_bat: Optional[SimPlayer], steal_options: list[RunnerOption], runner_ids: list[str]) -> LiveSideState:
+    def _side_state(side: LiveSide, club: SimTeam, game: Game, controller: ScriptedController, at_bat: Optional[SimPlayer], steal_options: list[RunnerOption], runner_ids: list[str], can_bunt: bool) -> LiveSideState:
         inning = game.innings[-1]
         pitcher = club.current_pitcher()
         hitter = at_bat if at_bat is not None else club.current_hitter(game=game)
@@ -593,6 +652,7 @@ class LiveMatch:
             queued=controller.queued[side],
             steal_options=steal_options,
             runner_ids=runner_ids,
+            can_bunt=can_bunt,
             positions={real_card_id(p.id): p.position_slot for p in club.batting_order},
             eligible_positions={real_card_id(p.id): DefenseRules.eligible_slots(p) for p in club.batting_order + bench},
             unbatted_ids=[real_card_id(p.id) for p in club.batting_order if not club.can_be_pinch_hit_for(p)],
@@ -600,6 +660,7 @@ class LiveMatch:
             backups_can_pinch_hit=DefenseRules.backups_can_pinch_hit(bat_inning, bat_is_top),
             backups_can_field=DefenseRules.backups_can_field(field_inning),
             field_inning=field_inning,
+            icons_left={real_card_id(pid): icons for pid, icons in game.icons.remaining([*club.batting_order, pitcher]).items()} if game.icons is not None else {},
         )
 
     # ------------------------------------------------------------------
@@ -627,28 +688,43 @@ class LiveMatch:
         if action.kind == LiveActionKind.ROLL:
             if state.pending is None or state.pending.side != action.side or state.pending.roll is None or state.pending.roll != action.roll:
                 raise LiveMatchError("It's not your roll.")
-        elif action.kind in (LiveActionKind.ANSWER_CHANGE, LiveActionKind.SET_DEFENSE):
+            if any(icon not in state.pending.icon_options for icon in action.icons or []):
+                raise LiveMatchError("That icon can't be called now.")
+        elif action.kind == LiveActionKind.INTENTIONAL_WALK:
+            if state.pending is None or state.pending.side != action.side or state.pending.roll != RollKind.PITCH:
+                raise LiveMatchError("You can only walk a batter on your pitch.")
+            if mine.autopilot:
+                raise LiveMatchError('Autopilot is managing your club.')
+        elif action.kind == LiveActionKind.BUNT:
+            if not mine.can_bunt:
+                raise LiveMatchError("A bunt needs a runner on and nobody on 3rd, before the other club's pitch.")
+            self._validate_one_call_per_pitch(mine)
+        elif action.kind in _DECISION_KINDS:
+            # A TURN THE GAME IS WAITING ON: THIS SIDE'S, AND THIS DECISION.
             pending = state.pending
             if pending is None or pending.side != action.side or pending.decision != action.kind:
                 raise LiveMatchError("It's not your call.")
-            if action.kind == LiveActionKind.SET_DEFENSE:
+            if action.kind == LiveActionKind.ICON:
+                if len(action.icons or []) > 1 or any(icon not in pending.icon_options for icon in action.icons or []):
+                    raise LiveMatchError("That icon can't be called now.")
+            elif action.kind == LiveActionKind.SET_DEFENSE:
                 self._validate_defense(state, mine, action.defense, queued_ids)
-            elif action.player_id is not None:
-                self._validate_pinch_hitter(mine, action.player_id, queued_ids, backups)
-        elif action.kind in (LiveActionKind.SEND, LiveActionKind.THROW_AT):
-            pending = state.pending
-            if pending is None or pending.side != action.side or pending.decision != action.kind:
-                raise LiveMatchError("It's not your call.")
-            if action.kind == LiveActionKind.SEND:
+            elif action.kind == LiveActionKind.ANSWER_CHANGE:
+                if action.player_id is not None:
+                    self._validate_pinch_hitter(mine, action.player_id, queued_ids, backups)
+            elif action.kind == LiveActionKind.SEND:
                 self._validate_runners(pending.options, action.player_ids or [], allow_none=True)
             elif action.player_id not in {option.runner_id for option in pending.options}:
                 raise LiveMatchError('That runner is not running.')
         elif action.kind == LiveActionKind.STEAL:
             if not mine.steal_options:
                 raise LiveMatchError('No one can steal right now.')
-            if any(a.kind == LiveActionKind.STEAL for a in mine.queued):
-                raise LiveMatchError('A steal is already on.')
+            self._validate_one_call_per_pitch(mine)
             self._validate_runners(mine.steal_options, action.player_ids or [], allow_none=False)
+            if Icon.SB in (action.icons or []):
+                runners = action.player_ids or []
+                if len(runners) != 1 or Icon.SB not in mine.icons_left.get(runners[0], []):
+                    raise LiveMatchError('Only one runner with his SB icon left can steal without a throw.')
         elif action.kind == LiveActionKind.PITCHING_CHANGE:
             if action.player_id not in mine.available_reliever_ids or action.player_id in queued_ids:
                 raise LiveMatchError('That reliever is not available.')
@@ -678,6 +754,12 @@ class LiveMatch:
         elif action.kind == LiveActionKind.AUTOPILOT:
             if action.enabled is None or bool(action.enabled) == mine.autopilot:
                 raise LiveMatchError('Autopilot is already set that way.')
+
+    @staticmethod
+    def _validate_one_call_per_pitch(mine: LiveSideState) -> None:
+        """A steal and a bunt are both calls for the next pitch, and a club makes one of them."""
+        if any(a.kind in (LiveActionKind.STEAL, LiveActionKind.BUNT) for a in mine.queued):
+            raise LiveMatchError('A steal or a bunt is already on.')
 
     @staticmethod
     def _validate_pinch_hitter(mine: LiveSideState, player_id: Optional[str], queued_ids: set[Optional[str]], backups: set[str]) -> None:

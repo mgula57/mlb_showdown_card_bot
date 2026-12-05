@@ -12,8 +12,7 @@ league fixture or anything else would be another.
 from typing import TYPE_CHECKING
 
 from ..database.postgres_db import PostgresDB
-from .faceoff import FaceoffGameResult, FaceoffResult, FaceoffSide, faceoff_snapshot
-from .live_game import LiveSide
+from .faceoff import FaceoffGameResult, FaceoffResult, FaceoffSide, live_seats
 from .matchup import MatchupClub
 
 if TYPE_CHECKING:
@@ -37,22 +36,13 @@ class FaceoffLiveContext(LiveGameContext):
     other, and the game points at it through `context_ref`."""
 
     kind = 'faceoff'
-    SEATS = {FaceoffSide.CHALLENGER: LiveSide.AWAY, FaceoffSide.OPPONENT: LiveSide.HOME}
+    HOME_SIDE = FaceoffSide.OPPONENT
+    SEATS = live_seats(HOME_SIDE)
 
     def result(self, row: dict, state: 'LiveMatchState') -> tuple[FaceoffResult, bool]:
         """The Faceoff this game makes, and whether both teams are one user's."""
         entrants = {side: MatchupClub(**row['setup'][seat.value]['club']) for side, seat in self.SEATS.items()}
-        winner = next(side for side, seat in self.SEATS.items() if seat == state.winner_side)
-        result = FaceoffResult(
-            best_of=1,
-            seed=int(row['seed']),
-            challenger=faceoff_snapshot(entrants[FaceoffSide.CHALLENGER]),
-            opponent=faceoff_snapshot(entrants[FaceoffSide.OPPONENT]),
-            challenger_wins=int(winner == FaceoffSide.CHALLENGER),
-            opponent_wins=int(winner == FaceoffSide.OPPONENT),
-            winner_side=winner,
-            games=[FaceoffGameResult(game_number=1, home_side=FaceoffSide.OPPONENT, game=state.game)],
-        )
+        result = FaceoffResult.tally(best_of=1, seed=int(row['seed']), entrants=entrants, played=[FaceoffGameResult.from_live(1, self.HOME_SIDE, state)])
         owners = {entrant.team.user_id for entrant in entrants.values()}
         return result, len(owners) == 1 and None not in owners
 

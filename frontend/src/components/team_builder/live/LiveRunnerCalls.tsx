@@ -58,7 +58,12 @@ function RunnerMultiPicker({ options, picked, onChange, disabled }: { options: R
 const MULTI_RUNNER_NOTE = "If more than one goes, the defense throws at one of them and the rest are safe.";
 
 /** The Manager panel's Steal tab: the runners who can go on the coming pitch. */
-export function StealPicker({ side, options, onPick, isSubmitting }: { side: LiveSide; options: RunnerOption[]; onPick: (action: LiveAction) => void; isSubmitting: boolean }) {
+export function StealPicker({ side, options, sbRunnerIds, onPick, isSubmitting }: {
+    side: LiveSide; options: RunnerOption[];
+    /** Runners with their SB icon left (a game with icons): one going alone can take the base without a throw. */
+    sbRunnerIds?: Set<string>;
+    onPick: (action: LiveAction) => void; isSubmitting: boolean;
+}) {
     // The lead runner by default: the one who can always go on his own.
     const [picked, setPicked] = useState<Set<string>>(() => {
         const lead = options.reduce<RunnerOption | undefined>((best, o) => (!best || o.base > best.base ? o : best), undefined);
@@ -66,14 +71,22 @@ export function StealPicker({ side, options, onPick, isSubmitting }: { side: Liv
     });
     const valid = new Set([...picked].filter((id) => options.some((o) => o.runner_id === id)));
     const canSteal = valid.size > 0 && blockedRunners(options, valid).length === 0;
+    const [useSb, setUseSb] = useState(false);
+    const sbRunner = valid.size === 1 ? [...valid].find((id) => sbRunnerIds?.has(id)) : undefined;
+    const isSb = useSb && !!sbRunner;
     return (
         <div className="flex flex-col gap-3">
             <p className="text-[12px] text-(--text-secondary)">They run on the next pitch, and the catcher throws. {MULTI_RUNNER_NOTE}</p>
             <RunnerMultiPicker options={options} picked={valid} onChange={setPicked} disabled={isSubmitting} />
+            {sbRunner && (
+                <button type="button" aria-pressed={isSb} onClick={() => setUseSb(!useSb)} className={choiceClass(isSb, "sm", "self-start")}>
+                    <Plate size="sm">SB</Plate> Use his SB icon: no throw
+                </button>
+            )}
             <button
                 type="button"
                 disabled={!canSteal || isSubmitting}
-                onClick={() => onPick({ side, kind: "steal", player_ids: [...valid] })}
+                onClick={() => onPick({ side, kind: "steal", player_ids: [...valid], icons: isSb ? ["SB"] : undefined })}
                 className={buttonClass("primary", "md", "self-start")}
             >
                 Steal

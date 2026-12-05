@@ -7,7 +7,7 @@
  *    (`BoardCornerButton`): the Manager button, which opens this club's moves (`LiveSubPanel`), and
  *    the next-move button (`LiveActionButton`), which rolls the same die the field offers.
  */
-import { FaClipboardList, FaDiceD20, FaForward, FaPersonRunning } from "react-icons/fa6";
+import { FaClipboardList, FaDiceD20, FaForward, FaPersonRunning, FaStar } from "react-icons/fa6";
 
 import type { LiveGame } from "../../../api/liveGame";
 import BoardCornerButton from "../../games/BoardCornerButton";
@@ -22,6 +22,7 @@ const DECISION_ARIA_LABEL: Record<LiveDecision, string> = {
     throw_at: "Pick the runner to throw at",
     answer_change: "Pinch hit after the pitching change, or let the batter hit",
     set_defense: "Set your defense to take the field",
+    icon: "Use an icon on this result, or pass",
 };
 
 export type { SubPickerMode } from "./liveGameState";
@@ -76,6 +77,22 @@ export function StealButton({ game, onOpen }: { game: LiveGame; onOpen: () => vo
     return <BoardCornerButton icon={<FaPersonRunning size={18} />} label="Steal" onClick={onOpen} ariaLabel="Call a steal on the next pitch" />;
 }
 
+/** On this player's roll with an icon they can call on it (20 or RP on the pitch, G on a throw):
+ *  opens the Manager panel's Calls tab. Shows how many are set to go with the roll. */
+export function IconsButton({ game, armedCount, onOpen }: { game: LiveGame; armedCount: number; onOpen: () => void }) {
+    const pending = game.state && !game.state.is_final ? game.state.pending : null;
+    if (!pending?.roll || !pending.icon_options?.length || !game.my_sides.includes(pending.side)) return null;
+    return (
+        <BoardCornerButton
+            icon={<FaStar size={18} />}
+            label={armedCount ? `Icons ${armedCount}` : "Icons"}
+            onClick={onOpen}
+            ariaLabel="Call an icon with your roll"
+            hasDot={armedCount === 0}
+        />
+    );
+}
+
 type Props = {
     game: LiveGame;
     /** False while the last play is still animating: the next roll waits for it to finish. */
@@ -117,7 +134,7 @@ export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRol
         const canDecide = game.my_sides.includes(pending.side);
         return (
             <BoardCornerButton
-                icon={isLineupDecision(pending.decision) ? <FaClipboardList size={18} /> : <FaPersonRunning size={18} />}
+                icon={pending.decision === "icon" ? <FaStar size={18} /> : isLineupDecision(pending.decision) ? <FaClipboardList size={18} /> : <FaPersonRunning size={18} />}
                 label={canDecide ? DECISION_BUTTON_LABEL[pending.decision] : "Wait"}
                 onClick={onDecide}
                 variant={canDecide ? "primary" : "secondary"}
@@ -127,7 +144,7 @@ export default function LiveActionButton({ game, isCaughtUp, isSubmitting, onRol
         );
     }
     const canRoll = !!pending?.roll && isMyTurn(game);
-    const label = canRoll && pending?.roll ? ROLL_BUTTON_LABEL[pending.roll] : "Wait";
+    const label = canRoll && pending?.roll ? (pending.call === "bunt" ? "Bunt" : ROLL_BUTTON_LABEL[pending.roll]) : "Wait";
 
     return (
         <BoardCornerButton

@@ -3,8 +3,10 @@ from datetime import date
 from random import Random
 from typing import Callable, Optional
 
+from ..shared.icon import Icon
 from ..shared.player_position import PlayerType
 from .controller import AUTO_CONTROLLER, GameController, RollKind
+from .icons import GOLD_GLOVE_BONUS, IconBook, IconCall, IconMoment
 from .inning import Inning
 from .models import (
     BoxScoreBattingStats,
@@ -146,6 +148,11 @@ class Game:
         self.logs: list[GameLogEntry] = []
         # THE PLATE APPEARANCE IN PROGRESS, FOR A PLAYED GAME THAT STOPS MID-AT-BAT TO WAIT ON A SWING.
         self.current_plate_appearance: Optional[PlateAppearance] = None
+        # CARD ICONS IN PLAY: ONLY IN A GAME PLAYED WITH THEM (`simulate(use_icons=True)`), NEVER A SEASON'S.
+        self.icons: Optional[IconBook] = None
+        # THE HALF-INNING IN WHICH THE PREVIOUS PLATE APPEARANCE WAS A 1B+, OR None. COMPARED BY
+        # IDENTITY SO THE BATTER'S AUTOMATIC STEAL OF SECOND NEVER CARRIES ACROSS A HALF-INNING.
+        self._single_plus_inning: Optional[Inning] = None
 
         # SET IN `setup`. NON-None ONLY WHEN RESUMING A GAME ALREADY IN PROGRESS.
         self.start_state: Optional[GameStartState] = None
@@ -222,20 +229,20 @@ class Game:
         home_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.away.runs_scored)
         away_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.home.runs_scored)
 
-    def simulate(self, rng: Random, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, platoon_roll_adjustment: int = 0, keep_innings: bool = True, random_roll_adjustments: bool = True, controller: Optional[GameController] = None):
+    def simulate(self, rng: Random, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, platoon_roll_adjustment: int = 0, keep_innings: bool = True, random_roll_adjustments: bool = True, controller: Optional[GameController] = None, use_icons: bool = False):
         """Play the game to the end. `controller` makes each manager decision and gates each roll
-        (see `controller.py`); left out, the sim's own manager runs both clubs."""
+        (see `controller.py`); left out, the sim's own manager runs both clubs. `use_icons` plays the
+        cards' icons (`icons.py`), which only a live game that chose them does."""
 
         controller = controller or AUTO_CONTROLLER
+        self.icons = IconBook() if use_icons else None
         self._collect_box_score = collect_box_score
         self._keep_innings = keep_innings
 
         total_pa = 0
         half_inning_pa = 0
         guarded_inning = None
-        # THE HALF-INNING IN WHICH THE PREVIOUS PLATE APPEARANCE WAS A 1B+, OR None. COMPARED BY
-        # IDENTITY SO THE BATTER'S AUTOMATIC STEAL OF SECOND NEVER CARRIES ACROSS A HALF-INNING.
-        single_plus_inning: Optional[Inning] = None
+        self._single_plus_inning = None
 
         while not self.is_game_over:
 
@@ -253,8 +260,7 @@ class Game:
             if total_pa > _MAX_PLATE_APPEARANCES_PER_GAME or half_inning_pa > _MAX_PLATE_APPEARANCES_PER_HALF_INNING:
                 raise self._stuck_error(inning=inning, total_pa=total_pa, half_inning_pa=half_inning_pa)
 
-            team_pitching = self.home_team if inning.is_top else self.away_team
-            team_hitting = self.away_team if inning.is_top else self.home_team
+            team_pitching, team_hitting = self.fielding_team, self.batting_team
             # A CLUB TAKING THE FIELD MAKES ITS DEFENSIVE CHANGES, AND HAS TO FIELD A LEGAL DEFENSE.
             if half_inning_pa == 1:
                 self._set_defense(team_pitching, inning, controller, is_taking_field=True)
@@ -271,7 +277,7 @@ class Game:
             if pinch_hitter is not None:
                 team_hitting.pinch_hit(sub=pinch_hitter, for_player=hitter)
                 hitter = pinch_hitter
-            suggested = team_pitching.suggested_pitcher_change(game_date=self.date, inning=inning, runs_allowed=team_hitting.current_game_stats.totals.get(_RUNS_SCORED, 0), rng=rng)
+            suggested = team_pitching.suggested_pitcher_change(game_date=self.date, inning=inning, runs_allowed=self.score(team_hitting), rng=rng)
             new_pitcher = controller.choose_pitcher(team_pitching, suggested, inning)
             if new_pitcher is not None:
                 team_pitching.change_pitcher(new_pitcher, inning)
@@ -281,25 +287,44 @@ class Game:
                     team_hitting.pinch_hit(sub=pinch_hitter, for_player=hitter)
                     hitter = pinch_hitter
             pitcher = team_pitching.current_pitcher()
-            plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=(pitcher.fatigue_penalty(inning) if controller.applies_fatigue(team_pitching) else 0), was_last_result_single_plus=(single_plus_inning is inning), manager=team_hitting.manager, platoon_roll_adjustment=platoon_roll_adjustment, year=self.date.year, random_roll_adjustments=random_roll_adjustments,
+            # A MANAGER'S CALLS IN PLACE OF THE PITCH, DEFENSE FIRST: AN INTENTIONAL WALK, THEN A
+            # SACRIFICE BUNT (NEVER AFTER A WALK, NOR WITH A RUNNER ON 3RD).
+            is_walk = controller.choose_intentional_walk(team_pitching, hitter, inning)
+            is_bunt = controller.choose_bunt(team_hitting, inning) and not is_walk and PlateAppearance.can_bunt(inning.runners)
+            pitch_icons, pitch_control = self._pitch_icons(team_pitching, pitcher, inning, controller) if not (is_walk or is_bunt) else ([], 0)
+            plate_appearance = PlateAppearance(hitter=hitter, pitcher=pitcher, inning=inning, rng=rng, pitcher_fatigue=(pitcher.fatigue_penalty(inning) if controller.applies_fatigue(team_pitching) else 0), was_last_result_single_plus=(self._single_plus_inning is inning), manager=team_hitting.manager, platoon_roll_adjustment=platoon_roll_adjustment, year=self.date.year, random_roll_adjustments=random_roll_adjustments,
                 # THE FIELDING CLUB THROWS ON EVERY STEAL AND EXTRA-BASE SEND, SO A PLAYED GAME WAITS ON IT THERE.
                 throw_gate=lambda kind, team=team_pitching, half=inning: controller.before_roll(kind, team, half),
                 # A MANAGER'S BASERUNNING CALLS: THE OFFENSE SENDS RUNNERS, THE DEFENSE PICKS WHO IT THROWS AT.
                 choose_steals=lambda options, team=team_hitting: controller.choose_steals(team, options),
                 choose_sends=lambda options, team=team_hitting: controller.choose_sends(team, options),
-                choose_throw_target=lambda kind, options, team=team_pitching: controller.choose_throw_target(team, kind, options))
+                choose_throw_target=lambda kind, options, team=team_pitching: controller.choose_throw_target(team, kind, options),
+                pitch_control_bonus=pitch_control)
+            plate_appearance.icons_used.extend((pitcher.id, pitcher.name, icon) for icon in pitch_icons)
+            if self.icons is not None:
+                self._attach_icon_hooks(plate_appearance, team_hitting, team_pitching, inning, controller)
 
             self.current_plate_appearance = plate_appearance
 
             # ROLL THE DICE
-            plate_appearance.check_and_execute_steal(catcher=team_pitching.catcher)
-            plate_appearance.execute_pitch()
-            # A CAUGHT STEALING CAN END THE INNING BEFORE THE PITCH, LEAVING NO SWING TO ROLL.
-            if plate_appearance.total_outs < 3:
+            if is_walk or is_bunt:
+                # NO PITCH TO RUN ON: A STEAL CALLED FOR IT IS OFF.
+                controller.choose_steals(team_hitting, [])
+            if is_walk:
+                plate_appearance.execute_intentional_walk()
+            elif is_bunt:
+                plate_appearance.call = 'bunt'
                 controller.before_roll(RollKind.SWING, team_hitting, inning)
-            plate_appearance.execute_swing()
-            plate_appearance.check_and_execute_double_play(infield_defense=team_pitching.infield_defense)
-            plate_appearance.check_and_execute_advance(outfield_defense=team_pitching.outfield_defense)
+                plate_appearance.execute_bunt()
+            else:
+                plate_appearance.check_and_execute_steal(catcher=team_pitching.catcher)
+                plate_appearance.execute_pitch()
+                # A CAUGHT STEALING CAN END THE INNING BEFORE THE PITCH, LEAVING NO SWING TO ROLL.
+                if plate_appearance.total_outs < 3:
+                    controller.before_roll(RollKind.SWING, team_hitting, inning)
+                plate_appearance.execute_swing()
+                plate_appearance.check_and_execute_double_play(infield_defense=team_pitching.infield_defense)
+                plate_appearance.check_and_execute_advance(outfield_defense=team_pitching.outfield_defense)
 
             # UPDATE OBJECTS BASED ON RESULT
             inning.runners = plate_appearance.runners
@@ -323,21 +348,25 @@ class Game:
             team_pitching.stats.merge_stats_dict(stats_dict=plate_appearance.prior_pitcher_stats_dict())
             team_pitching.update_pitcher_runs_allowed(plate_appearance.pitcher_runs_allowed)
             team_pitching.stats.merge_stats_dict(stats_dict=plate_appearance.double_play_stats_dict(is_pitcher=True))
-            home_score = self.home_team.current_game_stats.totals.get(_RUNS_SCORED, 0)
-            away_score = self.away_team.current_game_stats.totals.get(_RUNS_SCORED, 0)
+            home_score, away_score = self.score(self.home_team), self.score(self.away_team)
 
             if not plate_appearance.swing.is_empty():
                 team_hitting.update_lineup_index()
-            single_plus_inning = inning if plate_appearance.swing.result == Result.SINGLE_PLUS else None
+            self._single_plus_inning = inning if plate_appearance.swing.result == Result.SINGLE_PLUS else None
 
             if collect_log or log_callback:
-                log_entry = self.log_entry(plate_appearance, inning=inning, outs=inning.outs, away_score=int(away_score), home_score=int(home_score))
+                log_entry = self.log_entry(plate_appearance, inning=inning, outs=inning.outs, away_score=away_score, home_score=home_score)
                 if collect_log:
                     self.logs.append(log_entry)
                 if log_callback:
                     log_callback(log_entry.summary)
 
             is_3_outs = inning.outs >= 3
+            if self.icons is not None and not plate_appearance.swing.is_empty():
+                double_play = plate_appearance.double_play_roll is not None and plate_appearance.double_play_roll.result == Result.OUT
+                self.icons.record_plate_appearance(inning, pitcher, reached=not plate_appearance.swing.result.is_out, double_play=double_play)
+            if self.icons is not None and is_3_outs:
+                self.icons.end_half_inning(inning, pitcher)
 
             if is_3_outs:
                 if (inning.inning >= 9 and inning.is_top and home_score > away_score) or ((not inning.is_top) and inning.inning >= 9 and away_score > home_score):
@@ -350,6 +379,63 @@ class Game:
 
             if inning.inning >= 9 and (not inning.is_top) and home_score > away_score:
                 self.finalize_game()
+
+    # ------------------------------------------------------------------
+    # ICONS (ONLY IN A GAME PLAYED WITH THEM)
+    # ------------------------------------------------------------------
+
+    def _pitch_icons(self, team, pitcher: SimPitcher, inning: Inning, controller: GameController) -> tuple[list[Icon], int]:
+        """The icons the defense calls for this pitch (20, RP), and the Control they add with any RP
+        still on from earlier in the half-inning."""
+        if self.icons is None:
+            return [], 0
+        options = self.icons.pitch_options(pitcher, inning)
+        called = [icon for icon in controller.choose_icons(team, IconCall(IconMoment.PITCH, options, inning, pitcher, runners_on=inning.runners.count())) if icon in options] if options else []
+        return called, self.icons.pitch_control(pitcher, inning, called)
+
+    def _attach_icon_hooks(self, pa: PlateAppearance, team_hitting, team_pitching, inning: Inning, controller: GameController) -> None:
+        """Hand a plate appearance the icons each club can call in it: G on a throw, SB on a steal,
+        and V / HR / S / K on the swing's result."""
+        book = self.icons
+
+        def gold_glove(kind: RollKind, attempt) -> int:
+            fielder = book.gold_glove_for(team_pitching, is_steal=kind == RollKind.STEAL)
+            if fielder is None:
+                return 0
+            call = IconCall(IconMoment.THROW, [Icon.G], inning, fielder, runners_on=pa.runners.count(), throw_odds=(attempt.defense, attempt.target))
+            if Icon.G not in controller.choose_icons(team_pitching, call):
+                return 0
+            book.use(fielder, Icon.G)
+            pa.icons_used.append((fielder.id, fielder.name, Icon.G))
+            return GOLD_GLOVE_BONUS
+
+        def stolen_base(runner) -> bool:
+            player = next((p for p in team_hitting.batting_order if p.id == runner.id), None)
+            if player is None or book.left(player, Icon.SB) < 1 or not controller.called_steal_icon(team_hitting):
+                return False
+            book.use(player, Icon.SB)
+            return True
+
+        def result_icons(pa: PlateAppearance) -> None:
+            # THE OFFENSE FIRST (A V CAN BE CALLED AGAIN ON ITS OWN REROLL), THEN THE DEFENSE'S K.
+            while options := book.offense_result_options(pa.hitter, pa.swing.result):
+                call = IconCall(IconMoment.RESULT, options, inning, pa.hitter, runners_on=pa.runners.count(), result=pa.swing.result)
+                icon = next((i for i in controller.choose_icons(team_hitting, call) if i in options), None)
+                if icon is None:
+                    break
+                book.use(pa.hitter, icon)
+                pa.play_result_icon(pa.hitter, icon)
+                if icon != Icon.V:
+                    break
+            if options := book.defense_result_options(pa.pitcher, pa.swing.result):
+                call = IconCall(IconMoment.RESULT, options, inning, pa.pitcher, runners_on=pa.runners.count(), result=pa.swing.result)
+                if Icon.K in controller.choose_icons(team_pitching, call):
+                    book.use(pa.pitcher, Icon.K)
+                    pa.play_result_icon(pa.pitcher, Icon.K)
+
+        pa.throw_bonus = gold_glove
+        pa.steal_icon = stolen_base
+        pa.result_icons = result_icons
 
     @staticmethod
     def _set_defense(team, inning: Inning, controller: GameController, is_taking_field: bool) -> None:
@@ -373,6 +459,33 @@ class Game:
             return
         chosen = controller.fix_defense(team, inning, suggested, problems)
         team.set_defense(chosen if chosen is not None and not team.defense_problems(inning.inning, chosen) else suggested)
+
+    # ------------------------------------------------------------------
+    # WHERE THE GAME STANDS
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def score(team) -> int:
+        """`team`'s runs so far this game."""
+        return int(team.current_game_stats.totals.get(_RUNS_SCORED, 0))
+
+    @property
+    def batting_team(self):
+        """The club at bat in the current half-inning."""
+        return self.away_team if self.innings[-1].is_top else self.home_team
+
+    @property
+    def fielding_team(self):
+        """The club in the field in the current half-inning."""
+        return self.home_team if self.innings[-1].is_top else self.away_team
+
+    def next_pitch_steal_options(self) -> list:
+        """The runners who can steal on the next pitch (`PlateAppearance.steal_options`), as the
+        play loop will offer them. None while a 1B+ batter is about to take 2nd by himself."""
+        inning = self.innings[-1]
+        if PlateAppearance.single_plus_steal_due(self._single_plus_inning is inning, inning.runners):
+            return []
+        return PlateAppearance.steal_options(inning.runners, PlateAppearance.catcher_arm(self.fielding_team.catcher))
 
     def log_entry(self, plate_appearance: PlateAppearance, inning: Inning, outs: int, away_score: int, home_score: int) -> GameLogEntry:
         """One plate appearance's line in the game log, as it stands: `outs` and the scores are the
@@ -424,8 +537,7 @@ class Game:
         `context` dict is what the sim log persists - it has to stand on its own, since the full
         game log is usually not collected for the runs where this matters (season sims)."""
 
-        away_score = int(self.away_team.current_game_stats.totals.get(_RUNS_SCORED, 0))
-        home_score = int(self.home_team.current_game_stats.totals.get(_RUNS_SCORED, 0))
+        away_score, home_score = self.score(self.away_team), self.score(self.home_team)
         last_play = self.logs[-1].summary if self.logs else None
         reason = (
             "a half-inning never recorded its third out"
@@ -464,8 +576,8 @@ class Game:
 
         self.away_team.finalize_stats_post_game(game=self)
         self.home_team.finalize_stats_post_game(game=self)
-        self.home_team_final_score = self.home_team.current_game_stats.totals.get(_RUNS_SCORED, 0)
-        self.away_team_final_score = self.away_team.current_game_stats.totals.get(_RUNS_SCORED, 0)
+        self.home_team_final_score = self.score(self.home_team)
+        self.away_team_final_score = self.score(self.away_team)
         self._award_pitcher_decisions()
         self.home_starting_pitcher = self._starting_pitcher(self.home_team)
         self.away_starting_pitcher = self._starting_pitcher(self.away_team)
@@ -505,16 +617,11 @@ class Game:
     # PITCHER DECISIONS
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _pitcher_game_outs(team, pitcher: SimPitcher) -> int:
-        """Outs this pitcher recorded in this game, from his per-game statline."""
-        return int(round(team.stats.stats_for_id(pitcher.id).stat(StatCategory.IP) * 3))
-
     def _track_lead_changes(self, team_hitting, team_pitching, plate_appearance: PlateAppearance) -> None:
         """Walk this plate appearance's runs one at a time (called BEFORE they're added to the
         score) and record the go-ahead run if the hitting team took the lead, plus a blown save if
         the pitcher on the mound let a save-situation lead slip to a tie or worse."""
-        margin = int(team_hitting.current_game_stats.stat(StatCategory.RUNS_SCORED)) - int(team_pitching.current_game_stats.stat(StatCategory.RUNS_SCORED))
+        margin = self.score(team_hitting) - self.score(team_pitching)
         pitcher = team_pitching.current_pitcher()
         for run_index in range(int(plate_appearance.runs_scored)):
             margin += 1
@@ -699,7 +806,7 @@ class Game:
         pitching: list[BoxScorePitcher] = []
         for order_index, pitcher in enumerate(team._pitchers_used):
             s = team.stats.stats_for_id(pitcher.id)
-            outs = int(round(s.stat(StatCategory.IP) * 3))
+            outs = self._pitcher_game_outs(team, pitcher)
             pitching.append(BoxScorePitcher(
                 id=real_card_id(pitcher.id),
                 name=pitcher.name,
@@ -735,21 +842,25 @@ class Game:
         return max((i.inning for i in self.innings if i.is_played), default=1)
 
     def as_result(self) -> GameResult:
+        """The game as a result: final once it's over. A played game stopped mid-way (waiting on a
+        die) gets the score so far, both clubs and, when it collects them, box scores so far."""
         innings_played = self.innings_played if self.innings_played is not None else self._count_innings_played()
+        in_progress = not self.is_game_over
+        box_scores_so_far = in_progress and self._collect_box_score
         return GameResult(
             index=self.index,
             date=self.date,
             home_team=self.home_team_name,
             away_team=self.away_team_name,
-            home_score=int(self.home_team_final_score),
-            away_score=int(self.away_team_final_score),
+            home_score=self.score(self.home_team) if in_progress else int(self.home_team_final_score),
+            away_score=self.score(self.away_team) if in_progress else int(self.away_team_final_score),
             winner=self.winning_team.name if self.is_game_over else None,
             log=self.logs,
-            home_team_identity=self.home_team.identity if self.is_game_over else None,
-            away_team_identity=self.away_team.identity if self.is_game_over else None,
+            home_team_identity=self.home_team.identity,
+            away_team_identity=self.away_team.identity,
             linescore=self.linescore,
-            home_box_score=self.home_box_score,
-            away_box_score=self.away_box_score,
+            home_box_score=self._build_team_box_score(self.home_team) if box_scores_so_far else self.home_box_score,
+            away_box_score=self._build_team_box_score(self.away_team) if box_scores_so_far else self.away_box_score,
             home_starting_pitcher=self.home_starting_pitcher,
             away_starting_pitcher=self.away_starting_pitcher,
             innings_played=innings_played,

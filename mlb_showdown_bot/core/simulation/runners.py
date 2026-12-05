@@ -62,6 +62,9 @@ class Runners(BaseModel):
                             bases_to_add = int(1 in self.bases_occupied)
                         case 3:
                             bases_to_add = int(is_bases_loaded)
+                case Result.SAC:
+                    # A SACRIFICE MOVES EVERY RUNNER UP ONE. NEVER WITH A RUNNER ON 3RD.
+                    bases_to_add = 1
                 case _:
                     bases_to_add = result.bases
                 
@@ -88,6 +91,11 @@ class Runners(BaseModel):
     def count(self) -> int:
         return len(self.bases_occupied)
     
+    def snapshot(self) -> list[tuple[str, str, int]]:
+        """Who's on base right now, as (id, name, base) tuples: a copy that won't move when the
+        `Runner` objects do as a play resolves."""
+        return [(runner.id, runner.name, runner.base) for runner in self.runners]
+
     def runner_for_base(self, base) -> Runner:
         for runner in self.runners:
             if runner.base == base:

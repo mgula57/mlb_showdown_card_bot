@@ -2,7 +2,7 @@
  * @fileoverview Reading a live game's state for the screen: whose turn it is, who's at the plate and
  * on the mound right now, and what a player's pending moves are.
  */
-import { LINEUP_SLOTS, type DefenseAssignment, type LiveAction, type LiveDecision, type LiveGame, type LiveGameState, type LiveSeat, type LiveSide, type LiveSideState, type RollKind, type RunnerOption } from "../../../api/liveGame";
+import { LINEUP_SLOTS, type DefenseAssignment, type IconCode, type LiveAction, type LiveDecision, type LiveGame, type LiveGameState, type LiveSeat, type LiveSide, type LiveSideState, type RollKind, type RunnerOption } from "../../../api/liveGame";
 import type { SimTimelineLiveEdge } from "../../../domain/adapters/fromSim";
 import type { PlayerRef } from "../../../domain/game";
 import type { PendingRunnerThrow } from "../../games/SimRunnerRolls";
@@ -92,8 +92,12 @@ export function describeQueued(action: LiveAction, names: Record<string, string>
     const name = (id?: string | null) => (id && names[id]) || "Player";
     if (action.kind === "pinch_hit") return `${name(action.player_id)} pinch hits for ${name(action.for_player_id)}`;
     if (action.kind === "pitching_change") return `${name(action.player_id)} comes in to pitch`;
-    if (action.kind === "steal") return `${listNames((action.player_ids ?? []).map(name))} ${(action.player_ids ?? []).length > 1 ? "steal" : "steals"} on the pitch`;
+    if (action.kind === "steal") {
+        const ids = action.player_ids ?? [];
+        return `${listNames(ids.map(name))} ${ids.length > 1 ? "steal" : "steals"} on the pitch${action.icons?.includes("SB") ? ", with his SB icon" : ""}`;
+    }
     if (action.kind === "pinch_run") return `${name(action.player_id)} pinch runs for ${name(action.for_player_id)}`;
+    if (action.kind === "bunt") return "A sacrifice bunt on the next pitch";
     if (action.kind === "defense") {
         const changes = (action.defense ?? []).filter((a) => a.player_id !== a.for_player_id).map((a) => `${name(a.player_id)} in at ${a.position}`);
         return `Defensive change${changes.length ? `: ${changes.join(", ")}` : ""}, when you next take the field or change pitchers`;
@@ -145,7 +149,25 @@ export const blockedRunners = (options: RunnerOption[], picked: Set<string>): Ru
     options.filter((option) => picked.has(option.runner_id) && option.blocked_by && !picked.has(option.blocked_by));
 
 /** The Manager panel's tabs. */
-export type SubPickerMode = "pitcher" | "pinch" | "run" | "steal" | "defense";
+export type SubPickerMode = "pitcher" | "pinch" | "run" | "steal" | "defense" | "calls";
+
+/** What each icon does when it's called. */
+export const ICON_EFFECT: Record<IconCode, string> = {
+    "20": "+3 Control on this pitch",
+    RP: "+3 Control the rest of this inning",
+    G: "+10 on this throw",
+    SB: "steal without a throw",
+    V: "reroll the out",
+    HR: "make it a home run",
+    S: "make it a double",
+    K: "make it a strikeout",
+};
+
+/** "V ×2, HR" for a player's icons left. */
+export function iconsLeftLabel(icons: IconCode[]): string {
+    const counts = icons.reduce<Record<string, number>>((all, icon) => ({ ...all, [icon]: (all[icon] ?? 0) + 1 }), {});
+    return Object.entries(counts).map(([icon, count]) => (count > 1 ? `${icon} ×${count}` : icon)).join(", ");
+}
 
 /** Which move the Manager panel opens on: the one this club can make right now, a pitching change
  *  while it's in the field and a pinch hitter while it's at bat. */
@@ -160,17 +182,17 @@ export type LiveTurn = { label: string; isWaiting: boolean };
 /** Each roll or call as a turn: "Your throw", "Waiting on the Yankees to throw". */
 const TURN_VERB: Record<RollKind | LiveDecision, string> = {
     pitch: "pitch", swing: "swing", steal: "throw", advance: "throw", send: "send runners", throw_at: "pick a throw",
-    answer_change: "answer the pitching change", set_defense: "set its defense",
+    answer_change: "answer the pitching change", set_defense: "set its defense", icon: "decide on an icon",
 };
 
 /** Whose turn it is, for a call this player makes. */
 const DECISION_TURN_LABEL: Record<LiveDecision, string> = {
     send: "Send runners or hold them", throw_at: "Pick your throw",
-    answer_change: "Pinch hit, or let him hit", set_defense: "Set your defense",
+    answer_change: "Pinch hit, or let him hit", set_defense: "Set your defense", icon: "Use an icon?",
 };
 
 /** What the next-move button says for each call. */
-export const DECISION_BUTTON_LABEL: Record<LiveDecision, string> = { send: "Send", throw_at: "Throw", answer_change: "Answer", set_defense: "Defense" };
+export const DECISION_BUTTON_LABEL: Record<LiveDecision, string> = { send: "Send", throw_at: "Throw", answer_change: "Answer", set_defense: "Defense", icon: "Icon" };
 
 /** Calls about the lineup rather than the bases. */
 export const isLineupDecision = (decision?: LiveDecision | null): boolean => decision === "answer_change" || decision === "set_defense";

@@ -14,7 +14,9 @@ from .inning import Inning
 from .player import SimPitcher, SimPlayer
 
 if TYPE_CHECKING:
+    from ..shared.icon import Icon
     from .defense import DefenseAssignment
+    from .icons import IconCall
     from .team import SimTeam
 
 
@@ -71,6 +73,27 @@ class GameController:
         """`team` is taking the field without a legal defense (after a pinch hitter or runner): the
         lineup it fields instead, or None for the sim manager's `suggested` one."""
         return None
+
+    def choose_intentional_walk(self, team: 'SimTeam', hitter: SimPlayer, inning: Inning) -> bool:
+        """Whether `team` (in the field) walks `hitter` on purpose instead of pitching to him. The
+        sim's manager never does."""
+        return False
+
+    def choose_bunt(self, team: 'SimTeam', inning: Inning) -> bool:
+        """Whether `team` (at bat) lays down a sacrifice bunt instead of swinging. Asked once a
+        plate appearance, after the defense's walk call; the sim's manager never bunts."""
+        return False
+
+    def choose_icons(self, team: 'SimTeam', call: 'IconCall') -> list['Icon']:
+        """The icons `team` calls from `call.options`, in a game played with icons
+        (`icons.IconBook`). The sim's manager calls them by `IconPolicy`."""
+        from .icons import IconPolicy
+        return IconPolicy.choose(call)
+
+    def called_steal_icon(self, team: 'SimTeam') -> bool:
+        """Whether `team` called its runner's SB icon with the steal it just made (a free base,
+        no throw). The sim's manager never does."""
+        return False
 
     def before_roll(self, kind: RollKind, team: 'SimTeam', inning: Inning) -> None:
         """Called just before `team` rolls `kind`. A played game stops here until that player rolls."""

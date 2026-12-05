@@ -289,7 +289,8 @@ export default function GameStage({
     const dice: { pitch?: BoardDie; swing?: BoardDie } = isHandThrown
         ? { pitch: handDie('pitch', pitchHandToss, handInputs.pitch.value), swing: handDie('swing', swingHandToss, handInputs.swing.value) }
         : simRoll && pendingPlay ? {
-            pitch: { key: `${pendingPlay.id}|pitch`, value: simRoll.pitchRoll, isTumbling: pitchSimToss.isTumbling, speed },
+            // A sacrifice bunt has no pitch die.
+            pitch: simRoll.pitchRoll == null ? undefined : { key: `${pendingPlay.id}|pitch`, value: simRoll.pitchRoll, isTumbling: pitchSimToss.isTumbling, speed },
             swing: { key: `${pendingPlay.id}|swing`, value: simRoll.swingRoll, isTumbling: swingSimToss.isTumbling, speed },
         } : {};
 
