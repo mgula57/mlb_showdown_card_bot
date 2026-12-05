@@ -322,10 +322,8 @@ class _CreateRequest(_SeatRequest):
     my_side: LiveSide = LiveSide.AWAY
     opponent: _OpponentRequest = _OpponentRequest()
     idle_autopilot_minutes: Optional[int] = None
-    # THE GAME'S RULES (`core/simulation/rules.py`), OVER THE TABLETOP'S. `icons` IS THE OLDER WAY
-    # TO ASK FOR ICONS, STILL ACCEPTED; `rules.icons` WINS WHEN BOTH ARE SENT.
+    # THE GAME'S RULES (`core/simulation/rules.py`), OVER THE TABLETOP'S.
     rules: Optional[dict] = None
-    icons: bool = False
     showdown_set: str = _DEFAULT_SHOWDOWN_SET
 
 
@@ -345,7 +343,7 @@ def create_live_game():
             return jsonify({'error': 'Pick a team for the other side.'}), 400
 
         mine, theirs = body.my_side, body.my_side.other
-        rules = GameRules.from_request({'icons': body.icons, **(body.rules or {})})
+        rules = GameRules.from_request(body.rules)
         settings = LiveMatchSettings(idle_autopilot_minutes=body.idle_autopilot_minutes, rules=rules).model_dump(mode='json')
         with PostgresDB() as db:
             if opponent.controller == 'invite':

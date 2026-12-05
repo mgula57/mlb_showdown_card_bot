@@ -58,7 +58,7 @@ from enum import Enum
 from random import Random
 from typing import Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..shared.player_position import PositionSlot
@@ -163,17 +163,6 @@ class LiveMatchSettings(BaseModel):
     # EVERY ROLL WAITS FOR A PLAYER, A SIDE ON AUTOPILOT'S TOO (ANY SEATED PLAYER ROLLS FOR IT). OFF
     # FOR GAMES STORED BEFORE IT, WHOSE ACTIONS HAVE NO ROLLS FOR THOSE SIDES.
     every_roll_by_hand: bool = False
-
-    @model_validator(mode='before')
-    @classmethod
-    def _rules_from_legacy_fields(cls, data):
-        """A game stored before `rules` kept its icons choice at the top level."""
-        if isinstance(data, dict) and 'icons' in data:
-            data = dict(data)
-            icons = bool(data.pop('icons'))
-            if 'rules' not in data:
-                data['rules'] = GameRules.tabletop(icons=icons)
-        return data
 
 
 class RunnerOption(BaseModel):

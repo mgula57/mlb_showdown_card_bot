@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..card.team_builder.team import Team as BuilderTeam, TeamRosterSlot
@@ -61,8 +61,8 @@ class FaceoffGameResult(BaseModel):
 class FaceoffResult(BaseModel):
     best_of: int
     seed: int
-    # WHAT EVERY GAME WAS PLAYED UNDER. A FACEOFF STORED BEFORE RULES WERE KEPT PLAYED THE TABLETOP'S.
-    rules: GameRules = Field(default_factory=GameRules.tabletop)
+    # WHAT EVERY GAME WAS PLAYED UNDER.
+    rules: GameRules
     challenger: FaceoffTeamSnapshot
     opponent: FaceoffTeamSnapshot
     challenger_wins: int = 0
