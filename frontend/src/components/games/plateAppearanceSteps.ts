@@ -27,6 +27,8 @@ export type PlateAppearanceStep = {
     advantage?: AdvantageSide;
     pitchRoll?: number;
     swingResult?: string;
+    /** The face the swing landed on, once its result is read. */
+    swingRoll?: number;
 };
 
 const THROW_LABELS: Record<RunnerRoll["kind"], string> = { steal: "Steal", advance: "Extra Base", double_play: "Double Play" };
@@ -44,7 +46,7 @@ export function plateAppearanceSteps({ throws, pendingThrow, pitch, swing }: {
     /** A live game's throw still to roll. */
     pendingThrow?: PendingRunnerThrow;
     pitch: { roll?: number; advantage?: AdvantageSide };
-    swing: { result?: string };
+    swing: { result?: string; roll?: number };
 }): PlateAppearanceStep[] {
     const thrown = (kind: RunnerRoll["kind"]) => throws
         .filter((roll) => roll.kind === kind)
@@ -59,7 +61,7 @@ export function plateAppearanceSteps({ throws, pendingThrow, pitch, swing }: {
         ...thrown("steal"),
         ...pending("steal"),
         { key: "pitch", kind: "pitch" as const, label: "Pitch", advantage: pitch.advantage, pitchRoll: pitch.advantage ? pitch.roll : undefined, isDone: pitch.advantage != null },
-        { key: "swing", kind: "swing" as const, label: "Swing", swingResult: swing.result, isDone: swing.result != null },
+        { key: "swing", kind: "swing" as const, label: "Swing", swingResult: swing.result, swingRoll: swing.result != null ? swing.roll : undefined, isDone: swing.result != null },
         ...thrown("double_play"),
         ...thrown("advance"),
         ...pending("advance"),

@@ -425,8 +425,12 @@ function useRunnerMovement(
     return merged;
 }
 
+/** Where a play's result pops: just above the batter, on the line from the mound to the plate, so
+ *  it lands where the swing die did and the runners leave from under it. */
+const PLATE_FLASH_SPOT = lerpSpot(DEFENSE_SPOTS.pitcher, HOME, 0.55);
+
 const FLASH_SHELL = `
-    absolute left-1/2 top-[6%] z-30 -translate-x-1/2
+    absolute left-1/2 z-30 -translate-x-1/2
     pointer-events-none select-none whitespace-nowrap max-w-[calc(100%-1rem)]
     rounded-control border font-display uppercase shadow-overlay
     transition-[opacity,transform] duration-300 ease-out
@@ -451,7 +455,7 @@ function HalfInningFlash({ brk, phase, visible }: {
             key={`brk-${brk.toInning}-${brk.toIsTop}`}
             aria-hidden={!visible}
             className={`
-                ${FLASH_SHELL}
+                ${FLASH_SHELL} top-[6%]
                 flex items-center gap-2 px-4 py-1.5 text-sm
                 bg-(--background-secondary)/95 border-(--divider) text-(--primary)
                 ${visible ? "opacity-100 translate-y-0 result-pop" : "opacity-0 -translate-y-2"}
@@ -506,9 +510,13 @@ function ResultFlash({ play, phase, transition }: { play: PlayEntry | undefined;
         <div
             key={key}
             aria-hidden={!visible}
+            // A play's result pops at the plate, where its die landed; a runner-only beat (its die on
+            // the mound) keeps the top of the field.
+            style={play ? { top: `${PLATE_FLASH_SPOT[1]}%` } : undefined}
             className={`
                 ${FLASH_SHELL}
-                ${visible ? "opacity-100 translate-y-0 result-pop" : "opacity-0 -translate-y-2"}
+                ${play ? "-translate-y-1/2" : `top-[6%] ${visible ? "translate-y-0" : "-translate-y-2"}`}
+                ${visible ? "opacity-100 result-pop" : "opacity-0"}
                 ${isBig
                     ? "bg-(--live) border-(--live) text-white text-base px-5 py-2"
                     : `bg-(--background-secondary)/95 text-(--primary) text-xs px-3.5 py-1.5 ${negativeBeat ? "border-(--live)" : "border-(--divider)"}`}

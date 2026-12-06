@@ -79,7 +79,8 @@ const chartResultsFor = (event: string): string[] | undefined => {
 
 /** Roll (1-20) -> chart result. Prefers the explicit `results` map; falls back to parsing
  *  `ranges` ({ "SO": "1-2", "HR": "19+", "3B": "-" }) for cards serialized without it. */
-const chartSlots = (chart: ShowdownBotCardChart): Map<number, string> => {
+/** Each die face (1-20) on `chart` and the result it lands on. */
+export const chartSlots = (chart: ShowdownBotCardChart): Map<number, string> => {
     const slots = new Map<number, string>();
     if (chart.results && Object.keys(chart.results).length > 0) {
         for (const [roll, result] of Object.entries(chart.results)) {

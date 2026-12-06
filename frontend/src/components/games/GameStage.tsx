@@ -246,6 +246,7 @@ export default function GameStage({
     const isSimPitchDecided = useHasHeld(simPitchKey, (FIELD_TOSS_MS + PITCH_READ_BEAT_MS) / playbackState.effectiveSpeed);
     const advantage = isResultRevealed || isSimPitchDecided ? advantageSideOf(playbackState.pendingPlay) : playbackState.phase === "idle" ? heldAdvantage : undefined;
     const swingResult = isResultRevealed ? playbackState.pendingPlay?.roll?.swingResult : swungPlay?.roll?.swingResult;
+    const swingRoll = isResultRevealed ? playbackState.pendingPlay?.roll?.swingRoll : swungPlay?.roll?.swingRoll;
     /* The face the pitch die landed on: the play's own while its result shows, or a live game's
        pitch held for the swing once its winner has been revealed. */
     const pitchRoll = isResultRevealed || isSimPitchDecided ? playbackState.pendingPlay?.roll?.pitchRoll : heldAdvantage ? heldPitch?.roll : swungPlay?.roll?.pitchRoll;
@@ -286,7 +287,7 @@ export default function GameStage({
         throws: paThrows.key === matchupKey ? paThrows.rolls : [],
         pendingThrow: rollPrompt?.throw,
         pitch: { roll: matchupPitchRoll, advantage: matchupAdvantage },
-        swing: { result: swingResult },
+        swing: { result: swingResult, roll: swingRoll },
     });
     const rollFocus: Partial<Record<AdvantageSide, MatchupRollFocus>> = isPitchRolling
         ? { pitcher: 'command', hitter: 'command' }
