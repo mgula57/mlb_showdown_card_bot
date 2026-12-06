@@ -297,6 +297,11 @@ export default function GameStage({
        field's `HandDie` is handed these), or a sim's tosses (the same clock its `RollDie` runs on). */
     const pendingPlay = playbackState.pendingPlay;
     const fieldPrompt = showRecap || !rollPrompt ? undefined : { ...rollPrompt, heldPitchThrowKey: heldPitchKey };
+    /* Whoever the board waits on to roll bobs on the field while nothing is moving: the batter for
+       the swing, the pitcher for the pitch or a throw on a runner (its die sits on the mound). It
+       stops the moment a roll is on its way, and waits out a held pitch still being read. */
+    const isWaitingOnRoll = !!fieldPrompt && !fieldPrompt.isBusy && !pendingPlay && playbackState.phase === 'idle' && (heldPitchKey == null || isHeldPitchRead);
+    const rollerUp = isWaitingOnRoll ? (fieldPrompt.kind === 'swing' ? 'batter' : 'pitcher') : undefined;
     const handInputs = handTossInputs(fieldPrompt, pendingPlay);
     const pitchHandToss = useHandToss(handInputs.pitch);
     const swingHandToss = useHandToss(handInputs.swing);
@@ -365,6 +370,7 @@ export default function GameStage({
                 isDimmed={isFieldDimmed}
                 playbackSpeed={playbackState.effectiveSpeed}
                 rollPrompt={fieldPrompt}
+                rollerUp={rollerUp}
                 isHandThrown={isHandThrown}
                 handTosses={{ pitch: pitchHandToss, swing: swingHandToss }}
                 onPlayClick={isSim && playbackState.cursor === 0 && !simPlayStarted ? () => {

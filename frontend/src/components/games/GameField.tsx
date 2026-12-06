@@ -92,6 +92,8 @@ type GameFieldProps = {
      *  over the mound for a throw on a runner. The pitch already rolled stays face-up (`heldPitch`);
      *  a runner stealing goes on the pitch, so its die is thrown once the steal is settled. */
     rollPrompt?: RollPrompt;
+    /** Who the board waits on to roll, bobbing in place until the roll is on its way (`GameStage`). */
+    rollerUp?: "pitcher" | "batter";
     /** A game people play, where each die is thrown on its own (`HandDie`): only the roll being
      *  waited on is thrown, and a play's pitch die holds the face already shown through the swing. */
     isHandThrown?: boolean;
@@ -662,6 +664,12 @@ const CORNER_OUTSET = "calc(-1 * var(--field-corner-reach, 0px))";
 const CORNER_RIGHT_STYLE = { bottom: CORNER_BOTTOM, right: CORNER_OUTSET };
 const CORNER_LEFT_STYLE = { bottom: CORNER_BOTTOM, left: CORNER_OUTSET };
 
+/** A marker's own layer for the waiting-to-roll bob (`.field-roller-up`), inside the wrapper that
+ *  places and scales it, so the bob never fights those transforms. */
+function RollerUp({ isUp, children }: { isUp: boolean; children: ReactNode }) {
+    return <div className={isUp ? "field-roller-up" : undefined}>{children}</div>;
+}
+
 /** A hand-thrown die at its dock: on the host's throw when it keeps one, else on its own. */
 function HandDieAt({ label, input, toss, onRoll }: { label: string; input: HandTossInput; toss?: HandToss; onRoll?: () => void }) {
     return toss
@@ -669,7 +677,7 @@ function HandDieAt({ label, input, toss, onRoll }: { label: string; input: HandT
         : <HandDie label={label} {...input} onRoll={onRoll} />;
 }
 
-export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
+export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, rollerUp, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
     const situation = game.situation;
     // A prompt only stands in while nothing is animating; once a play resolves the toss takes over.
     const prompt = pendingPlay ? undefined : rollPrompt;
@@ -763,6 +771,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                 >
                                     {isBattery ? (
                                         <>
+                                            <RollerUp isUp={rollerUp === "pitcher"}>
                                             <FieldMarker
                                                 player={player}
                                                 role="P"
@@ -777,6 +786,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                                 hasAdvantage={advantage === "pitcher"}
                                                 grounded
                                             />
+                                            </RollerUp>
                                             <DieDock>{pitchDie}</DieDock>
                                         </>
                                     ) : (
@@ -799,6 +809,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                     {/* Pitcher without an alignment (sim, or a defense the feed hasn't set yet). */}
                     {!defense && situation?.pitcher && (
                         <div className={`absolute -translate-x-1/2 -translate-y-1/2 ${plopClass}`} style={{ ...atPercent(DEFENSE_SPOTS.pitcher), zIndex: FIELD_Z.battery }}>
+                            <RollerUp isUp={rollerUp === "pitcher"}>
                             <FieldMarker
                                 player={situation.pitcher}
                                 role="P"
@@ -811,6 +822,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                 hasAdvantage={advantage === "pitcher"}
                                 grounded
                             />
+                            </RollerUp>
                             <DieDock>{pitchDie}</DieDock>
                         </div>
                     )}
@@ -893,17 +905,19 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                     ${occ.presence === "leaving" ? "" : plopClass}
                                 `}
                             >
-                                <FieldMarker
-                                    player={occ.player}
-                                    role="H"
-                                    cardMap={cardMap}
-                                    onCardSelect={onCardSelect}
-                                    isLoadingCards={isLoadingCards}
-                                    tone="offense"
-                                    detailStat1Category="hr"
-                                    hasAdvantage={advantage === "hitter" && isAdvantageBatter}
-                                    grounded
-                                />
+                                <RollerUp isUp={rollerUp === "batter" && occ.spot === "plate" && occ.presence === "present"}>
+                                    <FieldMarker
+                                        player={occ.player}
+                                        role="H"
+                                        cardMap={cardMap}
+                                        onCardSelect={onCardSelect}
+                                        isLoadingCards={isLoadingCards}
+                                        tone="offense"
+                                        detailStat1Category="hr"
+                                        hasAdvantage={advantage === "hitter" && isAdvantageBatter}
+                                        grounded
+                                    />
+                                </RollerUp>
                             </div>
                         );
                     })}

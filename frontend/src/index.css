@@ -677,6 +677,18 @@
     65%  { transform: translateY(-6%) scale(0.96, 1.05); }
     100% { opacity: 1; transform: translateY(0) scale(1); }
 }
+/* The player a live game waits on to roll (`RollerUp` in GameField): a small hop in place until
+   the roll is on its way. Only the movement carries the weight, never a change of shape: it rises
+   fast and slows at the top, falls back under gravity, then takes a tiny rebound before it rests.
+   Its own layer, so it never fights the marker's placement or the card's advantage animations. */
+.field-roller-up { animation: field-roller-up 1.6s infinite; }
+@keyframes field-roller-up {
+    0%   { transform: translateY(0);     animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1); }
+    20%  { transform: translateY(-6px);  animation-timing-function: cubic-bezier(0.55, 0, 0.85, 0.4); }
+    36%  { transform: translateY(0);     animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1); }
+    42%  { transform: translateY(-1px);  animation-timing-function: cubic-bezier(0.55, 0, 0.85, 0.4); }
+    48%, 100% { transform: translateY(0); }
+}
 @keyframes field-plop-dust {
     0%, 40% { opacity: 0;   transform: scale(0.4); }
     50%     { opacity: 0.9; transform: scale(0.7); }
@@ -793,7 +805,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .field-plop, .field-plop::after,
+    .field-plop, .field-plop::after, .field-roller-up,
     .card-advantage, .card-advantage::after, .card-advantage-glow, .advantage-badge-pop,
     .chart-cell-landed, .chart-cell-landed > *, .chart-image-cell-landed { animation: none; }
 }
