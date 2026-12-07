@@ -25,7 +25,15 @@ class ProfanityFilter:
     # Players whose name includes a word that's also a slur. Allowed only as the full name, so the
     # slur on its own is still caught. Matched without accents (Kiké Hernández)
     _ALLOWED_NAMES = ('kike hernandez', 'guido grilli', 'whitey ford', 'whitey herzog')
-    _ALLOWED_NAMES_PATTERN = re.compile(r'\b(?:' + '|'.join(re.escape(n) for n in _ALLOWED_NAMES) + r')\b', re.IGNORECASE)
+
+    # The Negro Leagues (and the Negro National / American Leagues by name), allowed only as the
+    # league's name so the word on its own is still caught. Mirrored in frontend/src/domain/profanity.ts
+    _ALLOWED_LEAGUE_PATTERN = r'negro\s+(?:national\s+|american\s+)?leagues?'
+
+    _ALLOWED_PHRASES_PATTERN = re.compile(
+        r'\b(?:' + '|'.join([*(re.escape(n) for n in _ALLOWED_NAMES), _ALLOWED_LEAGUE_PATTERN]) + r')\b',
+        re.IGNORECASE,
+    )
 
     _loaded = False
 
@@ -40,4 +48,4 @@ class ProfanityFilter:
         if not text:
             return False
         cls._ensure_loaded()
-        return profanity.contains_profanity(cls._ALLOWED_NAMES_PATTERN.sub(' ', unidecode(text)))
+        return profanity.contains_profanity(cls._ALLOWED_PHRASES_PATTERN.sub(' ', unidecode(text)))
