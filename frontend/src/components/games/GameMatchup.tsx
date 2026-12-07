@@ -122,7 +122,8 @@ export type MatchupRollFocus = Exclude<CardImageFocus, "card">;
 /** The copies of a roll's die a matchup card carries while it plays out: the pitch laid over the
  *  card as the sum against On-Base, or the swing on the chart it's rolled on. */
 export type MatchupRollDice = {
-    pitch?: { die: BoardDie; control?: number; onbase?: number; advantage?: AdvantageSide };
+    /** The pitch over this card's command, read from this card's side (`perspective`). */
+    pitch?: { die: BoardDie; control?: number; onbase?: number; advantage?: AdvantageSide; perspective?: AdvantageSide };
     chart?: BoardDie;
 };
 
@@ -199,9 +200,13 @@ type MatchupSideProps = {
     rollDice?: MatchupRollDice;
     /** Frames the card in its club's color, named on the frame. Left out, the card is unframed. */
     teamFrame?: MatchupTeamFrame;
+    /** This card has been brought to the middle of the board as the side that won the advantage
+     *  (`GameBoard`'s `spotlight`): its label strip says so, in the advantage color, naming the
+     *  chart the swing is rolled on. Which side it is. */
+    spotlitAs?: AdvantageSide;
 };
 
-export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, hasAdvantage, isAdvantageSettled, chartHighlight, accessory, rollFocus, rollDice, teamFrame }: MatchupSideProps) {
+export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, hasAdvantage, isAdvantageSettled, chartHighlight, accessory, rollFocus, rollDice, teamFrame, spotlitAs }: MatchupSideProps) {
     const { label, player, cardKey, response, summary, advantagePct } = side;
     // A host showing card images answers for each card; anything else (or a failed render) is a CardItem.
     const imageFor = useContext(MatchupCardImagesContext);
@@ -218,6 +223,12 @@ export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, has
     return (
         // A frame's plate rides up over the gap above the card, so it gets more room
         <div className={`w-full min-w-0 ${teamFrame ? "space-y-3" : "space-y-1"}`}>
+            {spotlitAs ? (
+                <div className="flex items-center justify-between gap-1.5 rounded-card border border-(--advantage) bg-(--advantage) px-2 py-0.5 text-black">
+                    <span className={CAPS_LABEL_CLASS}>{spotlitAs === "pitcher" ? "Pitcher's" : "Hitter's"} advantage</span>
+                    <span className="truncate text-[11px] font-semibold">Swing on this chart</span>
+                </div>
+            ) : (
             <div className={`${BOARD_PANEL_CLASS} flex items-center justify-between gap-1.5 px-2 py-0.5`}>
                 <div className="flex min-w-0 items-center gap-2">
                     <span className={`${CAPS_LABEL_CLASS} text-(--text-primary)`}>{label}</span>
@@ -230,6 +241,7 @@ export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, has
                     </div>
                 )}
             </div>
+            )}
 
             {accessory}
 
@@ -320,7 +332,8 @@ export default function GameMatchup({ game, cardMap, isLoadingCards, onCardSelec
                     // gap), sized as a container so the face-off sizes off the cards' width
                     <div className="@container pointer-events-none relative z-20 -my-1 h-0">
                         <div className="absolute left-1/2 top-0 w-max -translate-x-1/2 -translate-y-1/2">
-                            <PitchCompare {...sharedPitch} />
+                            {/* Between both cards, so read from neither: it names the winner */}
+                            <PitchCompare {...sharedPitch} perspective={undefined} />
                         </div>
                     </div>
                 )}

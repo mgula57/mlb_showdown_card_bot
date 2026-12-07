@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PlayEntry } from "../../domain/play";
+import { advantageSideOf, type PlayEntry } from "../../domain/play";
 import type { LiveSituation } from "../../domain/game";
 import { resolveCardKey } from "../../domain/players";
 import { ordinal } from "../../functions/formatters";
 import { CardItemCompactFromCard } from "../cards/CardItemCompact";
+import AdvantageBadge from "../cards/card_elements/AdvantageBadge";
 import type { ShowdownBotCardAPIResponse } from "../../api/showdownBotCard";
 import { headingClass } from "../shared/headingStyles";
 import { choiceClass } from "../shared/choiceStyles";
@@ -37,16 +38,20 @@ const inningLabel = (inning: number, isTop: boolean): string => `${isTop ? "Top"
 /** A single player's mini-card in a play row, capped to a fixed width (CardItemCompact fills
  * whatever width it's given, so the cap has to live on this wrapper, not on the card itself). */
 function MiniCard({
-    cardResponse, fallbackName, onCardSelect, isLoadingCards,
+    cardResponse, fallbackName, onCardSelect, isLoadingCards, hasAdvantage = false,
 }: {
     cardResponse?: ShowdownBotCardAPIResponse;
     fallbackName: string;
     onCardSelect?: (card: ShowdownBotCardAPIResponse) => void;
     isLoadingCards?: boolean;
+    /** This card's side won the play's advantage roll: ringed in the advantage color with the ADV
+     *  tag (still, as a log of many plays). */
+    hasAdvantage?: boolean;
 }) {
     const card = cardResponse?.card;
     return (
-        <div className="min-w-24">
+        <div className={`relative min-w-24 rounded-trading-card ${hasAdvantage ? "mb-1.5 ring-2 ring-(--advantage)" : ""}`}>
+            {hasAdvantage && <AdvantageBadge isStatic />}
             {card ? (
                 <CardItemCompactFromCard card={card} hideDetails onClick={cardResponse ? () => onCardSelect?.(cardResponse) : undefined} />
             ) : isLoadingCards ? (
@@ -177,6 +182,8 @@ export default function PlayByPlayLog({ plays, cardMap, onCardSelect, isLoadingC
                     const showTakeover = previous?.source === 'SIM' && play.source === 'MLB';
                     const batterCardResponse = cardMap[resolveCardKey(play.batterId, 'H') ?? ''];
                     const pitcherCardResponse = cardMap[resolveCardKey(play.pitcherId, 'P') ?? ''];
+                    // Who won the pitch roll (sim plays), marked on the cards
+                    const advantageSide = advantageSideOf(play);
 
                     return (
                         <div key={play.id}>
@@ -194,8 +201,8 @@ export default function PlayByPlayLog({ plays, cardMap, onCardSelect, isLoadingC
                             )}
                             <div className="flex items-start gap-3 p-3 rounded-card bg-primary border border-(--divider)/50">
                                 <div className="grid grid-cols-1 @[500px]:grid-cols-2 gap-1 min-w-24 @[300px]:min-w-32">
-                                    <MiniCard cardResponse={pitcherCardResponse} fallbackName={play.pitcherName} onCardSelect={onCardSelect} isLoadingCards={isLoadingCards} />
-                                    <MiniCard cardResponse={batterCardResponse} fallbackName={play.batterName} onCardSelect={onCardSelect} isLoadingCards={isLoadingCards} />
+                                    <MiniCard cardResponse={pitcherCardResponse} fallbackName={play.pitcherName} onCardSelect={onCardSelect} isLoadingCards={isLoadingCards} hasAdvantage={advantageSide === 'pitcher'} />
+                                    <MiniCard cardResponse={batterCardResponse} fallbackName={play.batterName} onCardSelect={onCardSelect} isLoadingCards={isLoadingCards} hasAdvantage={advantageSide === 'hitter'} />
                                 </div>
                                 <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex flex-wrap items-center gap-1.5">

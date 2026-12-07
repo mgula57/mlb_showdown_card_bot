@@ -9,9 +9,9 @@
  * rather than on a card in a corner.
  * Then who bats next. Defense is navy and offense red, as on the strategy cards.
  *
- * While a roll is in the air its meter's marker runs along it and stops where the die lands (the
- * swing's on the result it decides), and the step's header carries a copy of the die
- * (`RollMirrors`), so the roll can be watched here without looking away to the field.
+ * While the pitch is in the air its meter's marker runs along it and stops where the die lands, and
+ * the step's header carries a copy of the die (`RollMirrors`). The swing is watched on the field,
+ * on the strip beside the batter, so its step here only takes the result once the play settles.
  */
 import type { ReactNode } from "react";
 
@@ -19,26 +19,20 @@ import type { ShowdownBotCardAPIResponse, ShowdownBotCardChart } from "../../api
 import type { GameView } from "../../domain/game";
 import { DIE_FACES, hitterAdvantageFaces, matchupOutcomeOdds, OUT_RESULTS, pitcherAdvantagePct, type OutcomeOdds } from "../../domain/matchupOdds";
 import type { AdvantageSide } from "../../domain/play";
-import { chartSlots } from "../../domain/syntheticRolls";
 import { useSweptFace } from "../../hooks/useScrambledFace";
 import { CAPS_LABEL_CLASS } from "../shared/fieldStyles";
 import { Plate, type PlateVariant } from "../shared/Plate";
 import { isDieShown, restingDie, type BoardDie } from "./boardDie";
 import { BOARD_PANEL_CLASS } from "./boardStyles";
+import ChartFaceStrip from "./ChartFaceStrip";
+import { chartFaceRuns, faceRange, HITTER_FILL, MARKER_CLASS, PITCHER_FILL, RESULT_SHADES } from "./chartFaces";
 import { UpNext } from "./GameMatchup";
 import type { PlateAppearanceStep, PlateAppearanceStepState } from "./plateAppearanceSteps";
 import type { MatchupSideData } from "./resolveMatchup";
 import { MiniDie } from "./RollMirrors";
 
-const PITCHER_FILL = "bg-(--showdown-blue-fill)";
-const HITTER_FILL = "bg-(--showdown-red-fill)";
-
 /** Faces 20 down to 1, so the pitcher's (the high ones) sit on his card's side. */
 const FACES_HIGH_TO_LOW = Array.from({ length: DIE_FACES }, (_, i) => DIE_FACES - i);
-
-const faceRange = (low: number, high: number) => (low > high ? "none" : low === high ? `${low}` : `${low}-${high}`);
-
-const MARKER_CLASS = "outline-2 outline-(--text-primary) -outline-offset-2";
 
 function PitchMeter({ control, onbase, advantage, pitchRoll, die }: {
     control: number;
@@ -82,13 +76,6 @@ function PitchMeter({ control, onbase, advantage, pitchRoll, die }: {
     );
 }
 
-/** Each result its own share: the outs in blue, fading toward the middle, and the on-base
- *  results in red, shaded up from a walk to a home run. */
-const RESULT_SHADES: Record<string, string> = {
-    PU: "", SO: "opacity-85", GB: "opacity-70", FB: "opacity-55",
-    BB: "opacity-45", "1B": "opacity-60", "1B+": "opacity-70", "2B": "opacity-80", "3B": "opacity-90", HR: "",
-};
-
 function OutcomeBar({ odds, swingResult, die }: {
     odds: OutcomeOdds[];
     swingResult?: string;
@@ -126,56 +113,25 @@ function OutcomeBar({ odds, swingResult, die }: {
     );
 }
 
-/** Faces 1 up to 20, the order a chart reads. */
-const FACES_LOW_TO_HIGH = Array.from({ length: DIE_FACES }, (_, i) => i + 1);
-
-/** The chart the swing is rolled on, once the pitch has decided whose: its twenty faces in chart
- *  order, each shaded by the result it lands on, so the swing is read right under the plate rather
- *  than on a card in a corner. The marker runs along the faces while the die is in the air and
- *  stops on the face it lands on; once the result is read, the rest of the chart falls back. */
-function SwingChartMeter({ chart, owner, swingResult, swingRoll, die }: {
+/** The chart the swing is rolled on, once the pitch has decided whose (`ChartFaceStrip`), with
+ *  each result's faces under it. The swing is watched on the field's copy, beside the batter; this
+ *  one is its record, so it takes the result only once the play has settled. */
+function SwingChartMeter({ chart, owner, swingResult, swingRoll }: {
     chart: ShowdownBotCardChart;
     /** Whose chart it is: the side that won the pitch. */
     owner: { side: AdvantageSide; name?: string };
     swingResult?: string;
     swingRoll?: number;
-    die?: BoardDie;
 }) {
-    const slots = chartSlots(chart);
-    const sweptFace = useSweptFace(!!die?.isTumbling, die?.speed);
-    const markedFace = die?.isTumbling ? sweptFace : isDieShown(die) ? Math.min(die.value, DIE_FACES) : swingRoll;
     const landed = swingResult?.toUpperCase();
-    const resultAt = (face: number) => slots.get(face)?.toUpperCase();
-    // Each result's run of faces, in chart order, for the legend under the strip.
-    const runs = FACES_LOW_TO_HIGH.reduce<{ key: string; low: number; high: number }[]>((acc, face) => {
-        const key = resultAt(face);
-        if (!key) return acc;
-        const last = acc[acc.length - 1];
-        if (last?.key === key && last.high === face - 1) last.high = face;
-        else acc.push({ key, low: face, high: face });
-        return acc;
-    }, []);
-
     return (
         <div className="space-y-1">
             <div className="truncate text-[11px] text-(--text-tertiary)">
                 On <span className="font-semibold text-(--text-primary)">{owner.name ?? (owner.side === "pitcher" ? "the pitcher" : "the hitter")}</span>'s chart
             </div>
-            <div className="flex h-3 gap-px overflow-hidden rounded-plate">
-                {FACES_LOW_TO_HIGH.map((face) => {
-                    const key = resultAt(face) ?? "";
-                    const isOut = OUT_RESULTS.has(key);
-                    return (
-                        <div
-                            key={face}
-                            title={`${face}: ${key}`}
-                            className={`flex-1 transition-opacity duration-300 ${isOut ? PITCHER_FILL : HITTER_FILL} ${landed != null && landed !== key ? "opacity-20" : RESULT_SHADES[key] ?? ""} ${face === markedFace ? MARKER_CLASS : ""}`}
-                        />
-                    );
-                })}
-            </div>
+            <ChartFaceStrip chart={chart} roll={swingRoll} result={swingResult} />
             <div className="flex flex-wrap gap-x-2 text-[10px] tabular-nums">
-                {runs.map((run) => (
+                {chartFaceRuns(chart).map((run) => (
                     <span key={`${run.key}-${run.low}`} className={landed === run.key ? "font-semibold text-(--text-primary)" : "text-(--text-tertiary)"}>
                         {run.key} {faceRange(run.low, run.high)}
                     </span>
@@ -265,7 +221,7 @@ export default function MatchupCenterPanel({ matchup, game, cardMap, isLoadingCa
                         <StepRow key={step.key} number={i + 1} step={step} die={stepDie(step, dice)}>
                             {step.kind === "pitch" && <PitchMeter control={pitcherChart.command} onbase={hitterChart.command} advantage={advantage} pitchRoll={pitchRoll} die={dice?.pitch} />}
                             {step.kind === "swing" && (swingChart && advantage ? (
-                                <SwingChartMeter chart={swingChart} owner={{ side: advantage, name: matchup[advantage].player?.name }} swingResult={swingResult} swingRoll={step.swingRoll} die={dice?.swing} />
+                                <SwingChartMeter chart={swingChart} owner={{ side: advantage, name: matchup[advantage].player?.name }} swingResult={swingResult} swingRoll={step.swingRoll} />
                             ) : (
                                 <OutcomeBar odds={odds} swingResult={swingResult} die={dice?.swing} />
                             ))}

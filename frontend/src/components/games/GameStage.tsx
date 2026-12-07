@@ -28,7 +28,7 @@ import { Modal } from "../shared/Modal";
 import { ResizeHandle } from "../shared/ResizeHandle";
 import { Tabs as TabButtons, type TabItem } from "../shared/Tabs";
 import { buttonVariantClass } from "../shared/buttonStyles";
-import GameBoard, { NARROW_FIELD_ZOOM } from "./GameBoard";
+import GameBoard, { NARROW_FIELD_ZOOM, type BoardSpotlight } from "./GameBoard";
 import { LineupUpContext } from "./lineupUpContext";
 import { lineupUp, withLineupDefense } from "../../domain/lineup";
 import ScoreboardIsland, { type TeamAnnouncement, type TeamStatus } from "./ScoreboardIsland";
@@ -262,13 +262,23 @@ export default function GameStage({
     const matchupAdvantage = advantage ?? settledHere?.side ?? advantageSideOf(swungPlay);
     const matchupPitchRoll = pitchRoll ?? settledHere?.pitchRoll;
     const isAdvantageSettled = matchupAdvantage != null;
-    /* Card images zoom in only while a roll plays out: both to their command for the pitch, then
-       the winner to its chart for the swing until the play has settled on the field. In between
-       they rest on the whole card. A live game's roll zooms in from the tap, not once it's back. */
+    /* Card images zoom in for the pitch, both to their command, and rest on the whole card through
+       the swing (read on the field), zooming the winner to its chart once the play has settled. A
+       live game's pitch zooms in from the tap, not once it's back. */
     const isPitchInPlay = (rollPrompt?.kind === 'pitch' && !!rollPrompt.isBusy) || (heldPitchKey != null && !isHeldPitchRead);
     const isSwingInPlay = rollPrompt?.kind === 'swing' && !!rollPrompt.isBusy;
     const isPitchRolling = isPitchInPlay || (playbackState.phase === 'pitch' && (!isAdvantageSettled || isSimPitchDecided));
-    const isSwingRolling = isSwingInPlay || isResultRevealed || playbackState.phase === 'pitch';
+    /* The swing is watched on the field: from the tap (or a sim's swing toss) until the runners have
+       moved, it's read on the strip beside the batter, and the bottom row holds still (no chart
+       zoom, no result, no die, a paused glow) so nothing there pulls the eye down while the play
+       plays out. It catches up once the play settles. */
+    const isSwingOnField = isSwingInPlay || (!!playbackState.pendingPlay?.roll && (
+        playbackState.phase === 'read' || playbackState.phase === 'result' || playbackState.phase === 'runners'
+        // A hand-thrown game's "pitch" beat is the swing; a sim's swing is tossed once its pitch is read
+        || (playbackState.phase === 'pitch' && (isHandThrown || isSimPitchDecided))
+    ));
+    const settledSwingResult = isSwingOnField ? undefined : swingResult;
+    const settledSwingRoll = isSwingOnField ? undefined : swingRoll;
 
     /* The throws on runners so far in this plate appearance, for its steps: each one as its die
        lands, and a steal the board opened on. Kept until the next plate appearance. */
@@ -287,11 +297,8 @@ export default function GameStage({
         throws: paThrows.key === matchupKey ? paThrows.rolls : [],
         pendingThrow: rollPrompt?.throw,
         pitch: { roll: matchupPitchRoll, advantage: matchupAdvantage },
-        swing: { result: swingResult, roll: swingRoll },
+        swing: { result: settledSwingResult, roll: settledSwingRoll },
     });
-    const rollFocus: Partial<Record<AdvantageSide, MatchupRollFocus>> = isPitchRolling
-        ? { pitcher: 'command', hitter: 'command' }
-        : isSwingRolling && matchupAdvantage ? { [matchupAdvantage]: 'chart' } : {};
 
     /* The pitch and swing dice, kept here so the field's die and every copy of it on the board
        (`RollMirrors`) run off one throw and land on the same frame: a live game's hand throws (the
@@ -328,6 +335,29 @@ export default function GameStage({
         || ((playbackState.phase === 'pitch' || playbackState.phase === 'read') && !!pendingPlay?.roll);
     const isFieldDimmed = isRollOnCards && !pitchSimToss.isStatic && !showRecap;
 
+    /* With card images on a wide board, a roll is read on the real cards brought to the middle of
+       the bottom row, right under the plate (`GameBoard`'s `spotlight`): both for the pitch, meeting
+       on their commands, then the winner for the swing, on its chart, from when it's the roll to
+       make until the play settles. The loser goes back to its corner. Without images, or on a narrow
+       board, the swing is read on the strip beside the batter and the bottom row holds still. Not
+       when the dice don't animate (reduced motion, 4x and up), where it would only shuttle. */
+    const cardImageFor = useContext(MatchupCardImagesContext);
+    const isSpotlightBoard = isWideBoard && !!cardImageFor && !pitchSimToss.isStatic && !showRecap;
+    const isSwingSpotlit = isSpotlightBoard && !!matchupAdvantage && (isSwingOnField || fieldPrompt?.kind === 'swing');
+    const spotlight: BoardSpotlight | undefined = !isSpotlightBoard ? undefined
+        : isPitchRolling ? 'both'
+        : isSwingSpotlit ? (matchupAdvantage === 'pitcher' ? 'left' : 'right')
+        : undefined;
+    /* While the swing waits to be rolled, the center panel stays, in the corner the winner's card left. */
+    const isCenterBeside = isSwingSpotlit && !isSwingOnField;
+    const cardSwingResult = isSpotlightBoard ? swingResult : settledSwingResult;
+    /* Both cards zoom to their command for the pitch. The winner zooms to its chart while it's
+       spotlit for the swing, or else once the swing has played out on the field, and holds there
+       until the next hitter steps in. */
+    const rollFocus: Partial<Record<AdvantageSide, MatchupRollFocus>> = isPitchRolling
+        ? { pitcher: 'command', hitter: 'command' }
+        : matchupAdvantage && (isSwingSpotlit || cardSwingResult) ? { [matchupAdvantage]: 'chart' } : {};
+
     const railTabs = infoPanel ? RAIL_TABS : RAIL_TABS.filter((tab) => tab.id !== 'info');
     /* The Info tab can leave while it's open: a host hides it mid-replay to avoid spoilers. */
     const activeRailTab = railTabs.some((tab) => tab.id === railTab) ? railTab : 'playbyplay';
@@ -342,6 +372,15 @@ export default function GameStage({
         setIsPhoneFieldShown(tab === 'field');
         if (tab !== 'field') setRailTab(tab);
     };
+
+    const matchup = resolveMatchup(matchupGame, cardMap, isReplaying);
+    /* The chart the swing is rolled on, set beside the batter from when it's the roll to make until
+       the play has played out, so the swing is read where it's rolled. Not when the winner's card
+       image is brought to the middle for it instead (`spotlight`). */
+    const swingChart = matchupAdvantage ? matchup?.[matchupAdvantage].response?.card?.chart : undefined;
+    const fieldSwingChart = swingChart && !showRecap && !isSpotlightBoard && (isSwingOnField || fieldPrompt?.kind === 'swing')
+        ? { chart: swingChart, die: dice.swing, roll: swingRoll, result: swingResult }
+        : undefined;
 
     /* Field and recap share a spot, with the field faded behind. Behind the recap the field is just
        the diamond: no runners, batter or defense left standing on it. */
@@ -372,6 +411,7 @@ export default function GameStage({
                 playbackSpeed={playbackState.effectiveSpeed}
                 rollPrompt={fieldPrompt}
                 rollerUp={rollerUp}
+                swingChart={fieldSwingChart}
                 isHandThrown={isHandThrown}
                 handTosses={{ pitch: pitchHandToss, swing: swingHandToss }}
                 onPlayClick={isSim && playbackState.cursor === 0 && !simPlayStarted ? () => {
@@ -399,7 +439,6 @@ export default function GameStage({
         />
     ) : undefined;
 
-    const matchup = resolveMatchup(matchupGame, cardMap, isReplaying);
     /* Where each card carries a copy of the roll playing out on it: the pitch over both cards
        zoomed to their commands, the swing on the chart the winner's card is zoomed to. */
     const pitchCompare = dice.pitch && {
@@ -409,13 +448,12 @@ export default function GameStage({
         advantage: matchupAdvantage,
     };
     const rollDiceFor = (side: AdvantageSide): MatchupRollDice => ({
-        pitch: rollFocus[side] === 'command' ? pitchCompare : undefined,
+        pitch: rollFocus[side] === 'command' && pitchCompare ? { ...pitchCompare, perspective: side } : undefined,
         chart: rollFocus[side] === 'chart' ? dice.swing : undefined,
     });
     const rollDice: Record<AdvantageSide, MatchupRollDice> = { pitcher: rollDiceFor('pitcher'), hitter: rollDiceFor('hitter') };
     /* A card opened from the board shows the render a host already made for it (card images), or
        waits for the one on its way, rather than generating another. */
-    const cardImageFor = useContext(MatchupCardImagesContext);
     const selectedCardKey = cardKeyOf(cardMap, selectedCard);
     const selectedCardImage = selectedCardKey ? cardImageFor?.(selectedCardKey) : undefined;
     /* Who's up for each club, for the box score tables to mark (see `LineupUpContext`). */
@@ -432,7 +470,11 @@ export default function GameStage({
         pitcher: teamFrameOf(isTopHalf ? 'home' : 'away'),
         hitter: teamFrameOf(isTopHalf ? 'away' : 'home'),
     };
+    /* The bottom row's glow pauses while the swing is watched on the field (`isSwingOnField`),
+       unless the swing is read on the cards themselves (`spotlight`). */
+    const stillClass = `contents ${isSwingOnField && !isSpotlightBoard ? 'board-still' : ''}`;
     const cornerCard = (side: "pitcher" | "hitter") => matchup && (
+        <div className={stillClass}>
         <MatchupSide
             side={matchup[side]}
             isLoadingCards={isLoadingCards}
@@ -440,12 +482,14 @@ export default function GameStage({
             hideTrend={isReplaying}
             hasAdvantage={matchupAdvantage === side}
             isAdvantageSettled={isAdvantageSettled}
-            chartHighlight={matchupAdvantage === side ? swingResult : undefined}
+            chartHighlight={matchupAdvantage === side ? cardSwingResult : undefined}
             accessory={strategy?.played?.[side]}
             rollFocus={rollFocus[side]}
             rollDice={rollDice[side]}
             teamFrame={teamFrames[side]}
+            spotlitAs={isSwingSpotlit && matchupAdvantage === side ? side : undefined}
         />
+        </div>
     );
 
     return (
@@ -505,17 +549,21 @@ export default function GameStage({
                                 onCardSelect={setSelectedCard}
                                 advantage={matchupAdvantage}
                                 pitchRoll={matchupPitchRoll}
-                                swingResult={swingResult}
+                                swingResult={settledSwingResult}
                                 steps={steps}
-                                dice={dice}
+                                // The swing is watched on the field, so the panel only takes its result
+                                dice={{ pitch: dice.pitch }}
                             />
                         )}
                         cardView={cardImageFor ? 'image' : 'item'}
+                        spotlight={spotlight}
+                        isCenterBeside={isCenterBeside}
                         bottomSpan={matchup ? undefined : preGamePanel}
                         below={
                             <>
                                 {preGamePanel && <div className="mx-2">{preGamePanel}</div>}
                                 {!showRecap && (
+                                    <div className={stillClass}>
                                     <GameMatchup
                                         game={matchupGame}
                                         cardMap={cardMap}
@@ -524,12 +572,13 @@ export default function GameStage({
                                         hideStatlines={isReplaying}
                                         advantage={matchupAdvantage}
                                         isAdvantageSettled={isAdvantageSettled}
-                                        swingResult={swingResult}
+                                        swingResult={settledSwingResult}
                                         accessories={strategy?.played}
                                         rollFocus={rollFocus}
                                         rollDice={rollDice}
                                         teamFrames={teamControllers && teamFrames}
                                     />
+                                    </div>
                                 )}
                             </>
                         }

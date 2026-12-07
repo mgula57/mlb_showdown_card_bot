@@ -14,13 +14,14 @@ import { resolveCardKey } from "../../domain/players";
 import { ordinal } from "../../functions/formatters";
 import { basePathBetween, runnerKey, type FrameTransition, type RunnerRoll, type RunnerSpot } from "../../domain/timeline";
 import type { PlayEntry } from "../../domain/play";
-import type { ShowdownBotCardAPIResponse } from "../../api/showdownBotCard";
+import type { ShowdownBotCardAPIResponse, ShowdownBotCardChart } from "../../api/showdownBotCard";
 import { defenseAtPosition, IF_POSITIONS, OF_POSITIONS } from "../shared/DefenseUtils";
 import SimFieldDie from "./SimFieldDie";
 import { HandDie, HandDieFace } from "./DiePrompt";
-import { handTossInputs } from "./boardDie";
+import { handTossInputs, type BoardDie } from "./boardDie";
 import type { HandToss, HandTossInput } from "../../hooks/useHandToss";
 import SimRunnerRolls, { PendingRunnerRoll, type PendingRunnerThrow } from "./SimRunnerRolls";
+import ChartFaceStrip from "./ChartFaceStrip";
 import FieldMarker from "./FieldMarker";
 import FielderMarker from "./FielderMarker";
 import type { AdvantageSide } from "../../domain/play";
@@ -94,6 +95,9 @@ type GameFieldProps = {
     rollPrompt?: RollPrompt;
     /** Who the board waits on to roll, bobbing in place until the roll is on its way (`GameStage`). */
     rollerUp?: "pitcher" | "batter";
+    /** The chart the swing is rolled on, set beside the batter so the swing is read where it's
+     *  rolled (`ChartFaceStrip`): its die, and the face and result once they're in. */
+    swingChart?: { chart: ShowdownBotCardChart; die?: BoardDie; roll?: number; result?: string };
     /** A game people play, where each die is thrown on its own (`HandDie`): only the roll being
      *  waited on is thrown, and a play's pitch die holds the face already shown through the swing. */
     isHandThrown?: boolean;
@@ -685,7 +689,7 @@ function HandDieAt({ label, input, toss, onRoll }: { label: string; input: HandT
         : <HandDie label={label} {...input} onRoll={onRoll} />;
 }
 
-export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, rollerUp, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
+export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, rollerUp, swingChart, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
     const situation = game.situation;
     // A prompt only stands in while nothing is animating; once a play resolves the toss takes over.
     const prompt = pendingPlay ? undefined : rollPrompt;
@@ -945,6 +949,22 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                     <SimFieldDie kind="swing" pendingPlay={pendingPlay} phase={phase} speed={playbackSpeed} />
                                 )}
                             </DieDock>
+                        </div>
+                    )}
+
+                    {/* The chart the swing is rolled on, beside the batter opposite the die: the die
+                        lands, the marker stops on its face, the result pops above, and the runners
+                        leave from here, so the eye stays at the plate for the whole swing. */}
+                    {swingChart && situation?.batter && (
+                        <div
+                            className="absolute -translate-x-1/2 -translate-y-1/2 w-18 @[380px]:w-24 @[520px]:w-30 @[650px]:w-40 h-px pointer-events-none"
+                            style={{ left: `${SPOTS.plate[0]}%`, top: `${SPOTS.plate[1]}%`, zIndex: FIELD_Z.die }}
+                        >
+                            <div className="absolute left-full top-1/2 -translate-y-1/2 pl-1.5 result-pop">
+                                <div className="w-20 @[380px]:w-24 @[520px]:w-28 @[650px]:w-32 rounded-plate bg-(--background-primary)/80 p-0.5">
+                                    <ChartFaceStrip chart={swingChart.chart} die={swingChart.die} roll={swingChart.roll} result={swingChart.result} className="h-2.5 @[520px]:h-3" />
+                                </div>
+                            </div>
                         </div>
                     )}
 

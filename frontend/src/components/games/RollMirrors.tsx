@@ -57,13 +57,18 @@ const FACEOFF_SIDE = { pitcher: "defense", hitter: "offense" } as const;
 /** The pitch as the rules read it, laid over a card zoomed to its command: the die plus the
  *  pitcher's Control against the hitter's On-Base (`RollFaceoff`). The total counts in once the
  *  number is up, and holds there on its own (`PITCH_READ_BEAT_MS`, timed by `GameStage`) before the
- *  winner shows. When the engine nudged the roll (fatigue, a platoon edge), so the sum alone
- *  wouldn't reach the same winner, the sum is left out rather than shown wrong. */
-export function PitchCompare({ die, control, onbase, advantage }: {
+ *  winner shows, the VS turning into the comparison that decided it. When the engine nudged the
+ *  roll (fatigue, a platoon edge), so the sum alone wouldn't reach the same winner, the sum stays
+ *  a "?" rather than shown wrong. */
+export function PitchCompare({ die, control, onbase, advantage, perspective }: {
     die: BoardDie;
     control?: number;
     onbase?: number;
     advantage?: AdvantageSide;
+    /** The card it's laid over: read from that side, its number first, and the verdict whether that
+     *  side won or lost the advantage. Left out (one shared between stacked cards), it reads from
+     *  the pitcher's side and names the winner. */
+    perspective?: AdvantageSide;
 }) {
     const isShown = isDieShown(die);
     const total = isShown && control != null ? die.value + control : undefined;
@@ -75,24 +80,56 @@ export function PitchCompare({ die, control, onbase, advantage }: {
             throwKey={die.key}
             isNumberUp={isShown}
             winner={advantage && FACEOFF_SIDE[advantage]}
-            verdict={advantage && `${ADVANTAGE_LABEL[advantage]} Advantage`}
+            verdict={advantage && (perspective ? (advantage === perspective ? "Won the advantage" : "Lost the advantage") : `${ADVANTAGE_LABEL[advantage]} Advantage`)}
+            perspective={perspective && FACEOFF_SIDE[perspective]}
+            showsComparison
+            verdictTone="outcome"
             defense={{
                 label: "Roll + Control",
-                children: <RollSum die={<MiniDie die={die} size="card" />} rating={control} total={isSumTrue ? total : undefined} throwKey={die.key} />,
+                children: <RollSum die={<MiniDie die={die} size="card" />} rating={control} total={isSumTrue ? total : undefined} throwKey={die.key} isTotalHeld />,
             }}
             offense={{ label: "On-Base", children: <span>{onbase ?? "–"}</span> }}
         />
     );
 }
 
+/** Once the total is up, how long the sum's terms stay beside it before fading away, and how long
+ *  they take to go (each divided by the playback speed). */
+const SUM_TERMS_HOLD_MS = 450;
+const SUM_TERMS_FADE_MS = 300;
+
 /** The die plus a rating, and their total popping in once the number is up: the fielding side of
- *  a `RollFaceoff`. */
-export function RollSum({ die, rating, total, throwKey }: { die: ReactNode; rating?: number; total?: number; throwKey: string }) {
+ *  a `RollFaceoff`. With `isTotalHeld`, the total's place is held from the start as "=?", so the
+ *  readout doesn't grow as the number comes up: only the question mark turns into the total. Then,
+ *  a moment after the total is in, the die, the rating and the "=" fade away and fold up, leaving
+ *  just the total to stand against the other side's number. */
+export function RollSum({ die, rating, total, throwKey, isTotalHeld = false }: { die: ReactNode; rating?: number; total?: number; throwKey: string; isTotalHeld?: boolean }) {
+    if (!isTotalHeld) {
+        return (
+            <>
+                {die}
+                {rating != null && <span>+{rating}</span>}
+                {total != null && <span key={throwKey} className="roll-total-pop">={total}</span>}
+            </>
+        );
+    }
+    const isTotalUp = total != null;
     return (
         <>
-            {die}
-            {rating != null && <span>+{rating}</span>}
-            {total != null && <span key={throwKey} className="roll-total-pop">={total}</span>}
+            {/* Clipped only across, so the die's tumble isn't cut off above and below */}
+            <span
+                className={`flex items-center gap-[inherit] overflow-x-clip whitespace-nowrap transition-[max-width,opacity] ease-out motion-reduce:transition-none ${isTotalUp ? "max-w-0 opacity-0" : "max-w-[8em] opacity-100"}`}
+                style={{
+                    transitionDuration: `calc(${SUM_TERMS_FADE_MS}ms / var(--roll-speed, 1))`,
+                    transitionDelay: isTotalUp ? `calc(${SUM_TERMS_HOLD_MS}ms / var(--roll-speed, 1))` : "0ms",
+                }}
+            >
+                {die}
+                {rating != null && <span>+{rating}</span>}
+                <span>=</span>
+            </span>
+            {/* Two digits wide either way, so the "?" and the total take the same room */}
+            <span key={isTotalUp ? throwKey : "held"} className={`min-w-[2ch] text-center ${isTotalUp ? "roll-total-pop" : "text-(--text-tertiary)"}`}>{total ?? "?"}</span>
         </>
     );
 }

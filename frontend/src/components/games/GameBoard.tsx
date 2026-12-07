@@ -32,6 +32,9 @@ const BOTTOM_ZONE = `${BOTTOM_ZONE_REM}rem`;
 /** The cards' inset from the stage's bottom edge (`bottom-3`). */
 const CARDS_INSET_REM = 0.75;
 const CARDS_INSET = `${CARDS_INSET_REM}rem`;
+/** A corner card's slot, which slides it toward the middle (`BoardSpotlight`). Its own layer above
+ *  the center panel; no motion when the reader asks for less. */
+const SPOTLIGHT_CORNER_CLASS = "pointer-events-auto relative z-10 min-w-0 shrink-0 transition-transform ease-out motion-reduce:transition-none";
 /** Room left between the cards' top edge and the field's corner controls lifted above them. */
 const CORNER_GAP = '1.00rem';
 /** How far the field's corner controls stay in from the board's sides, past the cards' inset. */
@@ -59,6 +62,13 @@ const CORNER_MAX_WIDTH_PX = 340;
 const CORNERS_GAP_PX = 12;
 /** The center panel shows only when it gets at least this width between the corners. */
 const CENTER_MIN_WIDTH_PX = 208;
+
+/** Which corner cards step into the middle of the bottom row while a roll is read on them: both,
+ *  meeting there (the pitch, read on their commands), or one (the swing, read on the winner's
+ *  chart), the other staying in its corner. */
+export type BoardSpotlight = "both" | "left" | "right";
+/** How long a card takes to step in or out. Quick, so it's in place before its die lands. */
+const SPOTLIGHT_MS = 220;
 
 /** What the corner cards show, which sets how the field and the cards split the stage's height. */
 export type BoardCardView = "image" | "item";
@@ -160,6 +170,12 @@ type GameBoardProps = {
     bottomCenter?: ReactNode;
     /** Wide only: see `BoardCardView`. */
     cardView?: BoardCardView;
+    /** Wide only: corner cards brought to the middle of the bottom row, right under the plate, while
+     *  a roll is read on them; the center panel steps aside for them. See `BoardSpotlight`. */
+    spotlight?: BoardSpotlight;
+    /** With one card spotlit: the center panel stays, beside the card in the corner it left (a swing
+     *  waiting to be rolled), when it fits there. Otherwise the panel steps aside for the card. */
+    isCenterBeside?: boolean;
     /** Takes over the bottom edge when there's no matchup for the corners, e.g. probable pitchers. */
     bottomSpan?: ReactNode;
     /** Narrow only: under the footer. */
@@ -168,7 +184,7 @@ type GameBoardProps = {
 
 export default function GameBoard({
     isWide, track, field, overlay, footer, isFieldExpanded = false,
-    bottomLeft, bottomRight, bottomCenter, cardView = "item", bottomSpan, below,
+    bottomLeft, bottomRight, bottomCenter, cardView = "item", spotlight, isCenterBeside = false, bottomSpan, below,
 }: GameBoardProps) {
     const [trackRef, trackHeight] = useElementHeight<HTMLDivElement>();
     const [cardsRef, cardsHeight] = useElementHeight<HTMLDivElement>();
@@ -205,6 +221,36 @@ export default function GameBoard({
     const cardRoom = cardView === "image" ? cornerCardRoom(stageSize.width, stageSize.height) : null;
     const cornerWidth = Math.min(CORNER_MAX_WIDTH_PX, (cardRoom != null ? fullCardWidthIn(cardRoom) : null) ?? CORNER_MAX_WIDTH_PX);
     const centerWidth = stageSize.width - 2 * CARDS_INSET_REM * REM_PX - 2 * (cornerWidth + CORNERS_GAP_PX);
+    // How far each corner card slides to stand in the middle of the row: alone, centered on it;
+    // together, meeting there a gap apart. Moved, not re-laid out, so the field never resizes.
+    const rowWidth = stageSize.width - 2 * CARDS_INSET_REM * REM_PX;
+    const hasCenter = !!bottomCenter && centerWidth >= CENTER_MIN_WIDTH_PX;
+    const isSolo = spotlight === "left" || spotlight === "right";
+    // A spotlit card stands in the middle of the row; two meet there a gap apart
+    const soloShift = Math.max(0, rowWidth / 2 - cornerWidth / 2);
+    const meetShift = Math.max(0, rowWidth / 2 - CORNERS_GAP_PX / 2 - cornerWidth);
+    const shiftOf = (corner: "left" | "right") => {
+        const shift = spotlight === "both" ? meetShift : spotlight === corner ? soloShift : 0;
+        return corner === "left" ? shift : -shift;
+    };
+    const cornerStyle = (corner: "left" | "right"): CSSProperties => ({
+        width: cornerWidth,
+        transform: `translateX(${shiftOf(corner)}px)`,
+        transitionDuration: `${SPOTLIGHT_MS}ms`,
+    });
+    // Beside a spotlit card, the panel takes the room in the corner the card left (the other corner
+    // still holds its card), up to its usual width, its edge a gap from the card's
+    const besideRoom = rowWidth / 2 - cornerWidth / 2 - CORNERS_GAP_PX;
+    const besideWidth = Math.min(centerWidth, besideRoom);
+    const isBeside = isSolo && isCenterBeside && hasCenter && besideWidth >= CENTER_MIN_WIDTH_PX;
+    // From the center panel's own spot (`cornerWidth + gap` from the row's left)
+    const besideLeft = spotlight === "left" ? besideRoom - besideWidth : rowWidth - besideRoom;
+    const centerStyle: CSSProperties = {
+        width: isBeside ? besideWidth : "100%",
+        transform: `translateX(${isBeside ? besideLeft - (cornerWidth + CORNERS_GAP_PX) : 0}px)`,
+        transitionDuration: `${SPOTLIGHT_MS}ms`,
+    };
+    const isCenterHidden = !!spotlight && !isBeside;
     // How far the board runs past the field on each side, less the cards' inset and a little room
     const cornerReachPx = Math.max(0, (boardSize.width - fieldSize.width) / 2 - (CARDS_INSET_REM + CORNER_SIDE_PAD_REM) * REM_PX);
 
@@ -229,14 +275,20 @@ export default function GameBoard({
                             ) : (
                                 <MatchupCardRoomContext.Provider value={cardRoom}>
                                     <div ref={cardsRef} className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-end gap-3">
-                                        <div className="pointer-events-auto min-w-0 shrink-0" style={{ width: cornerWidth }}>{bottomLeft}</div>
+                                        {/* Above the center panel, so a card stepping into the middle passes over it */}
+                                        <div className={SPOTLIGHT_CORNER_CLASS} style={cornerStyle("left")}>{bottomLeft}</div>
                                         {/* Laid out of flow, so the cards alone set the row's height */}
                                         <div className="relative min-w-0 flex-1 self-stretch">
-                                            {bottomCenter && centerWidth >= CENTER_MIN_WIDTH_PX && (
-                                                <div className="pointer-events-auto absolute inset-0">{bottomCenter}</div>
+                                            {hasCenter && (
+                                                <div
+                                                    className={`absolute inset-y-0 left-0 transition-[transform,opacity] ease-out motion-reduce:transition-none ${isCenterHidden ? "pointer-events-none opacity-0" : "pointer-events-auto"}`}
+                                                    style={centerStyle}
+                                                >
+                                                    {bottomCenter}
+                                                </div>
                                             )}
                                         </div>
-                                        <div className="pointer-events-auto min-w-0 shrink-0" style={{ width: cornerWidth }}>{bottomRight}</div>
+                                        <div className={SPOTLIGHT_CORNER_CLASS} style={cornerStyle("right")}>{bottomRight}</div>
                                     </div>
                                 </MatchupCardRoomContext.Provider>
                             )}

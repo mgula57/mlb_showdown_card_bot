@@ -747,6 +747,9 @@
     100% { transform: scale(1);     box-shadow: 0 0 0 2px var(--advantage), 0 0 16px 2px color-mix(in srgb, var(--advantage) 55%, transparent); }
 }
 
+/* While a swing is watched on the field (`GameStage`'s `isSwingOnField`), the advantage card's
+   breathing halo holds still, so it doesn't draw the eye down to the cards mid-play. */
+.board-still .card-advantage-glow { animation-play-state: paused; }
 @keyframes card-advantage-breathe {
     0%, 100% { opacity: 0; }
     50%      { opacity: 1; }
@@ -917,6 +920,17 @@
     100% { transform: translateX(0);    opacity: 0.55; filter: grayscale(0.6); }
 }
 .roll-clash-lose { animation: roll-clash-lose calc(380ms / var(--roll-speed, 1)) ease-in-out calc(100ms / var(--roll-speed, 1)) both; }
+/* The same shake for a side colored as the loser (`RollFaceoff`'s outcome tone): it keeps its red,
+   so it only dims a little rather than going grey. */
+@keyframes roll-clash-lose-tinted {
+    0%   { transform: translateX(0); opacity: 1; }
+    20%  { transform: translateX(-3px); }
+    40%  { transform: translateX(3px); }
+    60%  { transform: translateX(-2px); }
+    80%  { transform: translateX(1px); }
+    100% { transform: translateX(0); opacity: 0.8; }
+}
+.roll-clash-lose-tinted { animation: roll-clash-lose-tinted calc(380ms / var(--roll-speed, 1)) ease-in-out calc(100ms / var(--roll-speed, 1)) both; }
 
 /* A roll's face-off (`RollFaceoff`: the pitch over the matchup cards, a throw on a runner over the
    field): its two sides slide in from opposite edges to meet at the VS, which slams down between them (and again as the die's number comes up).
