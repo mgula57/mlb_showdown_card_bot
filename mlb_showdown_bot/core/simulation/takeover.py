@@ -4,10 +4,9 @@ from pydantic import BaseModel
 
 from ..mlb_stats_api import MLBStatsAPI
 from ..mlb_stats_api.models.leagues.standings import StandingsType
-from .schedule import league_abbreviation, normalized_team_abbr
+from .schedule import LEAGUE_IDS, league_abbreviation, normalized_team_abbr
 
-# THE TWO MLB LEAGUES. STANDINGS ARE FETCHED PER LEAGUE, SO BOTH ARE NEEDED FOR A FULL SEASON.
-LEAGUE_IDS = (103, 104)  # AL, NL
+# STANDINGS ARE FETCHED PER LEAGUE IN `LEAGUE_IDS`, SO BOTH ARE NEEDED FOR A FULL SEASON.
 
 
 class TakeoverClub(BaseModel):
