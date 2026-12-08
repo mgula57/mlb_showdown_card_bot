@@ -57,9 +57,9 @@ class GameTeams(BaseModel):
 
 
 class GameVenue(BaseModel):
-    """Venue information for a game."""
+    """Venue information for a game. Older seasons (e.g. Negro Leagues) can omit the id."""
 
-    id: int
+    id: Optional[int] = None
     name: Optional[str] = None
     link: Optional[str] = None
 
