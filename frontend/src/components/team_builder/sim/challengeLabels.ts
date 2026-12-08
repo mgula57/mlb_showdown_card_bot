@@ -1,5 +1,9 @@
 import type { ChallengeInstance } from '../../../api/sim';
 
+/** Display names for `organization` filter codes. Mirrors `_ORGANIZATION_LABELS` in
+ *  core/simulation/challenge_week_report.py. */
+const ORGANIZATION_LABELS: Record<string, string> = { NGL: 'Negro Leagues' };
+
 /** `beat_team_record`'s `target_abbr` when it's a `BeatTarget` sentinel rather than a real club
  *  abbr - that club isn't known until the season is actually played, so the card can't name it
  *  ahead of time the way a fixed-abbr goal can. */
@@ -42,7 +46,7 @@ export function challengeRestrictionsLabel(challenge: ChallengeInstance): string
     if (minYear != null && minYear === maxYear) parts.push(String(minYear));
     else if (minYear != null || maxYear != null) parts.push(`${minYear ?? 'Any'}–${maxYear ?? 'Any'}`);
     const organization = pf.organization as string[] | undefined;
-    if (organization?.length) parts.push(organization.join('/'));
+    if (organization?.length) parts.push(organization.map(o => ORGANIZATION_LABELS[o] ?? o).join('/'));
     const league = pf.league as string[] | undefined;
     if (league?.length) parts.push(league.join('/'));
     parts.push(...hitterFilterLabels(pf));
