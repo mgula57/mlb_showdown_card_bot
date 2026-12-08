@@ -526,8 +526,11 @@ class GamesClient(BaseMLBClient):
                         return game.official_date or (game.game_date or '')[:10] or None
         return None
 
-    def get_season_schedule(self, season: int, sport_id: int = 1, game_types: list[str] = ["R"]) -> Schedule:
+    def get_season_schedule(self, season: int, sport_id: int = 1, game_types: list[str] = ["R"], league_ids: Optional[list[int]] = None) -> Schedule:
         """Get every game for a season (regular season only by default).
+
+        `league_ids` limits it to games involving those leagues (e.g. AL/NL, leaving out the
+        Negro Leagues games the MLB sport carries for ~1920-1948).
 
         Returns a Schedule with `games` flattened across all dates, ordered by date.
         Postponed/cancelled games are excluded so per-team game counts stay accurate.
@@ -540,6 +543,8 @@ class GamesClient(BaseMLBClient):
             "gameTypes": ",".join(game_types),
             "hydrate": "team",
         }
+        if league_ids:
+            params["leagueIds"] = ",".join(str(league_id) for league_id in league_ids)
         response = self._make_request("/schedule", params=params)
         schedule = Schedule(**response)
 
