@@ -29,6 +29,8 @@ _CATEGORY_META = {
 }
 _CATEGORY_ORDER = list(_CATEGORY_META)
 
+# Display names for `organization` filter codes. Mirrors ORGANIZATION_LABELS in the frontend's challengeLabels.ts
+_ORGANIZATION_LABELS = {'NGL': 'Negro Leagues'}
 _FIELDING_GROUP_LABELS = {'if': 'IF', 'of': 'OF', 'ca': 'C'}
 _TEAM_DEFENSE_PATTERN = re.compile(r'^min_team_defense_(if|of)$')
 _SCOPE_LABELS = {'hitters': 'Hitters', 'pitchers': 'Pitchers', 'catchers': 'Catchers', None: 'All cards'}
@@ -107,7 +109,7 @@ class ChallengeSpotlight(BaseModel):
         if not (min_year == max_year == year) and (min_year is not None or max_year is not None):
             parts.append(str(min_year) if min_year == max_year else f"{min_year or 'Any'}–{max_year or 'Any'} players")
         if pf.get('organization'):
-            parts.append(f"{'/'.join(pf['organization'])} only")
+            parts.append(f"{'/'.join(_ORGANIZATION_LABELS.get(o, o) for o in pf['organization'])} only")
         if pf.get('league'):
             parts.append(f"{'/'.join(pf['league'])} players only")
         for key, value in pf.items():

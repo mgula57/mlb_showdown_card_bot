@@ -6219,6 +6219,8 @@ class PostgresDB:
                         'team',            COALESCE(cb.team, cw.team),
                         'hand',            COALESCE(cb.hand, cw.hand),
                         'year',            COALESCE(cb.year, cw.year),
+                        'organization',    COALESCE(cb.organization, cw.organization),
+                        'league',          COALESCE(cb.league, cw.league),
                         'positions_and_defense', COALESCE(cb.positions_and_defense, cw.positions_and_defense),
                         'chart_ranges',    COALESCE(cb.chart_ranges, cw.chart_ranges)
                     ) ORDER BY r.sort_order, r.id
@@ -6233,12 +6235,12 @@ class PostgresDB:
         LEFT JOIN LATERAL (
             SELECT points, side_points, is_two_way_card, two_way_side,
                    command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year::text AS year,
-                   positions_and_defense, chart_ranges
+                   organization, league, positions_and_defense, chart_ranges
             FROM card_bot  WHERE card_id = r.card_id LIMIT 1
         ) cb ON r.card_source = 'BOT'
         LEFT JOIN LATERAL (
             SELECT points, command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year AS year,
-                   positions_and_defense, chart_ranges
+                   organization, league, positions_and_defense, chart_ranges
             FROM card_wotc WHERE card_id = r.card_id LIMIT 1
         ) cw ON r.card_source = 'WOTC'
         LEFT JOIN LATERAL (
