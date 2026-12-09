@@ -6,6 +6,10 @@ from ..mlb_stats_api import MLBStatsAPI
 from ..shared.team import Team as ShowdownTeam
 from .game import Game
 
+# THE TWO MLB LEAGUES. A SEASON SIM IS AL/NL ONLY: THE MLB API'S sportId=1 SCHEDULE ALSO CARRIES
+# THE RECOGNIZED NEGRO LEAGUES (~1920-1948), WHICH AREN'T SIMMED OR OFFERED FOR TAKEOVER.
+LEAGUE_IDS = (103, 104)  # AL, NL
+
 
 def league_abbreviation(league) -> Optional[str]:
     """Abbreviation for an MLB API League model ("American League" -> "AL"). The API often omits `abbreviation`."""
@@ -139,7 +143,7 @@ class Schedule:
     ) -> None:
 
         client = mlb_stats_api or MLBStatsAPI()
-        season_schedule = client.games.get_season_schedule(season=year)
+        season_schedule = client.games.get_season_schedule(season=year, league_ids=list(LEAGUE_IDS))
 
         def normalized_abbr(team) -> Optional[str]:
             return normalized_team_abbr(team.abbreviation if team else None, year)

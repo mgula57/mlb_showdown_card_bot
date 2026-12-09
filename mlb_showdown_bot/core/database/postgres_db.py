@@ -6340,6 +6340,8 @@ class PostgresDB:
                         'team',            COALESCE(cb.team, cw.team, crl.team),
                         'hand',            COALESCE(cb.hand, cw.hand, crl.hand),
                         'year',            COALESCE(cb.year, cw.year, crl.year),
+                        'organization',    COALESCE(cb.organization, cw.organization, crl.organization),
+                        'league',          COALESCE(cb.league, cw.league, crl.league),
                         'positions_and_defense', COALESCE(cb.positions_and_defense, cw.positions_and_defense, crl.positions_and_defense),
                         'chart_ranges',    COALESCE(cb.chart_ranges, cw.chart_ranges, crl.chart_ranges)
                     ) ORDER BY r.sort_order, r.id
@@ -6354,12 +6356,12 @@ class PostgresDB:
         LEFT JOIN LATERAL (
             SELECT points, side_points, is_two_way_card, two_way_side,
                    command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year::text AS year,
-                   positions_and_defense, chart_ranges
+                   organization, league, positions_and_defense, chart_ranges
             FROM card_bot  WHERE card_id = r.card_id LIMIT 1
         ) cb ON r.card_source = 'BOT'
         LEFT JOIN LATERAL (
             SELECT points, command, outs, speed, player_type, real_onbase_perc, real_slugging_perc, team, hand, year AS year,
-                   positions_and_defense, chart_ranges
+                   organization, league, positions_and_defense, chart_ranges
             FROM card_wotc WHERE card_id = r.card_id LIMIT 1
         ) cw ON r.card_source = 'WOTC'
         -- A LEAGUE TEAM'S DRAFTED RELEASE CARDS: THE SAME FIELDS, READ OFF THE EDITION'S CARD SNAPSHOT
@@ -6370,6 +6372,7 @@ class PostgresDB:
                    (rc.card_snapshot->>'real_onbase_perc')::numeric AS real_onbase_perc,
                    (rc.card_snapshot->>'real_slugging_perc')::numeric AS real_slugging_perc,
                    rc.card_snapshot->>'team' AS team, rc.card_snapshot->>'hand' AS hand, rc.card_snapshot->>'year' AS year,
+                   rc.card_snapshot->>'organization' AS organization, rc.card_snapshot->>'league' AS league,
                    rc.card_snapshot->'positions_and_defense' AS positions_and_defense, rc.card_snapshot->'chart_ranges' AS chart_ranges
             FROM internal.release_cards rc WHERE rc.id::text = r.card_id
         ) crl ON r.card_source = 'RELEASE'
