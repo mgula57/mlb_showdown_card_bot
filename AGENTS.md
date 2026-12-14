@@ -41,8 +41,8 @@ Flask serves the built frontend at `/` in production. In dev, run Flask on `:500
 ## Required Environment Variables
 
 ```
-DATABASE_URL_LOGS             # PostgreSQL connection string for the DEV DB (historically named "logs")
-DATABASE_URL_ARCHIVE          # PostgreSQL connection string for the PROD DB (historically named "archive")
+DATABASE_URL_LOGS             # PostgreSQL connection string for the logs DB (may be DEV, see Databases)
+DATABASE_URL_ARCHIVE          # PostgreSQL connection string for the archive DB (may be PROD, see Databases)
 SUPABASE_URL                  # Supabase project URL
 SUPABASE_KEY                  # Supabase anon/service key
 GOOGLE_CREDENTIALS            # JSON string for Google service account (Drive image uploads)
@@ -124,7 +124,7 @@ The frontend is a React 19 + Vite + Tailwind 4 SPA. API calls go through typed f
 
 ### Databases
 
-Two PostgreSQL connections (separate pools warmed at startup). **Environment mapping: `DATABASE_URL_LOGS` is DEV and `DATABASE_URL_ARCHIVE` is PROD.** Test and preview against DEV, and promote to PROD only after the user signs off.
+Two PostgreSQL connections (separate pools warmed at startup). **Environment mapping:** in some setups the two point at different databases, and then `DATABASE_URL_ARCHIVE` may represent PROD and `DATABASE_URL_LOGS` DEV. This is not always the case, so when a task writes to a database or depends on which one is live, ask the user which DB to target instead of assuming.
 - **`DATABASE_URL_LOGS`**: Logs of card generation requests from the web UI.
 - **`DATABASE_URL_ARCHIVE`**: Archive of pre-computed card stats used to skip re-scraping for historical seasons. `SPLIT` period type always bypasses the archive.
 
