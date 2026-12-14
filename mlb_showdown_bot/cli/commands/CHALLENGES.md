@@ -32,20 +32,22 @@ Tables and columns live in [`core/database/README.md`](../../core/database/READM
 
 | `--env` | Database | Use |
 |---------|----------|-----|
-| `dev` (default) | `DATABASE_URL_LOGS` | **Production challenges live here.** The scheduled `rotate` workflow runs with no `--env`, so it reads/writes `LOGS`. |
-| `prod` | `DATABASE_URL_ARCHIVE` | Only if you specifically want challenges in the archive DB. |
+| `dev` (default) | `DATABASE_URL_LOGS` | **DEV.** Author and play-test new templates here first; the local Flask app reads this DB. |
+| `prod` | `DATABASE_URL_ARCHIVE` | **PROD.** The live challenges players see. Promote a template here only once it's been tested in DEV. |
 
-Every command echoes `Using --env dev (DATABASE_URL_LOGS).` on the first line — read it. Creating a template in one DB while `rotate` reads the other looks like "no templates exist" with no error anywhere.
+Every command echoes `Using --env dev (DATABASE_URL_LOGS).` (or `prod` / `DATABASE_URL_ARCHIVE`) on the first line — read it. Creating a template in one DB while `rotate` reads the other looks like "no templates exist" with no error anywhere.
 
-**Rule of thumb: create templates with the default env** (no `--env` flag) so they match the scheduled rotation.
+**Rule of thumb:** the default env is DEV, so anything meant for live players needs `--env prod` explicitly.
+
+> **Note:** [`.github/workflows/rotate_challenges.yml`](../../../.github/workflows/rotate_challenges.yml) runs `showdown_bot challenges rotate` with no `--env`, so as written it rotates **DEV**, not PROD.
 
 ---
 
 ## One-time setup
 
-1. Env vars set (`DATABASE_URL_LOGS`, plus the usual `SUPABASE_*` / `GOOGLE_CREDENTIALS`) — see the repo [`AGENTS.md`](../../../AGENTS.md).
-2. Tables exist — `build_challenge_tables()` has run against the LOGS DB. It ALTERs `sim_season` and `user_teams`, so it must run after `build_sim_job_table` and `build_user_teams_tables`.
-3. Weekly rotation is wired: [`.github/workflows/rotate_challenges.yml`](../../../.github/workflows/rotate_challenges.yml) runs `showdown_bot challenges rotate` every Monday 12:00 UTC (also runnable from the Actions tab).
+1. Env vars set (`DATABASE_URL_LOGS` for DEV, `DATABASE_URL_ARCHIVE` for PROD, plus the usual `SUPABASE_*` / `GOOGLE_CREDENTIALS`) — see the repo [`AGENTS.md`](../../../AGENTS.md).
+2. Tables exist — `build_challenge_tables()` has run against each DB you use (DEV and PROD). It ALTERs `sim_season` and `user_teams`, so it must run after `build_sim_job_table` and `build_user_teams_tables`.
+3. Rotation workflow: [`.github/workflows/rotate_challenges.yml`](../../../.github/workflows/rotate_challenges.yml) runs `showdown_bot challenges rotate`. Its Monday 12:00 UTC schedule is currently commented out, so it only runs when dispatched from the Actions tab, and it targets DEV (no `--env`; see the note above).
 
 ---
 
@@ -188,7 +190,7 @@ Instance resolution for a chosen template:
 - Resolves a `replaces_abbr` from `replaces_pool` for that year, skipping the forbidden club for `beat_team_record`.
 - Snapshots `pts_limit`, `roster_size`, `player_filters` onto a new instance that expires in 7 days.
 
-Because instances live 7 days and the workflow runs weekly, each category holds exactly one live challenge and the pool rotates one step per week.
+Because instances live 7 days and rotation is meant to run weekly, each category holds exactly one live challenge and the pool rotates one step per week.
 
 ---
 
@@ -250,14 +252,18 @@ It renders through the same `SocialSheetReport` base
 ## Typical workflow
 
 ```bash
-# 1. Author (default env → LOGS, matches the scheduler)
+# 1. Author in DEV (default env → DATABASE_URL_LOGS)
 showdown_bot challenges create-template --slug ... --title ... --description ... --goal-type ...
 
 # 2. Confirm it's there
 showdown_bot challenges list-templates
 
-# 3. Make it playable now (its category may already be filled, so use `instance`, not `rotate`)
+# 3. Make it playable in DEV now (its category may already be filled, so use `instance`, not `rotate`)
 showdown_bot challenges instance <slug>
 
-# 4. Check the frontend challenges list — the new instance should appear
+# 4. Play-test it in the local frontend's challenges list
+
+# 5. Once signed off, promote to PROD (DATABASE_URL_ARCHIVE) by re-running the same command with --env prod
+showdown_bot challenges create-template --slug ... --title ... --description ... --goal-type ... --env prod
+showdown_bot challenges list-templates --env prod
 ```
