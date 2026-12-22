@@ -1,0 +1,94 @@
+{
+    "id": "fict_pablo_sanchez",
+    "name": "Pablo Sanchez",
+    "universe": "Backyard Baseball",
+    "team": "backyard",
+    "two_way_photo_framing": {
+        "2001": "2000"
+    },
+    "seasons": {
+        "1997": {
+            "hitting": {
+                "hand": "Right",
+                "G": 150,
+                "GS": 150,
+                "PA": 687,
+                "AB": 585,
+                "H": 245,
+                "2B": 32,
+                "3B": 4,
+                "HR": 55,
+                "BB": 95,
+                "SO": 41,
+                "HBP": 5,
+                "SF": 2,
+                "SH": 0,
+                "IBB": 12,
+                "GIDP": 6,
+                "SB": 50,
+                "CS": 5,
+                "R": 160,
+                "RBI": 158,
+                "positions": {
+                    "SS": {
+                        "g": 100,
+                        "tzr": 14
+                    },
+                    "2B": {
+                        "g": 50,
+                        "tzr": 8
+                    }
+                },
+                "1B": 154
+            },
+            "pitching": {
+                "hand": "Right",
+                "hand_throw": "Right",
+                "G": 32,
+                "GS": 32,
+                "W": 22,
+                "L": 5,
+                "SV": 0,
+                "IP": 245.0,
+                "IP/GS": 7.7,
+                "PA": 959,
+                "batters_faced": 959,
+                "AB": 890,
+                "H": 180,
+                "2B": 20,
+                "3B": 3,
+                "HR": 10,
+                "BB": 55,
+                "IBB": 2,
+                "HBP": 6,
+                "SF": 5,
+                "SH": 3,
+                "SO": 240,
+                "GIDP": 18,
+                "R": 85,
+                "ER": 79,
+                "earned_run_avg": 2.9,
+                "whip": 0.959,
+                "strikeouts_per_nine": 8.82,
+                "GO/AO": 1.2,
+                "IF/FB": 0.15,
+                "SB": 8,
+                "CS": 6,
+                "positions": {
+                    "P": {
+                        "g": 32
+                    }
+                },
+                "1B": 147
+            },
+            "accolades": [
+                "Secret Weapon",
+                "Good Sport",
+                "Picked First",
+                "Best All-Around",
+                "8 Years Old",
+                "Backyard Legend"
+            ]
+        }
+    }
+}

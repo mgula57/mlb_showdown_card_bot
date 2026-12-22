@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from datetime import datetime
 from ..core.shared.team import Team
+from ..core.card.fictional import FictionalPlayerRegistry
 from .utils.search_helpers import summarize_awards, get_career_records
 from ..core.mlb_stats_api import MLBStatsAPI
 
@@ -20,6 +21,10 @@ def search_players():
     # OPTIONS
     exclude_multi_year = request.args.get('exclude_multi_year', 'false').lower() == 'true'
     include_mlb_api_current_season = request.args.get('include_mlb_api_current_season', 'false').lower() == 'true'
+
+    # FICTIONAL PLAYERS LEAD THE RESULTS. OPT-IN, SINCE OTHER SEARCHES (EX: OPPONENT PICKER) ONLY HANDLE REAL PLAYERS
+    include_fictional = request.args.get('include_fictional', 'false').lower() == 'true'
+    fictional_rows = FictionalPlayerRegistry.load().search(query) if include_fictional else []
 
     # CONFIG
     mlb_api_fields = ['id', 'fullName', 'currentTeam', 'team', 'abbreviation']
@@ -317,7 +322,7 @@ def search_players():
                         'team': player.current_team.bref_team(year=current_year) if player.current_team and player.current_team.abbreviation else None,
                     } for player in active_players]
 
-                    return jsonify(displays)
+                    return jsonify(fictional_rows + displays)
 
 
                 cursor.execute("""
@@ -539,7 +544,7 @@ def search_players():
                 ), reverse=True)
 
 
-        return jsonify(displays)
+        return jsonify(fictional_rows + displays)
 
     except Exception as e:
         import traceback
