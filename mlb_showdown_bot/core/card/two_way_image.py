@@ -110,6 +110,7 @@ class TwoWayCardImage:
         - layouts without SHOWS_PHOTO_BACKGROUND (00/01) keep the real team background where the photo's would go
           (ex: Gold Frame's Cooperstown fallback becomes the team's own colors and logo).
         - layouts with a PHOTO_FRAMING_SET crop both photos like that set's cards (2002 uses the wider 04/05 framing).
+          A fictional player can pick his own per set (ex: Pablo Sanchez's big head fits 2001 with the 2000 framing).
         - a multi-colored team colored parallel (ex: Team Color Blast) splits by side: the hitter's art in
           the primary color, the pitcher's in the secondary. Single color settings apply to both sides.
         """
@@ -121,8 +122,12 @@ class TwoWayCardImage:
             overrides += [(card, '_includes_cutout', True) for card in (self.hitter, self.pitcher)]  # WHOLE CUTOUTS OVER THE SEAM
         if not self.layout_class.SHOWS_PHOTO_BACKGROUND:
             overrides += [(card, '_shows_photo_background', False) for card in (self.hitter, self.pitcher)]
-        if self.layout_class.PHOTO_FRAMING_SET:
-            overrides += [(card, '_photo_framing_set', self.layout_class.PHOTO_FRAMING_SET) for card in (self.hitter, self.pitcher)]
+        photo_framing_set = self.layout_class.PHOTO_FRAMING_SET
+        fictional_framing = self.hitter.fictional.two_way_photo_framing.get(self.hitter.set.value) if self.hitter.fictional else None
+        if fictional_framing:
+            photo_framing_set = Set(fictional_framing)
+        if photo_framing_set:
+            overrides += [(card, '_photo_framing_set', photo_framing_set) for card in (self.hitter, self.pitcher)]
         if self.hitter.image.parallel.is_team_colored and self.hitter.image.parallel_art_coloring == ImageColoring.MULTI:
             overrides += [(self.hitter.image, 'parallel_coloring', ParallelColoring.PRIMARY), (self.pitcher.image, 'parallel_coloring', ParallelColoring.SECONDARY)]
 

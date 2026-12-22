@@ -429,6 +429,8 @@ export type ShowdownBotCard = {
     /** Team abbreviation */
     team: string;
     league?: string | null;
+    /** Only set for made-up players (Pablo Sanchez) */
+    fictional?: { universe: string; team: { name: string; abbreviation: string } } | null;
 
     /* Overrides */
     wbc_team?: string | null;

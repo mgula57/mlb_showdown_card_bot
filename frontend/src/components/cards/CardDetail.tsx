@@ -736,16 +736,21 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
         <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${hasHeaderActions ? 'flex-1 min-w-0' : ''}`}>
             {card?.name && (
                 <Heading level="page" as="h2">
-                    <a
-                        href={card.bref_url || '#'}
-                        className={`hover:text-(--showdown-blue) transition-colors ${SLANT_ROOM_CLASS}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        {card.name.toUpperCase()}
-                    </a>
+                    {card.fictional ? (
+                        <span className={SLANT_ROOM_CLASS}>{card.name.toUpperCase()}</span>
+                    ) : (
+                        <a
+                            href={card.bref_url || '#'}
+                            className={`hover:text-(--showdown-blue) transition-colors ${SLANT_ROOM_CLASS}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            {card.name.toUpperCase()}
+                        </a>
+                    )}
                 </Heading>
             )}
+            {card?.fictional && <Plate variant="navy" size="sm" title={card.fictional.universe}>Fictional</Plate>}
 
             {enableSetSwitcher && card ? (
                 <div className="flex flex-col items-start">

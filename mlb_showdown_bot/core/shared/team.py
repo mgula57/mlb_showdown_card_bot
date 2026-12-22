@@ -1458,5 +1458,12 @@ class Team(str, Enum):
         image_width, image_height = image_size
         logo_width, logo_height = self.background_logo_size(year=year, set=set, is_alternate=is_alternate)
         x_adjustment, y_adjustment = self.background_image_paste_adjustment(year=year, set=set, is_alternate=is_alternate)
-        x_standard, y_standard = (-40, -70) if set == '2001' else ( int( (image_width - logo_width) / 2 ), int( (image_height - logo_height) / 2 ) )
+        x_standard, y_standard = Team.standard_background_logo_paste_location(set=set, logo_size=(logo_width, logo_height), image_size=image_size)
         return (x_standard + x_adjustment, y_standard + y_adjustment)
+
+    @staticmethod
+    def standard_background_logo_paste_location(set:str, logo_size:tuple[int,int], image_size:tuple[int,int]) -> tuple[int,int]:
+        """Where a background logo goes before any logo's own adjustment: the 2001 corner, otherwise centered."""
+        if set == '2001':
+            return (-40, -70)
+        return ( int( (image_size[0] - logo_size[0]) / 2 ), int( (image_size[1] - logo_size[1]) / 2 ) )

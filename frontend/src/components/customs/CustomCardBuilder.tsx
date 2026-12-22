@@ -80,6 +80,7 @@ import {
     nameOverrides, supportsTeamOverride, typeChoiceFromForm, PLAYER_TYPE_LABELS,
     hasSeenNameSuffixNotice, markNameSuffixNoticeSeen, movedSuffixesText, isSamePlayerName,
 } from '../../domain/playerOverrides';
+import { FICTIONAL_FORM_FIELDS, isFictionalPlayerId } from '../../domain/fictional';
 import PlayerOverrideFields from './PlayerOverrideFields';
 // ----------------------------------
 // MARK: - Form Interface
@@ -327,11 +328,13 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         || isProcessingCard
     )
     const isMultiYear = isMultiYearInput(form.year);
+    // Fictional players only have set regular seasons, so the period, league and overrides don't apply
+    const isFictional = isFictionalPlayerId(form.player_id);
 
     // Type: any player can be built as a hitter, pitcher or two-way card. Players the search knows as
     // two-way (both a hitter and a pitcher that season) default to Two-Way: a search pick says so
     // directly; a hand-typed name is looked up (debounced), keyed so a stale answer never applies.
-    const typedPlayerKey = form.player_type_override || form.two_way ? null : `${form.name.trim().toLowerCase()}|${form.year.trim()}`;
+    const typedPlayerKey = isFictional || form.player_type_override || form.two_way ? null : `${form.name.trim().toLowerCase()}|${form.year.trim()}`;
     const [typedTwoWayLookup, setTypedTwoWayLookup] = useState<{ key: string; isTwoWay: boolean } | null>(null);
     useEffect(() => {
         if (!typedPlayerKey || form.name.trim().length < 3) return;
@@ -351,7 +354,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
     const playerTypeChoice = formTypeChoice === 'AUTO' && isTypedTwoWayPlayer && isTwoWaySetSupported ? 'TWO_WAY' : formTypeChoice;
     const isTwoWayBuild = playerTypeChoice === 'TWO_WAY' && isTwoWaySetSupported;
     // Team: only sent while the stats period can use it
-    const isTeamOverrideSupported = supportsTeamOverride(form);
+    const isTeamOverrideSupported = !isFictional && supportsTeamOverride(form);
     const teamOverride = isTeamOverrideSupported ? form.team_override || null : null;
     const excludedParallels = isTwoWayBuild ? twoWayExcludedParallels(effectiveShowdownSet) : [];
 
@@ -1295,8 +1298,10 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                     player_type_override: selection.player_type_override,
                                                     team_override: null,
                                                     two_way: !!selection.two_way,
+                                                    ...(isFictionalPlayerId(selection.player_id) && FICTIONAL_FORM_FIELDS),
                                                 })}
                                                 offerTwoWay
+                                                searchOptions={{ include_fictional: true }}
                                             />
 
                                             {/* Showdown Set (default managed via top right corner) */}
@@ -1357,6 +1362,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                             <FormInput
                                                 label="Year*"
                                                 value={form.year}
+                                                disabled={isFictional}
                                                 className='col-span-full'
                                                 // A club from one season may not exist in another
                                                 onChange={(value) => setForm({ ...form, year: value || '', team_override: null })}
@@ -1380,7 +1386,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                 options={statsPeriodOptions}
                                                 selectedOption={form.stats_period_type}
                                                 onChange={(value) => setForm({ ...form, stats_period_type: value, split: null })}
-                                                disabled={form.league === 'MILB'}
+                                                disabled={form.league === 'MILB' || isFictional}
                                             />
 
                                             <FormDropdown
@@ -1388,6 +1394,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                                 isChanged={isChanged('league')}
                                                 options={leagueOptions}
                                                 selectedOption={form.league}
+                                                disabled={isFictional}
                                                 onChange={(value) => {
                                                     const isMiLB = value === 'MILB';
                                                     setForm({
@@ -1404,6 +1411,12 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
                                             />
 
                                             {renderStatsPeriodInputs()}
+
+                                            {isFictional && (
+                                                <p className="col-span-full text-xs text-(--text-secondary)">
+                                                    Fictional players only have regular season cards. Clear the name to go back to real players.
+                                                </p>
+                                            )}
 
                                             <PlayerOverrideFields
                                                 typeChoice={playerTypeChoice}

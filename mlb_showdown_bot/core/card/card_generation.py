@@ -11,6 +11,7 @@ import re
 # INTERNAL
 from .showdown_player_card import ShowdownPlayerCard, ImageLibrary, ImageSource, ShowdownImage, PlayerType, Team, Edition, Set
 from .images import DEFAULT_RENDER_FILE_FORMAT, ImageParallel
+from .fictional import FictionalPlayerRegistry
 from ..data.replacement_season_averages import get_replacement_hitting_avgs, get_replacement_pitching_avgs
 from ..data.stat_normalizer import StatNormalizer, StatNormalizerType
 from .stats.baseball_ref_scraper import BaseballReferenceScraper
@@ -327,6 +328,16 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         if not kwargs.get('file_format'):
             kwargs['file_format'] = DEFAULT_RENDER_FILE_FORMAT
 
+        # FICTIONAL PLAYER: STATS COME FROM THE REGISTRY, SO NOTHING IS SCRAPED OR LOOKED UP. RESOLVED BEFORE ANY
+        # OTHER SOURCE (OR THE TWO-WAY BUILD) CAN SEE AN ID THAT ISN'T A REAL PLAYER'S
+        kwargs.pop('fictional', None) # SERVER-RESOLVED ONLY
+        fictional_players = FictionalPlayerRegistry.load()
+        fictional_player = fictional_players.find_requested(kwargs)
+        if fictional_player:
+            stats = fictional_players.stats_for_request(fictional_player, kwargs)
+            if stats is not None: # NONE FOR A TWO-WAY CARD: EACH SIDE COMES BACK THROUGH HERE
+                kwargs['datasource'] = Datasource.MANUAL.value
+
         # TWO-WAY CARD: BUILD EACH SIDE THROUGH THIS SAME PIPELINE, THEN RENDER ONE IMAGE WITH BOTH
         if TwoWayCardGenerator.is_requested(kwargs):
             stage = 'two_way'
@@ -353,7 +364,9 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         # PREPARE STATS
         stage = 'stats'
         expected_source = Datasource(kwargs.get('datasource', 'BREF'))
-        if expected_source == Datasource.MANUAL:
+        if fictional_player:
+            kwargs.pop('stats', None)
+        elif expected_source == Datasource.MANUAL:
             if not stats:
                 raise Exception("Stats must be provided when datasource is MANUAL.")
             
@@ -373,6 +386,8 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         
         stats_period_type = kwargs.get('stats_period_type', 'REGULAR')
         stats_period = StatsPeriod(type=stats_period_type, **kwargs)
+        if fictional_player:
+            stats_period.source = 'Fictional'
 
         # ALL NON-MLB CARDS ARE THROUGH MLB'S API
         if not stats_period.is_mlb:
@@ -666,7 +681,7 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         # PLAYER-BASED NORMALIZERS NEED THE PLAYER'S OTHER ARCHIVED SEASONS
         # KWARGS KEEP THE RAW INPUT FOR LOGGING; THE CARD GETS THE BUILT NORMALIZER
         stat_normalizer = StatNormalizer.from_input(kwargs.get('stat_normalizer', None))
-        if stat_normalizer and stat_normalizer.type.is_player_based:
+        if stat_normalizer and stat_normalizer.type.is_player_based and not fictional_player:
             stat_normalizer.baseline = fetch_stat_normalizer_baseline(
                 normalizer_type=stat_normalizer.type,
                 bref_id=stats.get('bref_id', None) or kwargs.get('bref_id', None),
@@ -685,6 +700,7 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
             realtime_game_logs=[game_boxscore] if game_boxscore else None, 
             image=image,
             warnings=stats.get('warnings', []),
+            fictional=fictional_players.card_info(fictional_player, year=str(kwargs['year']).strip()) if fictional_player else None,
             **(kwargs | {'stat_normalizer': stat_normalizer})
         )
 
@@ -700,7 +716,7 @@ def generate_card(image_libraries: list[ImageLibrary] = None, client: Optional[C
         show_historical_points = kwargs.get("show_historical_points", False)
         in_season_trend_aggregation = kwargs.get("season_trend_date_aggregation", None)
 
-        if show_historical_points:
+        if show_historical_points and not fictional_player:
             historical_season_trends_data = generate_all_historical_yearly_cards_for_player(actual_card=card, **kwargs)
             additional_logs["historical_season_trends"] = historical_season_trends_data.as_json() if historical_season_trends_data else None
 
