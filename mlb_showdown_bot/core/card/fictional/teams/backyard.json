@@ -1,0 +1,10 @@
+{
+    "name": "Backyard",
+    "abbreviation": "BYB",
+    "primary_color": [0, 90, 156],
+    "secondary_color": [206, 17, 38],
+    "logo": "BYB",
+    "background_logo": {
+        "2001": {"size": 900, "offset": [-140, -190]}
+    }
+}

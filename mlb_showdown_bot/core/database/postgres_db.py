@@ -95,6 +95,7 @@ from ..card.variable_speed import VariableSpeedVariant
 from ..card.utils.shared_functions import convert_year_string_to_list
 from ..shared.google_drive import fetch_image_metadata
 from ..card.images import ImageMatchType, AutoImageFile
+from ..card.fictional import is_fictional_id
 from ..utils.client_context import ClientContext, EMPTY_CLIENT_CONTEXT
 from ..mlb_stats_api import Player, Roster, RosterTypeEnum, SportEnum, Standings, Schedule
 
@@ -5502,6 +5503,9 @@ class PostgresDB:
             # TWO-WAY IMAGES ARE RENDER ALTERNATES, NOT REGULAR COVERAGE (AND WOULD COLLIDE WITH THE REGULAR IMAGE'S ROW)
             if auto_image_file is None or auto_image_file.is_two_way:
                 continue
+            # FICTIONAL PLAYERS AREN'T IN ANY SET OR RELEASE POOL THIS INDEX SERVES (AND THEIR IDS ARE LONGER THAN player_id ALLOWS)
+            if is_fictional_id(auto_image_file.player_id):
+                continue
             auto_image_entries.append({
                 **auto_image_file.model_dump(exclude={'component'}),
                 'image_ids': image_data.get('image_ids', {}),
@@ -10663,6 +10667,7 @@ class PostgresDB:
                 WHERE created_on >= current_week_start 
                 and error is null 
                 and bref_id is not null
+                and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                 and created_on <= current_week_end
                 and length(year) = 4
                 GROUP BY 1
@@ -10677,6 +10682,7 @@ class PostgresDB:
                 WHERE created_on >= last_week_start
                 AND created_on < current_week_start
                 and error is null and bref_id is not null
+                and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                 and length(year) = 4
                 GROUP BY 1
 
@@ -10798,6 +10804,7 @@ class PostgresDB:
                         count(*) as num_creations
                     from internal.log_custom_card_bot
                     where bref_id is not null
+                    and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                     and length(coalesce(error, '')) = 0
                     group by 1,2
                     order by count(*) desc 
