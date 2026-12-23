@@ -321,7 +321,7 @@ def social(
     headline: str = typer.Option(None, "--headline", help="Hero title, e.g. 'Sixties Week'. Default: \"This week's challenges\""),
     subhead: str = typer.Option(None, "--subhead", help="Line under the hero title"),
     start_date: datetime = typer.Option(None, "--start-date", "-d", formats=["%Y-%m-%d"], help="The 'Week of' date shown on the slide (YYYY-MM-DD). Default: today"),
-    theme: str = typer.Option("light", "--theme", "-t", help="Slide color theme: 'light' or 'dark'", case_sensitive=False),
+    theme: str = typer.Option("dark", "--theme", "-t", help="Slide color theme: 'dark' or 'light'", case_sensitive=False),
     out: str = typer.Option(None, "--out", "-o", help="Output directory. Defaults to sim_output/challenges_{start date}/"),
     image_format: str = typer.Option("png", "--image-format", "-img", help="Image format for the slide export (challenges_1.<ext>), or 'none' to skip it.", case_sensitive=False),
 ):
