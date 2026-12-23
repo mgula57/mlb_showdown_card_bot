@@ -216,6 +216,60 @@ Lists every template (active and inactive) with slug, title, category, goal type
 
 ---
 
+## `challenges check` / `challenges create-week`
+
+Author a whole week as one JSON file, check it, then create it:
+
+```bash
+showdown_bot challenges check week.json [--set 2001 ...] [--sample]   # writes nothing
+showdown_bot challenges create-week week.json [--env dev]             # templates + live instances
+```
+
+```json
+{"challenges": [{
+  "slug": "whiteyball-82", "title": "Whiteyball", "description": "...", "category": "budget_cap",
+  "goal_type": "win_world_series", "pts_limit": 5000, "year": 1982, "replaces_abbr": "STL",
+  "player_filters": {"min_year": 1982, "max_year": 1982, "min_chart_gb_pitchers": 7,
+    "required_players": [{"bref_id": "smithoz01", "name": "Ozzie Smith", "position": "SS"}]}
+}]}
+```
+
+`min_wins` / `beat_team_abbr` go with their goal types. The year and club are single values, so dev
+and prod get the same challenge.
+
+`check` covers every Showdown set, because charts differ between sets and a rule that works in 2001
+can be unfillable (or shut out its own required player) in 2003. It fails when the club or target
+didn't play that year, a filter can't be enforced on a saved roster (e.g. `ip`), a position has
+fewer than 3 eligible players per slot, a required player breaks the challenge's rules, or none of
+the app's autofill splits produce a legal roster under the cap. It does **not** simulate a season,
+so it says nothing about how hard the goal is.
+
+---
+
+## Without a Postgres connection (`--replay-dir`)
+
+Claude cloud sessions can only make HTTPS calls, so they can't connect to Postgres, but their
+Supabase connector can run SQL. `--replay-dir` (before the subcommand) bridges the two:
+
+```bash
+showdown_bot challenges --replay-dir /tmp/week create-week week.json
+# PENDING WRITE on dev: run /tmp/week/dev/<key>.sql and save its rows to /tmp/week/dev/<key>.json
+```
+
+1. Run the command. It exits with code 3 and lists each statement it needs.
+2. Run each `.sql` file, unmodified, on the project its folder names (`dev` or `prod`), and save the
+   returned rows as the matching `.json` (a JSON array, or the connector's raw response).
+3. Run the same command again, until it finishes.
+
+A recorded INSERT is replayed, never repeated, so rerunning is safe. If a statement's outcome is
+unclear (dropped connection), look for the row before running it again. Use a new folder each week,
+since recorded reads don't refresh. Cards come from the live site's API and are cached in the
+folder; each uncached lookup adds a row to the site's search or card-view log.
+
+Implementation: [`core/database/replay_db.py`](../../core/database/replay_db.py).
+
+---
+
 ## `challenges social`
 
 Builds the socials deliverable for the live challenges: one 1080x1350 (4:5) slide. Up top, the
