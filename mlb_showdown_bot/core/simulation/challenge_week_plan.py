@@ -6,7 +6,9 @@ and affordable, autofill lands a legal roster under the cap) in every set users 
 Driven by `showdown_bot challenges check` / `create-week` - see CHALLENGES.md.
 """
 
+import itertools
 import random
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -17,7 +19,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..card.sets import Set
 from ..card.team_builder.autofill import BUCKET_QUERY_FILTERS, OFFENSE_POSITIONS, _pos_matches, autofill_team, fetch_stratified_candidates
-from ..card.team_builder.player_filters import ROSTER_RULE_KEYS, PlayerFilterSet
+from ..card.team_builder.player_filters import ROSTER_RULE_KEYS, TEAM_DEFENSE_MAX_KEYS, PlayerFilterSet
 from ..card.team_builder.team import CardSource, Team, TeamRosterSlot
 from ..database.postgres_db import PostgresDB
 from .challenge_generator import (
@@ -31,6 +33,7 @@ _ROSTER_CHECKED_FIELDS = {
     'year', 'team', 'hand', 'organization', 'league', 'points', 'command', 'outs', 'speed', 'player_type',
     'fielding', 'fielding_if', 'fielding_of', 'fielding_ca',
 }
+_CLUB_ABBR = re.compile(r'^(?!ANY$)[A-Z0-9]{2,4}$')
 _SCOPES = ('_hitters', '_pitchers', '_catchers')
 
 
@@ -49,6 +52,14 @@ class ChallengeTemplateSpec(BaseModel):
     replaces_abbr: str
     player_filters: dict
 
+    @field_validator('replaces_abbr')
+    @classmethod
+    def _one_club(cls, abbr: str) -> str:
+        abbr = abbr.strip().upper()
+        if not _CLUB_ABBR.match(abbr):
+            raise ValueError(f"'{abbr}' must be one club's abbreviation: a pool could pick different clubs in dev and prod")
+        return abbr
+
     @field_validator('player_filters')
     @classmethod
     def _filters_enforceable(cls, filters: dict) -> dict:
@@ -56,14 +67,20 @@ class ChallengeTemplateSpec(BaseModel):
             validate_player_filters(filters)
         except ChallengeError as exc:
             raise ValueError(str(exc))
-        for key in filters:
+        checked: dict = {}
+        for key, value in filters.items():
+            if key in TEAM_DEFENSE_MAX_KEYS:
+                raise ValueError(f"'{key}' isn't checked at launch, so teams over it could still play")
+            # Launch only checks a membership rule written as a list; the card picker accepts both
+            is_scalar_membership = not key.startswith(('min_', 'max_')) and key != ERA_LOCK_YEARS_KEY and not isinstance(value, list)
+            checked[key] = [value] if is_scalar_membership and value is not None else value
             if key in ROSTER_RULE_KEYS or key == ERA_LOCK_YEARS_KEY:
                 continue
             base = next((key.removesuffix(scope) for scope in _SCOPES if key.endswith(scope)), key)
             base = base.removeprefix('min_').removeprefix('max_')
             if base not in _ROSTER_CHECKED_FIELDS and not base.startswith('chart_'):
                 raise ValueError(f"'{key}' can't be checked on a saved roster, so no team could launch the challenge")
-        return filters
+        return checked
 
     @model_validator(mode='after')
     def _goal_complete(self) -> 'ChallengeTemplateSpec':
@@ -86,9 +103,14 @@ class ChallengeTemplateSpec(BaseModel):
         )
 
     @property
+    def instance_filters(self) -> dict:
+        """`player_filters` as the live instance stores them, with `era_lock_years` made real years."""
+        return ChallengeGenerator.resolve_player_filters(self.template, self.year) or {}
+
+    @property
     def card_filters(self) -> dict:
-        """The per-card part of `player_filters` (no required players / team defense totals)."""
-        return {k: v for k, v in self.player_filters.items() if k not in ROSTER_RULE_KEYS and k != ERA_LOCK_YEARS_KEY}
+        """The per-card part of `instance_filters` (no required players / team defense totals)."""
+        return {k: v for k, v in self.instance_filters.items() if k not in ROSTER_RULE_KEYS}
 
     def create(self, db: PostgresDB) -> InstanceResult:
         """Create the template and its live instance."""
@@ -154,12 +176,15 @@ class ChallengeChecker:
         {'offense': 0.52, 'rotation': 0.28, 'bullpen': 0.19, 'bench': 0.01},
         {'offense': 0.42, 'rotation': 0.38, 'bullpen': 0.18, 'bench': 0.02},
         {'offense': 0.57, 'rotation': 0.25, 'bullpen': 0.17, 'bench': 0.01},
+        {'offense': 0.47, 'rotation': 0.25, 'bullpen': 0.27, 'bench': 0.01},
     )
     # Mirrors the challenge "New Team" payload in the frontend's TeamBuilder.tsx / newTeam.ts
     NEW_TEAM_SETTINGS = {'num_starters': 5, 'min_bench': 3, 'min_bullpen': 5, 'bench_pts_multiplier': 0.2}
     # A pool of exactly one card per slot is a forced roster, not a draft
     MIN_CHOICES_PER_SLOT = 3
-    _POOL_LIMIT = 5000
+    # Autofill needs a budget. Without a cap any budget is legal, so one that drafts is enough
+    UNCAPPED_TARGETS = (5000, 7500, 10000)
+    _PAGE_SIZE = 5000  # The most `fetch_card_list` returns at once
     _PARALLEL_FETCHES = 4
 
     def __init__(self, db: PostgresDB) -> None:
@@ -187,11 +212,16 @@ class ChallengeChecker:
         return [self._check_set(spec, showdown_set, cards) for showdown_set, cards in zip(sets, pools)]
 
     def _fetch_pool(self, spec: ChallengeTemplateSpec, showdown_set: str) -> list[dict]:
-        cards = self.db.fetch_card_list(filters={**spec.card_filters, 'showdown_set': showdown_set, 'limit': self._POOL_LIMIT})
+        cards: list[dict] = []
+        for page in itertools.count(1):
+            batch = self.db.fetch_card_list(filters={**spec.card_filters, 'showdown_set': showdown_set, 'limit': self._PAGE_SIZE, 'page': page})
+            cards += batch
+            if len(batch) < self._PAGE_SIZE:
+                break
         return [card for card in cards if PlayerFilterSet(filters=spec.card_filters).matches(card)]
 
     def _check_set(self, spec: ChallengeTemplateSpec, showdown_set: str, cards: list[dict]) -> SetCheck:
-        rules = PlayerFilterSet(filters=spec.player_filters)
+        rules = PlayerFilterSet(filters=spec.instance_filters)
         check = SetCheck(showdown_set=showdown_set, pool=self._pool_counts(cards))
         slots = {position: 1 for position in OFFENSE_POSITIONS} | {'SP': 5, 'RP': 5}
         for position, needed in slots.items():
@@ -203,7 +233,8 @@ class ChallengeChecker:
 
         by_id = {card['card_id']: card for card in cards}
         failures: list[str] = []
-        for distribution in self.DISTRIBUTIONS:
+        budgets = (None,) if spec.pts_limit else self.UNCAPPED_TARGETS
+        for distribution, budget in itertools.product(self.DISTRIBUTIONS, budgets):
             check.attempts += 1
             # Resampled per draft, as the app does per click
             candidates = {
@@ -212,7 +243,7 @@ class ChallengeChecker:
             }
             result = autofill_team(
                 team=self._starting_team(spec, required), candidates_by_bucket=candidates, pts_distribution=distribution,
-                pitching_strategy=None, hitting_strategy=None,
+                pitching_strategy=None, hitting_strategy=None, pts_target=budget,
                 existing_card_points={card['card_id']: card['points'] for _, card in required},
                 defense_minimums=rules.team_defense_minimums(),
                 existing_defense=PlayerFilterSet.team_defense_totals(self._roster_rows(required)),

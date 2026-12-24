@@ -1,6 +1,7 @@
 """Offline tests for the challenge week plan and the file-backed database (no DB or network)."""
 
 import json
+from contextlib import contextmanager
 
 import pytest
 from psycopg2 import extras, sql
@@ -8,6 +9,7 @@ from typer.testing import CliRunner
 
 from mlb_showdown_bot.cli.commands import challenges
 from mlb_showdown_bot.core.database.replay_db import PendingQueries, ReplayCursor, ReplayPostgresDB, SqlRenderer
+from mlb_showdown_bot.core.simulation.challenge_generator import ChallengeError, ChallengeGenerator, InstanceResult
 from mlb_showdown_bot.core.simulation.challenge_week_plan import ChallengeChecker, ChallengeTemplateSpec, ChallengeWeekPlan
 
 
@@ -88,6 +90,10 @@ def test_cli_reports_pending_reads(tmp_path):
     {'goal_type': 'min_wins'},
     {'goal_type': 'beat_team_record'},
     {'roster_size': 20},
+    {'replaces_abbr': 'any'},
+    {'replaces_abbr': 'NYY,BOS'},
+    {'replaces_abbr': 'worst_record'},
+    {'player_filters': {'max_team_defense_if': 5}},  # Only minimums are checked at launch
 ])
 def test_unplayable_specs_are_rejected(overrides):
     with pytest.raises(ValueError):
@@ -104,7 +110,9 @@ class FakeDB:
         self.cards = cards
 
     def fetch_card_list(self, filters):
-        return self.cards
+        self.filters = dict(filters)
+        start = (filters['page'] - 1) * filters['limit']
+        return self.cards[start:start + filters['limit']]
 
 
 def full_pool() -> list[dict]:
@@ -129,3 +137,75 @@ def test_checker_flags_thin_position_and_ineligible_required_player():
     [result] = ChallengeChecker(FakeDB(cards)).check(ChallengeTemplateSpec(**spec(player_filters=filters)), ['2001'])
     assert any('RP' in p for p in result.problems)
     assert any("Star isn't eligible" in p for p in result.problems)
+
+
+def test_scalar_membership_filter_becomes_a_list():
+    assert ChallengeTemplateSpec(**spec(player_filters={'hand': 'R'})).player_filters == {'hand': ['R']}
+
+
+def test_checker_applies_era_lock_years():
+    db = FakeDB(full_pool() + [card(998, year='1990')])
+    era_locked = ChallengeTemplateSpec(**spec(player_filters={'era_lock_years': 0}))
+    [result] = ChallengeChecker(db).check(era_locked, ['2001'])
+    assert (db.filters['min_year'], db.filters['max_year']) == (1982, 1982)
+    assert result.pool['C'] == 60
+
+
+def test_checker_reads_every_page_of_the_pool(monkeypatch):
+    monkeypatch.setattr(ChallengeChecker, '_PAGE_SIZE', 50)
+    [result] = ChallengeChecker(FakeDB(full_pool())).check(ChallengeTemplateSpec(**spec(pts_limit=4000)), ['2001'])
+    assert (result.pool['C'], result.pool['SP'], result.pool['RP']) == (60, 40, 40)
+
+
+def test_checker_drafts_uncapped_challenge():
+    [result] = ChallengeChecker(FakeDB(full_pool())).check(ChallengeTemplateSpec(**spec(pts_limit=None)), ['2001'])
+    assert result.drafts > 0 and not result.problems
+
+
+def test_random_target_is_picked_once(tmp_path, monkeypatch):
+    clubs = iter(['NYY', 'BOS'])
+    monkeypatch.setattr(ChallengeGenerator, 'resolve_target', lambda self, template: (1982, next(clubs), None))
+    template = {**ChallengeTemplateSpec(**spec()).template, 'template_id': 'abc', 'replaces_pool': 'any'}
+    statements = set()
+    for _ in range(2):
+        with pytest.raises(PendingQueries) as pending:
+            ChallengeGenerator(ReplayPostgresDB(tmp_path)).create_instance(template)
+        statements.add(pending.value.queries[0].sql_path)
+    assert len(statements) == 1
+
+
+def test_prune_count_replays(tmp_path):
+    db = ReplayPostgresDB(tmp_path)
+    with pytest.raises(PendingQueries) as pending:
+        db.prune_expired_challenge_instances()
+    pending.value.queries[0].result_path.write_text('[{"instance_id": "a"}, {"instance_id": "b"}]')
+    assert db.prune_expired_challenge_instances() == 2
+
+
+def test_create_week_is_all_or_nothing(tmp_path, monkeypatch):
+    events = []
+
+    class FakeTransactionDB:
+        @contextmanager
+        def transaction(self):
+            try:
+                yield
+                events.append('commit')
+            except BaseException:
+                events.append('rollback')
+                raise
+
+        def close_connection(self):
+            pass
+
+    def create(self, db):
+        if self.slug == 'second':
+            raise ChallengeError('no such club')
+        return InstanceResult(instance_id='1', slug=self.slug, year=1982, replaces_abbr='STL')
+
+    monkeypatch.setattr(challenges, '_open_db', lambda env: FakeTransactionDB())
+    monkeypatch.setattr(ChallengeTemplateSpec, 'create', create)
+    plan = tmp_path / 'week.json'
+    plan.write_text(json.dumps({'challenges': [spec(slug='first'), spec(slug='second')]}))
+    result = CliRunner().invoke(challenges.app, ['create-week', str(plan)])
+    assert result.exit_code == 1 and events == ['rollback'] and 'Generated' not in result.output

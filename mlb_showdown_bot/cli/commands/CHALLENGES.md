@@ -235,13 +235,14 @@ showdown_bot challenges create-week week.json [--env dev]             # template
 ```
 
 `min_wins` / `beat_team_abbr` go with their goal types. The year and club are single values, so dev
-and prod get the same challenge.
+and prod get the same challenge. With a direct connection, `create-week` creates every challenge or
+none; with `--replay-dir`, rerun it to resume.
 
 `check` covers every Showdown set, because charts differ between sets and a rule that works in 2001
 can be unfillable (or shut out its own required player) in 2003. It fails when the club or target
 didn't play that year, a filter can't be enforced on a saved roster (e.g. `ip`), a position has
 fewer than 3 eligible players per slot, a required player breaks the challenge's rules, or none of
-the app's autofill splits produce a legal roster under the cap. It does **not** simulate a season,
+the app's four autofill presets produce a legal roster under the cap. It does **not** simulate a season,
 so it says nothing about how hard the goal is.
 
 ---
@@ -261,7 +262,8 @@ showdown_bot challenges --replay-dir /tmp/week create-week week.json
    returned rows as the matching `.json` (a JSON array, or the connector's raw response).
 3. Run the same command again, until it finishes.
 
-A recorded INSERT is replayed, never repeated, so rerunning is safe. If a statement's outcome is
+A recorded INSERT is replayed, never repeated, and a random year or club is picked once and kept in
+the folder, so rerunning is safe. If a statement's outcome is
 unclear (dropped connection), look for the row before running it again. Use a new folder each week,
 since recorded reads don't refresh. Cards come from the live site's API and are cached in the
 folder; each uncached lookup adds a row to the site's search or card-view log.

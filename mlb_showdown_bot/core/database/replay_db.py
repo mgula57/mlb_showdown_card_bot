@@ -16,10 +16,11 @@ Use a fresh directory per batch of work: a recorded read is never refreshed.
 import hashlib
 import json
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 from uuid import UUID
 
 import requests
@@ -223,6 +224,23 @@ class ReplayPostgresDB(PostgresDB):
         directory = Path(directory)
         self.connection = ReplayConnection(directory / ('prod' if is_archive else 'dev'))
         self.card_api = PublicCardApi(directory / 'cards')
+
+    @contextmanager
+    def transaction(self):
+        """Nothing to commit here: a rerun resumes from the recorded results instead."""
+        yield
+
+    def remember(self, key: str, compute: Callable[[], Any]) -> Any:
+        """The first non-None JSON-able value computed for `key` in this folder. Without it, a rerun
+        that picked another random year or club would ask for a second, different INSERT."""
+        path = self.connection.directory / f"{key}.remembered"
+        if path.exists():
+            return json.loads(path.read_text())
+        value = compute()
+        if value is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value))
+        return value
 
     def execute_query(self, query, filter_values=None) -> list[dict]:
         with self.connection.cursor(cursor_factory=extras.RealDictCursor) as cursor:

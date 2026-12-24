@@ -291,19 +291,22 @@ def create_week(
     """Create every template in a week plan, each with its live instance. Run `check` first."""
     plan = _load_plan(plan_path)
     db = _open_db(env)
-    pending = []
+    created, pending = [], []
     try:
-        for spec in plan.challenges:
-            try:
-                typer.echo(_describe_instance(spec.create(db)))
-            except PendingQueries as waiting:
-                # The challenges don't depend on each other, so hand over all their next statements at once
-                pending += waiting.queries
-            except ChallengeError as exc:
-                typer.echo(f"ERROR: {exc}")
-                raise typer.Exit(code=1)
+        with db.transaction():  # All or nothing, so a failed week can simply be run again
+            for spec in plan.challenges:
+                try:
+                    created.append(spec.create(db))
+                except PendingQueries as waiting:
+                    # The challenges don't depend on each other, so hand over all their next statements at once
+                    pending += waiting.queries
+    except ChallengeError as exc:
+        typer.echo(f"ERROR: {exc}")
+        raise typer.Exit(code=1)
     finally:
         db.close_connection()
+    for result in created:
+        typer.echo(_describe_instance(result))
     if pending:
         raise PendingQueries(pending)
 
