@@ -94,6 +94,13 @@ class SocialSheetReport:
                 return path
         return None
 
+    @staticmethod
+    def _chrome_command(chrome: str) -> list[str]:
+        """Shared launch flags. Chrome's sandbox can't start as root (containers), and the only page
+        ever opened is the one this class just wrote."""
+        is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+        return [chrome, "--headless=new", "--disable-gpu"] + (["--no-sandbox"] if is_root else [])
+
     @classmethod
     def write_pdf(cls, html_path: Path, pdf_path: Path) -> Optional[str]:
         """Print the rendered HTML to `pdf_path` with headless Chrome. Returns None on success, or
@@ -105,7 +112,7 @@ class SocialSheetReport:
         # `#pdf` SWITCHES THE PAGE INTO SLIDE MODE; THE VIRTUAL TIME BUDGET LETS ITS FIT-TO-PAGE
         # SCRIPT (WHICH WAITS ON FONT LOADING) FINISH BEFORE CHROME PRINTS.
         command = [
-            chrome, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--print-to-pdf-no-header",
+            *cls._chrome_command(chrome), "--no-pdf-header-footer", "--print-to-pdf-no-header",
             "--virtual-time-budget=10000", f"--print-to-pdf={pdf_path.resolve()}", html_path.resolve().as_uri() + "#pdf",
         ]
         try:
@@ -139,7 +146,7 @@ class SocialSheetReport:
             # VIEWPORT SHORTER THAN `--window-size` (LEAVING THE SHEET'S BOTTOM BLANK), SO CAPTURE A
             # TALLER WINDOW AND CROP BACK DOWN TO THE SHEET.
             command = [
-                chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--force-device-scale-factor={scale}",
+                *cls._chrome_command(chrome), "--hide-scrollbars", f"--force-device-scale-factor={scale}",
                 f"--window-size={_SHEET_SIZE[0]},{_SHEET_SIZE[1] + _CAPTURE_HEADROOM}", "--virtual-time-budget=10000",
                 f"--screenshot={image_path.resolve()}", f"{html_uri}#pdf-{page}",
             ]
