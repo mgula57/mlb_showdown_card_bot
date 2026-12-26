@@ -80,7 +80,7 @@ def _get_pool(env_var_name: str) -> 'psycopg2_pool.ThreadedConnectionPool | None
         return _pools.get(env_var_name)
 from datetime import date, datetime, timezone
 from pydantic import BaseModel, Field
-from typing import Optional, Any, Dict, Iterator, List
+from typing import Optional, Any, Callable, Dict, Iterator, List
 from enum import Enum
 
 # MODELS
@@ -96,6 +96,7 @@ from ..card.variable_speed import VariableSpeedVariant
 from ..card.utils.shared_functions import convert_year_string_to_list
 from ..shared.google_drive import fetch_image_metadata
 from ..card.images import ImageMatchType, AutoImageFile
+from ..card.fictional import is_fictional_id
 from ..utils.client_context import ClientContext, EMPTY_CLIENT_CONTEXT
 from ..mlb_stats_api import Player, Roster, RosterTypeEnum, SportEnum, Standings, Schedule
 
@@ -5539,6 +5540,9 @@ class PostgresDB:
             auto_image_file = AutoImageFile.from_name_without_component(image_name)
             # TWO-WAY IMAGES ARE RENDER ALTERNATES, NOT REGULAR COVERAGE (AND WOULD COLLIDE WITH THE REGULAR IMAGE'S ROW)
             if auto_image_file is None or auto_image_file.is_two_way:
+                continue
+            # FICTIONAL PLAYERS AREN'T IN ANY SET OR RELEASE POOL THIS INDEX SERVES (AND THEIR IDS ARE LONGER THAN player_id ALLOWS)
+            if is_fictional_id(auto_image_file.player_id):
                 continue
             auto_image_entries.append({
                 **auto_image_file.model_dump(exclude={'component'}),
@@ -11003,6 +11007,7 @@ class PostgresDB:
                 WHERE created_on >= current_week_start 
                 and error is null 
                 and bref_id is not null
+                and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                 and created_on <= current_week_end
                 and length(year) = 4
                 GROUP BY 1
@@ -11017,6 +11022,7 @@ class PostgresDB:
                 WHERE created_on >= last_week_start
                 AND created_on < current_week_start
                 and error is null and bref_id is not null
+                and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                 and length(year) = 4
                 GROUP BY 1
 
@@ -11138,6 +11144,7 @@ class PostgresDB:
                         count(*) as num_creations
                     from internal.log_custom_card_bot
                     where bref_id is not null
+                    and left(bref_id, 5) <> 'fict_' -- FICTIONAL PLAYERS HAVE NO CARD TO JOIN TO
                     and length(coalesce(error, '')) = 0
                     group by 1,2
                     order by count(*) desc 
@@ -12919,6 +12926,11 @@ class PostgresDB:
             row['template_id'] = str(row['template_id'])
         return rows
 
+    def remember(self, key: str, compute: Callable[[], Any]) -> Any:
+        """`compute()`. `ReplayPostgresDB`, whose commands are rerun until every statement has a
+        result, returns the first run's value instead, so a random pick can't change between runs."""
+        return compute()
+
     def prune_expired_challenge_instances(self, older_than_days: int = 30) -> int:
         """Delete instance rows expired more than `older_than_days` ago. Returns the count
         removed. Safe at any time - `sim_season.challenge_instance_id` is ON DELETE SET NULL,
@@ -12927,10 +12939,10 @@ class PostgresDB:
             return 0
         with self.connection.cursor() as cur:
             cur.execute(
-                "DELETE FROM internal.challenge_instance WHERE expires_at < NOW() - make_interval(days => %s)",
+                "DELETE FROM internal.challenge_instance WHERE expires_at < NOW() - make_interval(days => %s) RETURNING instance_id",
                 (older_than_days,),
             )
-            return cur.rowcount
+            return len(cur.fetchall())
 
     def create_challenge_template(
         self, slug: str, title: str, description: str, goal_type: str, goal_value: dict | None,

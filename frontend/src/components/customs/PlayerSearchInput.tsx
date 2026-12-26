@@ -49,6 +49,7 @@ interface PlayerSearchInputProps {
         exclude_career?: boolean;
         min_bwar?: number;
         limit?: number;
+        include_fictional?: boolean; // Made-up players (Pablo Sanchez), for screens that can build them
         include_mlb_api_current_season?: boolean; // TEMP: Option to include current season active players from MLB API for better results on active players
     };
 }
@@ -270,6 +271,9 @@ export function PlayerSearchInput({
                 }
                 if (searchOptions.limit !== undefined) {
                     params.append('limit', searchOptions.limit.toString());
+                }
+                if (searchOptions.include_fictional) {
+                    params.append('include_fictional', 'true');
                 }
                 if (searchOptions.include_mlb_api_current_season) {
                     params.append('include_mlb_api_current_season', 'true');
@@ -540,13 +544,18 @@ export function PlayerSearchInput({
                                         </div>
                                         
                                         {option.is_hof && <Plate variant="custom" size="sm" className="bg-(--gold) text-(--field-ink)">HOF</Plate>}
+                                        {option.is_fictional && <Plate variant="navy" size="sm">Fictional</Plate>}
                                     </div>
                                     {/* Contextual info */}
                                     <div className="text-xs text-(--text-tertiary)">
                                         {option.player_type_override && !isTwoWayRow(option) && <div className='font-bold'>{option.player_type_override.toUpperCase()}</div>}
+                                        {option.universe && <div>{option.universe}</div>}
                                         {option.award_summary && <div>Awards: {option.award_summary}</div>}
                                         {isTwoWayRow(option) ? (
-                                            <div>{option.war_type}: {option.versions!.HITTER!.war?.toFixed(1)} hitting · {option.versions!.PITCHER!.war?.toFixed(1)} pitching</div>
+                                            // Fictional players have no WAR
+                                            option.versions!.HITTER!.war != null && option.versions!.PITCHER!.war != null && (
+                                                <div>{option.war_type}: {option.versions!.HITTER!.war.toFixed(1)} hitting · {option.versions!.PITCHER!.war.toFixed(1)} pitching</div>
+                                            )
                                         ) : option.war !== undefined && option.war !== null && <div>{option.war_type}: {option.war.toFixed(1)}</div>}
                                     </div>
 

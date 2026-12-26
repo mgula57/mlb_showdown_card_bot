@@ -31,7 +31,7 @@ export function challengeDaysLeft(challenge: ChallengeInstance): number {
     return Math.max(0, Math.ceil((new Date(challenge.expires_at).getTime() - Date.now()) / 86_400_000));
 }
 
-/** Short human-readable summary of a challenge's player_filters, e.g. "NYM/NYY, L bats,
+/** Short human-readable summary of a challenge's player_filters, e.g. "NYM/NYY, Lefties only,
  *  1990–2000" — null when the challenge has no player restrictions. */
 export function challengeRestrictionsLabel(challenge: ChallengeInstance): string | null {
     const pf = challenge.player_filters;
@@ -40,7 +40,10 @@ export function challengeRestrictionsLabel(challenge: ChallengeInstance): string
     const team = pf.team as string[] | undefined;
     if (team?.length) parts.push(team.join('/'));
     const hand = pf.hand as string[] | undefined;
-    if (hand?.length) parts.push(`${hand.join('/')} bats`);
+    if (hand?.length) {
+        const hands = [...hand].sort().join('');
+        parts.push(HAND_LABELS[hands] ?? hands);
+    }
     const minYear = pf.min_year as number | undefined;
     const maxYear = pf.max_year as number | undefined;
     if (minYear != null && minYear === maxYear) parts.push(String(minYear));
@@ -57,6 +60,11 @@ export function challengeRestrictionsLabel(challenge: ChallengeInstance): string
     if (required.length) parts.push(`Must roster ${required.map(p => p.name ?? p.bref_id).join(' & ')}`);
     return parts.length ? parts.join(', ') : null;
 }
+
+/** The `hand` filter covers pitchers too, so these avoid "bats". Keyed by sorted, joined hands. */
+const HAND_LABELS: Record<string, string> = {
+    RS: 'No lefties', LS: 'No righties', L: 'Lefties only', R: 'Righties only', S: 'Switch hitters only', LR: 'No switch hitters',
+};
 
 const FIELDING_GROUP_LABELS: Record<string, string> = { if: 'IF', of: 'OF', ca: 'C' };
 

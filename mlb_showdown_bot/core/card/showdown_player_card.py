@@ -26,7 +26,7 @@ from typing import Any, ClassVar, Optional, Union
 
 # INTERNAL
 from ..shared.team import Team
-from ..shared.color import TEMPLATE_COLOR_FALLBACKS_04_05
+from ..shared.color import TEAM_TEMPLATE_COLORS_04_05, TEMPLATE_COLOR_FALLBACKS_04_05, color_name
 from ..shared.icon import Icon
 from ..shared.player_position import PositionSlot, PositionSlotParent
 from ..shared.nationality import Nationality, WBCTeam
@@ -50,6 +50,7 @@ from .images import AutoImageFile, ImageLibrary, ImageMatchScore, PlayerImageLay
 from .points import Points, PointsMetric, PointsBreakdown
 from .variable_speed import VariableSpeedVariant
 from .command_out_selections import CommandOutSelection, CommandOutSelections
+from .fictional import FictionalCardInfo
 
 from .trends.trends import TrendDatapoint
 
@@ -84,6 +85,7 @@ class ShowdownPlayerCard(BaseModel):
     player_type: PlayerType | None = None
     player_sub_type: Optional[PlayerSubType] = None
     nicknames: list[str] = []
+    fictional: Optional[FictionalCardInfo] = None # ONLY SET FOR MADE-UP PLAYERS (EX: PABLO SANCHEZ). SUPPLIES THE CLUB'S COLORS AND LOGO
 
     # OVERRIDES
     player_type_override: Optional[PlayerType] = None
@@ -358,7 +360,7 @@ class ShowdownPlayerCard(BaseModel):
             # STALE PERIOD STATS (NERFED/REGRESSED/GAME-LOG AGGREGATES) ARE RE-DERIVED IN `build_card`
             stats_period=self.stats_period.model_copy(deep=True, update={'stats': None}),
             bref_id=self.bref_id, bref_url=self.bref_url, mlb_id=self.mlb_id,
-            league=self.league, team=self.team, nationality=self.nationality,
+            league=self.league, team=self.team, nationality=self.nationality, fictional=self.fictional,
             player_type=self.player_type, player_type_override=self.player_type_override,
             team_override=self.team_override, wbc_team=self.wbc_team, wbc_year=self.wbc_year,
             is_stats_estimate=self.is_stats_estimate, chart_version=self.chart_version,
@@ -1738,6 +1740,10 @@ class ShowdownPlayerCard(BaseModel):
         Returns:
           Array with 3 string elements showing accolades for season
         """
+
+        # FICTIONAL PLAYERS HAVE NO REAL AWARDS OR LEAGUE RANKS, SO THEIR OWN STAND IN
+        if self.fictional and self.fictional.accolades:
+            return self.fictional.accolades[0:maximum] if maximum else list(self.fictional.accolades)
 
         # HELPER ATTRIBUTES 
         num_seasons = len(self.stats_period.year_list)
@@ -3868,8 +3874,9 @@ class ShowdownPlayerCard(BaseModel):
             else:
                 # TRY TO LOAD TEAM LOGO FROM FOLDER. LOAD ALTERNATE LOGOS FOR 2004/2005
                 logo_name = self.team.logo_name(year=self.median_year, is_alternate=is_alternate, set=self.set.value, is_dark=self.image.is_dark_mode)
-                logo_size_multiplier = self.team.logo_size_multiplier(year=self.median_year, is_alternate=is_alternate)
                 team_logo_path = self._team_logo_path(name=logo_name)
+                is_custom_logo = team_logo_path == self._fictional_logo_path(name=logo_name)
+                logo_size_multiplier = 1.0 if is_custom_logo else self.team.logo_size_multiplier(year=self.median_year, is_alternate=is_alternate)
                 if self.image.special_edition == SpecialEdition.NATIONALITY:
                     team_logo_path = os.path.join(os.path.dirname(__file__), 'countries', 'flags', f'{self.nationality.value}.png')
                     logo_size_multiplier = self.nationality.logo_size_multiplier
@@ -4025,6 +4032,10 @@ class ShowdownPlayerCard(BaseModel):
         # OPACITY
         team_logo_path = self._card_art_path('COOPERSTOWN') if team == Team.CCC and card_set == Set._2000 else self._team_logo_path(logo_name)
         opacity = team.background_logo_opacity(set=card_set.value)
+        # CUSTOM LOGOS ARE PLACED LIKE A STANDARD CLUB'S RATHER THAN THE WIDE MLB LOGO THEY REPLACE, UNLESS THE CLUB TUNES IT
+        is_custom_logo = team_logo_path == self._fictional_logo_path(name=logo_name)
+        placement_team = Team.SEA if is_custom_logo else team
+        custom_placement = self.fictional.team.background_logo.get(card_set.value) if is_custom_logo else None
         team_logo = Image.open(team_logo_path)
         team_logo_copy = team_logo.copy()
         team_logo_copy.putalpha(int(255 * opacity))
@@ -4035,7 +4046,9 @@ class ShowdownPlayerCard(BaseModel):
             team_logo = self._change_image_saturation(image=team_logo, saturation=0.2)
 
         # SIZE
-        size = team.background_logo_size(year=self.median_year, set=card_set.value, is_alternate=use_alternate)
+        size = placement_team.background_logo_size(year=self.median_year, set=card_set.value, is_alternate=use_alternate)
+        if custom_placement and custom_placement.size:
+            size = (custom_placement.size, custom_placement.size)
         team_logo = team_logo.resize(size=size, resample=Image.Resampling.LANCZOS)
 
         # ROTATION
@@ -4044,7 +4057,12 @@ class ShowdownPlayerCard(BaseModel):
             team_logo = team_logo.rotate(rotation, resample=Image.BICUBIC, expand=True)
 
         default_image_size = card_set.card_size
-        paste_location = self._coordinates_adjusted_for_bordering(team.background_logo_paste_location(year=self.median_year, is_alternate=use_alternate, set=card_set.value, image_size=default_image_size))
+        if custom_placement:
+            x, y = Team.standard_background_logo_paste_location(set=card_set.value, logo_size=size, image_size=default_image_size)
+            paste_location = (x + custom_placement.offset[0], y + custom_placement.offset[1])
+        else:
+            paste_location = placement_team.background_logo_paste_location(year=self.median_year, is_alternate=use_alternate, set=card_set.value, image_size=default_image_size)
+        paste_location = self._coordinates_adjusted_for_bordering(paste_location)
         return team_logo, paste_location
 
     def _template_image(self) -> Image.Image:
@@ -4202,7 +4220,11 @@ class ShowdownPlayerCard(BaseModel):
           Template color name, or its stand-in if that color's art is missing. None if nothing matches.
         """
 
-        color = self.team.color_name(year=self.median_year, is_secondary=is_secondary, is_showdown_bot_set=self.set.is_showdown_bot)
+        if self.fictional:
+            rgb = self.fictional.team.color(is_secondary=is_secondary)[:3]
+            color = TEAM_TEMPLATE_COLORS_04_05.get(rgb) or color_name(rgb)
+        else:
+            color = self.team.color_name(year=self.median_year, is_secondary=is_secondary, is_showdown_bot_set=self.set.is_showdown_bot)
         has_art = all(
             os.path.exists(self._template_img_path(f'2004-{component}-{color}'))
             for component in ['Hitter', 'Pitcher', 'STAT-HIGHLIGHTS', 'STAT-PERIOD-HOLDER']
@@ -4212,6 +4234,7 @@ class ShowdownPlayerCard(BaseModel):
     def _bot_logo_img(self) -> Image.Image:
         """ Load bot's logo to display on the bottom of the card. 
         Add the version in the bottom right corner of the logo, as well as the Era underneath.
+        Fictional players say so in place of the Era, so their cards can't pass for a real player's.
 
         Returns:
           PIL Image with Bot logo.
@@ -4243,7 +4266,7 @@ class ShowdownPlayerCard(BaseModel):
         era_text_paste_location = (0, 435)
         era_font = ImageFont.truetype(helvetica_neue_lt_path, size=70)
         era_txt_color = "#b5b5b5" if is_dark_mode else "#585858"
-        era_text = self._text_image(text=self.era.value_no_era_suffix, size=era_background_size, font=era_font, alignment="center")
+        era_text = self._text_image(text='FICTIONAL' if self.fictional else self.era.value_no_era_suffix, size=era_background_size, font=era_font, alignment="center")
         era_text_background = Image.new('RGBA', (era_background_size[0], era_background_size[1] + era_padding), color=era_background_color)
         
         # PASTE TO BLANK 500x500 IMAGE
@@ -6934,6 +6957,10 @@ class ShowdownPlayerCard(BaseModel):
             if os.path.exists(wbc_logo_path):
                 return wbc_logo_path
 
+        fictional_logo_path = self._fictional_logo_path(name=name)
+        if fictional_logo_path:
+            return fictional_logo_path
+
         alternate_substring = '-A'
         is_alternate = alternate_substring in name
         path = os.path.join(os.path.dirname(__file__), 'team_logos', f'{name}.{extension}')
@@ -6941,6 +6968,20 @@ class ShowdownPlayerCard(BaseModel):
             path = path.replace(alternate_substring, '')
 
         return path
+
+    def _fictional_logo_path(self, name:str) -> Optional[str]:
+        """Custom logo standing in for a team logo on a fictional player's card.
+
+        Args:
+          name: Name of the logo being loaded, without the extension.
+
+        Returns:
+          Full image path. None for real players, logos that aren't the team's (ex: ASG), hidden logos, or a club with no logo file.
+        """
+        is_team_logo = self.team is not None and name.split('-')[0] == self.team.value
+        if not self.fictional or not is_team_logo or self.image.hide_team_logo:
+            return None
+        return self.fictional.team.logo_path(is_alternate='-A' in name)
 
     def _coordinates_adjusted_for_bordering(self, coordinates:tuple[int,int], is_disabled:bool = False, is_forced:bool=False) -> tuple[int,int]:
         """Add padding to paste coordinates to account for a border on the image.
@@ -6999,6 +7040,10 @@ class ShowdownPlayerCard(BaseModel):
         if special_edition_color and not ignore_team_overrides:
             return special_edition_color
         
+        # FICTIONAL CLUB COLORS
+        if self.fictional and team_override is None:
+            return self.fictional.team.color(is_secondary=is_secondary_color)
+
         # GRAB FROM CURRENT TEAM COLORS
         return team.color(year=self.median_year, is_secondary=is_secondary_color, is_showdown_bot_set=self.set.is_showdown_bot)
 

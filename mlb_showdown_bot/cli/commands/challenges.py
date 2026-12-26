@@ -1,9 +1,12 @@
 import json
 from datetime import date, datetime
+from pathlib import Path
 
 import typer
+from typer.core import TyperGroup
 
 from ...core.database.postgres_db import PostgresDB
+from ...core.database.replay_db import PendingQueries, ReplayPostgresDB
 from ...core.simulation.challenge_generator import (
     MAX_YEAR_ATTEMPTS,
     MIN_ROSTER_SIZE,
@@ -17,7 +20,27 @@ from ...core.simulation.challenge_generator import (
     validate_year_pool,
 )
 
-app = typer.Typer()
+
+class _ReplayGroup(TyperGroup):
+    """Turns "this statement hasn't been run yet" (see `--replay-dir`) into instructions, for every command."""
+
+    def invoke(self, ctx: typer.Context):
+        try:
+            return super().invoke(ctx)
+        except PendingQueries as pending:
+            for query in pending.queries:
+                kind = "WRITE" if query.is_write else "read"
+                typer.echo(f"PENDING {kind} on {query.sql_path.parent.name}: run {query.sql_path} and save its rows to {query.result_path}")
+            typer.echo("Then run this same command again.")
+            raise typer.Exit(code=PENDING_EXIT_CODE)
+
+
+PENDING_EXIT_CODE = 3
+
+app = typer.Typer(cls=_ReplayGroup)
+
+# Set by the group's --replay-dir option, read by `_open_db`
+_replay_dir: Path | None = None
 
 
 def _target_db_label(env: str) -> str:
@@ -29,8 +52,20 @@ def _target_db_label(env: str) -> str:
 
 
 def _open_db(env: str) -> PostgresDB:
-    typer.echo(f"Using --env {env} ({_target_db_label(env)}).")
-    return PostgresDB(is_archive=env.lower() == "prod")
+    is_archive = env.lower() == "prod"
+    via = f" through files in {_replay_dir}" if _replay_dir else ""
+    typer.echo(f"Using --env {env} ({_target_db_label(env)}){via}.")
+    return ReplayPostgresDB(_replay_dir, is_archive=is_archive) if _replay_dir else PostgresDB(is_archive=is_archive)
+
+
+def _load_plan(plan_path: Path):
+    from ...core.simulation.challenge_week_plan import ChallengeWeekPlan
+
+    try:
+        return ChallengeWeekPlan.load(plan_path)
+    except ValueError as exc:
+        typer.echo(f"ERROR: {exc}")
+        raise typer.Exit(code=1)
 
 
 def _describe_instance(result) -> str:
@@ -44,8 +79,16 @@ def _describe_instance(result) -> str:
 
 
 @app.callback(invoke_without_command=True)
-def challenges_main():
+def challenges_main(
+    replay_dir: Path = typer.Option(
+        None, "--replay-dir",
+        help="For a machine that can't reach Postgres: write each SQL statement to this folder and read its rows back "
+             "from a file there, instead of connecting. Cards come from the public site. See CHALLENGES.md",
+    ),
+):
     """Manage Team Challenge templates/instances."""
+    global _replay_dir
+    _replay_dir = replay_dir
 
 
 @app.command("rotate")
@@ -203,6 +246,71 @@ def create_template(
         db.close_connection()
 
 
+@app.command("check")
+def check_week(
+    plan_path: Path = typer.Argument(..., exists=True, dir_okay=False, help="Week plan JSON, see CHALLENGES.md"),
+    sets: list[str] = typer.Option(None, "--set", "-s", help="Only check these Showdown sets (repeatable). Default: every set"),
+    sample: bool = typer.Option(False, "--sample", help="Show one drafted roster per challenge"),
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to read cards from"),
+):
+    """Check a week plan before creating it: rules, club and target, and whether a legal roster can
+    be drafted under the cap in every set. Writes nothing. Exits 1 if anything fails."""
+    from ...core.simulation.challenge_week_plan import ChallengeChecker
+
+    plan = _load_plan(plan_path)
+    db = _open_db(env)
+    failed = False
+    try:
+        checker = ChallengeChecker(db)
+        for spec in plan.challenges:
+            typer.echo(f"\n{spec.title} ({spec.slug})")
+            for problem in checker.target_problems(spec):
+                failed = True
+                typer.echo(f"  FAIL {problem}")
+            for index, result in enumerate(checker.check(spec, sets or checker.playable_sets())):
+                failed = failed or bool(result.problems)
+                pool = ' '.join(f"{slot}:{count}" for slot, count in result.pool.items())
+                typer.echo(f"  {'FAIL' if result.problems else 'ok  '} {result.showdown_set:<9} {result.drafts}/{result.attempts} drafts  {pool}")
+                for problem in result.problems:
+                    typer.echo(f"         {problem}")
+                if sample and index == 0 and result.sample_roster:
+                    typer.echo(f"         {checker.roster_cost(result.sample_roster)} pts: " + ', '.join(
+                        f"{card['roster_position']} {card['name']} {card['points']}" for card in result.sample_roster
+                    ))
+    finally:
+        db.close_connection()
+    if failed:
+        raise typer.Exit(code=1)
+
+
+@app.command("create-week")
+def create_week(
+    plan_path: Path = typer.Argument(..., exists=True, dir_okay=False, help="Week plan JSON, see CHALLENGES.md"),
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+):
+    """Create every template in a week plan, each with its live instance. Run `check` first."""
+    plan = _load_plan(plan_path)
+    db = _open_db(env)
+    created, pending = [], []
+    try:
+        with db.transaction():  # All or nothing, so a failed week can simply be run again
+            for spec in plan.challenges:
+                try:
+                    created.append(spec.create(db))
+                except PendingQueries as waiting:
+                    # The challenges don't depend on each other, so hand over all their next statements at once
+                    pending += waiting.queries
+    except ChallengeError as exc:
+        typer.echo(f"ERROR: {exc}")
+        raise typer.Exit(code=1)
+    finally:
+        db.close_connection()
+    for result in created:
+        typer.echo(_describe_instance(result))
+    if pending:
+        raise PendingQueries(pending)
+
+
 @app.command("social")
 def social(
     env: str = typer.Option("dev", "--env", "-e", help="Environment to read live challenges from"),
@@ -216,14 +324,12 @@ def social(
     headline: str = typer.Option(None, "--headline", help="Hero title, e.g. 'Sixties Week'. Default: \"This week's challenges\""),
     subhead: str = typer.Option(None, "--subhead", help="Line under the hero title"),
     start_date: datetime = typer.Option(None, "--start-date", "-d", formats=["%Y-%m-%d"], help="The 'Week of' date shown on the slide (YYYY-MM-DD). Default: today"),
-    theme: str = typer.Option("light", "--theme", "-t", help="Slide color theme: 'light' or 'dark'", case_sensitive=False),
+    theme: str = typer.Option("dark", "--theme", "-t", help="Slide color theme: 'dark' or 'light'", case_sensitive=False),
     out: str = typer.Option(None, "--out", "-o", help="Output directory. Defaults to sim_output/challenges_{start date}/"),
     image_format: str = typer.Option("png", "--image-format", "-img", help="Image format for the slide export (challenges_1.<ext>), or 'none' to skip it.", case_sensitive=False),
 ):
     """Build the socials deliverable for the live challenges: one 1080x1350 slide (2-3 key-player
     cards fanned out over the challenge menu) as HTML, PDF and an image."""
-    from pathlib import Path
-
     from ...core.simulation.challenge_week_report import ChallengeWeek, ChallengeWeekReport
 
     image_format_normalized = None if image_format.lower() == "none" else image_format.lower()

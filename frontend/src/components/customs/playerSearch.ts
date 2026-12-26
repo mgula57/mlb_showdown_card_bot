@@ -28,6 +28,10 @@ export interface PlayerSearchOption {
     team?: string | null;
     /** Override for player type (Hitter/Pitcher) if ambiguous */
     player_type_override?: string | null;
+    /** Made-up player, only returned when the search asks for them */
+    is_fictional?: boolean;
+    /** Fictional players: the game, show, etc. they're from */
+    universe?: string | null;
 }
 
 export type PlayerTypeKey = 'HITTER' | 'PITCHER';
