@@ -79,7 +79,7 @@ def _get_pool(env_var_name: str) -> 'psycopg2_pool.ThreadedConnectionPool | None
         return _pools.get(env_var_name)
 from datetime import date, datetime, timezone
 from pydantic import BaseModel, Field
-from typing import Optional, Any, Dict, Iterator, List
+from typing import Optional, Any, Callable, Dict, Iterator, List
 from enum import Enum
 
 # MODELS
@@ -12586,6 +12586,11 @@ class PostgresDB:
             row['template_id'] = str(row['template_id'])
         return rows
 
+    def remember(self, key: str, compute: Callable[[], Any]) -> Any:
+        """`compute()`. `ReplayPostgresDB`, whose commands are rerun until every statement has a
+        result, returns the first run's value instead, so a random pick can't change between runs."""
+        return compute()
+
     def prune_expired_challenge_instances(self, older_than_days: int = 30) -> int:
         """Delete instance rows expired more than `older_than_days` ago. Returns the count
         removed. Safe at any time - `sim_season.challenge_instance_id` is ON DELETE SET NULL,
@@ -12594,10 +12599,10 @@ class PostgresDB:
             return 0
         with self.connection.cursor() as cur:
             cur.execute(
-                "DELETE FROM internal.challenge_instance WHERE expires_at < NOW() - make_interval(days => %s)",
+                "DELETE FROM internal.challenge_instance WHERE expires_at < NOW() - make_interval(days => %s) RETURNING instance_id",
                 (older_than_days,),
             )
-            return cur.rowcount
+            return len(cur.fetchall())
 
     def create_challenge_template(
         self, slug: str, title: str, description: str, goal_type: str, goal_value: dict | None,

@@ -31,6 +31,8 @@ _CATEGORY_ORDER = list(_CATEGORY_META)
 
 # Display names for `organization` filter codes. Mirrors ORGANIZATION_LABELS in the frontend's challengeLabels.ts
 _ORGANIZATION_LABELS = {'NGL': 'Negro Leagues'}
+# The `hand` filter covers pitchers too, so these avoid "bats". Keyed by sorted, joined hands.
+_HAND_LABELS = {'RS': 'No lefties', 'LS': 'No righties', 'L': 'Lefties only', 'R': 'Righties only', 'S': 'Switch hitters only', 'LR': 'No switch hitters'}
 _FIELDING_GROUP_LABELS = {'if': 'IF', 'of': 'OF', 'ca': 'C'}
 _TEAM_DEFENSE_PATTERN = re.compile(r'^min_team_defense_(if|of)$')
 _SCOPE_LABELS = {'hitters': 'Hitters', 'pitchers': 'Pitchers', 'catchers': 'Catchers', None: 'All cards'}
@@ -104,7 +106,8 @@ class ChallengeSpotlight(BaseModel):
         if pf.get('team'):
             parts.append(f"{'/'.join(pf['team'])} players only")
         if pf.get('hand'):
-            parts.append(f"{'/'.join(pf['hand'])} bats only")
+            hands = ''.join(sorted(pf['hand']))
+            parts.append(_HAND_LABELS.get(hands, hands))
         min_year, max_year = pf.get('min_year'), pf.get('max_year')
         if not (min_year == max_year == year) and (min_year is not None or max_year is not None):
             parts.append(str(min_year) if min_year == max_year else f"{min_year or 'Any'}–{max_year or 'Any'} players")

@@ -59,7 +59,7 @@ MIN_ROSTER_SIZE = 22
 # KNOW ABOUT IT) MEANING "LOCK ELIGIBLE PLAYERS TO WITHIN THIS MANY YEARS OF WHATEVER YEAR THIS
 # INSTANCE RESOLVES TO". LETS A TEMPLATE WITH A ROTATING `year_pool` (E.G. budget_cap'S `any` /
 # `random_range`) EXPRESS AN ERA LOCK WITHOUT KNOWING THE YEAR AT AUTHORING TIME - SEE
-# `ChallengeGenerator._resolve_player_filters`, WHICH EXPANDS IT INTO A CONCRETE min_year/max_year
+# `ChallengeGenerator.resolve_player_filters`, WHICH EXPANDS IT INTO A CONCRETE min_year/max_year
 # ON THE INSTANCE'S SNAPSHOT. A TEMPLATE WITH A FIXED year_pool (E.G. legendary) DOESN'T NEED
 # THIS - IT CAN JUST HARDCODE min_year/max_year DIRECTLY SINCE THE YEAR IS ALREADY KNOWN.
 ERA_LOCK_YEARS_KEY = 'era_lock_years'
@@ -241,7 +241,7 @@ class ChallengeGenerator:
     # -- creation -------------------------------------------------------------
 
     @staticmethod
-    def _resolve_player_filters(template: dict, year: int) -> dict | None:
+    def resolve_player_filters(template: dict, year: int) -> dict | None:
         """The instance's `player_filters` snapshot. Identical to the template's unless it
         carries `era_lock_years`, in which case that marker is consumed and replaced with a
         concrete `min_year`/`max_year` window around the resolved `year` - the template stays
@@ -258,15 +258,21 @@ class ChallengeGenerator:
     def create_instance(self, template: dict) -> InstanceResult | None:
         """Resolve a year/club for `template` and insert one instance. None if no valid combo
         turned up (the template's pools don't line up with any year that has data)."""
-        target = self.resolve_target(template)
-        if target is None:
+        def resolve() -> list | None:
+            target = self.resolve_target(template)
+            if target is None:
+                return None
+            year, replaces_abbr, options = target
+            return [year, replaces_abbr, self._resolve_beat_team_record(template, replaces_abbr, options)]
+
+        resolved = self.db.remember(f"target-{template['template_id']}", resolve)
+        if resolved is None:
             return None
-        year, replaces_abbr, options = target
-        beat_team_record = self._resolve_beat_team_record(template, replaces_abbr, options)
+        year, replaces_abbr, beat_team_record = resolved
         instance_id = self.db.create_challenge_instance(
             template_id=template['template_id'], year=year, replaces_abbr=replaces_abbr,
             pts_limit=template['pts_limit'], expires_in_days=INSTANCE_LIFETIME_DAYS,
-            player_filters=self._resolve_player_filters(template, year),
+            player_filters=self.resolve_player_filters(template, year),
             roster_size=template.get('roster_size') or 25,
             beat_team_record=beat_team_record,
         )
@@ -311,7 +317,10 @@ class ChallengeGenerator:
         for category in sorted(pools):
             if self.db.has_unexpired_challenge_instance_for_category(category):
                 continue
-            for template in sorted(pools[category], key=self._lru_key):
+            pool = {str(template['template_id']): template for template in pools[category]}
+            # RANDOM TIE-BREAKS, SO REMEMBERED LIKE THE TARGET ITSELF
+            order = self.db.remember(f"rotation-{category}", lambda: sorted(pool, key=lambda template_id: self._lru_key(pool[template_id])))
+            for template in (pool[template_id] for template_id in order):
                 result = self.create_instance(template)
                 if result is not None:
                     report.created.append(result)

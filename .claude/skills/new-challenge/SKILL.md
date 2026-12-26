@@ -26,6 +26,12 @@ Every CLI command echoes `Using --env X (DATABASE_URL_...)` as its first line; c
 Python lives in the repo `.venv`: run `showdown_bot ...` and scripts as `.venv/bin/showdown_bot` /
 `.venv/bin/python` from the repo root. Never start the Flask server.
 
+**In a cloud session** Postgres is unreachable. Add `--replay-dir <new scratch folder>` before the
+subcommand and run the SQL it lists through the Supabase connector (`CHALLENGES.md` → "Without a
+Postgres connection"). `era_coverage.py` can't use it: query `internal.challenge_template` through
+the connector instead. Match the project to the folder (`dev`/`prod`); prod still needs the
+go-ahead in Step 4.
+
 ## Step 1: Suggest eras
 
 1. Run the coverage report (read-only, queries both DBs):
@@ -115,6 +121,10 @@ slug and title for its week. The coverage report counts a template as fixed-year
 one season; treat short spans the same way when judging how much of an era is "spotlighted".
 
 ## Step 3: Create in DEV
+
+For a full week, put the challenges in one JSON file and run `challenges check week.json`, fix
+anything it fails, then `challenges create-week week.json` (format in `CHALLENGES.md`). `check` tries
+every Showdown set, which catches rules that only work in one. For a single template:
 
 ```bash
 .venv/bin/showdown_bot challenges create-template --slug ... --title ... --description ... \
