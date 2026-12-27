@@ -80,7 +80,7 @@ def _get_pool(env_var_name: str) -> 'psycopg2_pool.ThreadedConnectionPool | None
         return _pools.get(env_var_name)
 from datetime import date, datetime, timezone
 from pydantic import BaseModel, Field
-from typing import Optional, Any, Callable, Dict, Iterator, List
+from typing import TYPE_CHECKING, Optional, Any, Callable, Dict, Iterator, List
 from enum import Enum
 
 # MODELS
@@ -99,6 +99,9 @@ from ..card.images import ImageMatchType, AutoImageFile
 from ..card.fictional import is_fictional_id
 from ..utils.client_context import ClientContext, EMPTY_CLIENT_CONTEXT
 from ..mlb_stats_api import Player, Roster, RosterTypeEnum, SportEnum, Standings, Schedule
+
+if TYPE_CHECKING:
+    from ..league.card_pool import LeagueCardPool
 
 
 # ----------------------------------------------------------------
@@ -1298,7 +1301,10 @@ class PostgresDB:
         if not filters:
             return filter_clauses, filter_values
         price_two_way_by_side = bool(filters.pop('two_way_side_points', False)) and source == 'bot'
-        def range_column(field_name: str) -> sql.Composable:
+        def range_column(field_name: str, is_min: bool) -> sql.Composable:
+            if source == 'wotc' and field_name == 'year':
+                # TEXT HERE, AND SOMETIMES A RANGE ("2001-2002"): BOTH ENDS HAVE TO BE IN BOUNDS
+                return sql.SQL("left(year, 4)::int" if is_min else "right(year, 4)::int")
             column = self._card_list_column(field_name, variable_speed)
             if field_name != 'points' or not price_two_way_by_side:
                 return column
@@ -1419,16 +1425,20 @@ class PostgresDB:
             if key.startswith('min_'):
                 field_name = key[4:]  # Remove 'min_' prefix
                 filter_clauses.append(sql.SQL("({field} >= %s OR {field} IS NULL)").format(
-                    field=range_column(field_name)
+                    field=range_column(field_name, is_min=True)
                 ))
                 filter_values.append(value)
 
             elif key.startswith('max_'):
                 field_name = key[4:]  # Remove 'max_' prefix
                 filter_clauses.append(sql.SQL("{field} <= %s").format(
-                    field=range_column(field_name)
+                    field=range_column(field_name, is_min=False)
                 ))
                 filter_values.append(value)
+
+            elif key == 'exclude_bref_ids':
+                filter_clauses.append(sql.SQL("(bref_id IS NULL OR bref_id <> ALL(%s))"))
+                filter_values.append(list(value))
 
             elif key == 'search':
                 # Handle search text filtering (ILIKE %value%)
@@ -14011,6 +14021,9 @@ class PostgresDB:
                     UNIQUE (league_id, user_id)         -- NULLS ARE DISTINCT, SO ANY NUMBER OF BOTS
                 );
             """)
+            # The CPU drafts for this manager until it's switched off. `user_id` stays put: the team, and every
+            # past season, is still theirs.
+            cur.execute("ALTER TABLE internal.league_member ADD COLUMN IF NOT EXISTS is_cpu_controlled BOOLEAN NOT NULL DEFAULT FALSE;")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_member_user ON internal.league_member (user_id) WHERE user_id IS NOT NULL;")
 
             cur.execute("""
@@ -14062,6 +14075,35 @@ class PostgresDB:
             cur.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_league_draft_pick_source
                     ON internal.league_draft_pick (season_id, source_card_id);
+            """)
+
+            # The id a pick's roster slot holds: a release card's UUID, or a Bot / WOTC card id (text)
+            cur.execute("""
+                DO $$ BEGIN
+                    IF (SELECT data_type FROM information_schema.columns
+                         WHERE table_schema = 'internal' AND table_name = 'league_draft_pick' AND column_name = 'release_card_id') = 'uuid' THEN
+                        ALTER TABLE internal.league_draft_pick ALTER COLUMN release_card_id TYPE TEXT USING release_card_id::text;
+                    END IF;
+                END $$;
+            """)
+
+            # LEAGUES WITHOUT A DRAFT: THE TEAM EACH MANAGER HAS ENTERED FOR THE NEXT SEASON, AND THE CARDS
+            # OF A STARTED SEASON'S TEAMS, FROZEN LIKE A PICK'S `card_data` (A CARD CAN BE ON SEVERAL TEAMS).
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_entry (
+                    member_id   UUID PRIMARY KEY REFERENCES internal.league_member(member_id) ON DELETE CASCADE,
+                    team_id     UUID NOT NULL REFERENCES internal.user_teams(team_id) ON DELETE CASCADE,
+                    entered_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                );
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_entry_team ON internal.league_entry (team_id);")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_card (
+                    season_id  UUID NOT NULL REFERENCES internal.league_season(season_id) ON DELETE CASCADE,
+                    card_id    TEXT NOT NULL,
+                    card_data  JSONB NOT NULL,
+                    PRIMARY KEY (season_id, card_id)
+                );
             """)
 
             # SEASON PLAY: `state` IS THE SIM'S CARRY-OVER BETWEEN CHUNKS (RECORDS, ROTATION
@@ -14326,7 +14368,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             """
-            SELECT m.member_id, m.league_id, m.user_id, m.display_name, m.draft_slot, m.joined_at,
+            SELECT m.member_id, m.league_id, m.user_id, m.display_name, m.draft_slot, m.joined_at, m.is_cpu_controlled,
                    p.username, us.avatar_url
               FROM internal.league_member m
               LEFT JOIN public.profiles p ON p.id::text = m.user_id
@@ -14389,6 +14431,21 @@ class PostgresDB:
             )
             return cur.rowcount > 0
 
+    def set_league_member_cpu_controlled(self, league_id: str, member_id: str, is_cpu_controlled: bool) -> bool:
+        """Hand a manager's drafting to the CPU, or give it back. Returns True if that changed anything
+        (False too for a CPU team, which has no manager to give it back to)."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE internal.league_member SET is_cpu_controlled = %s
+                 WHERE member_id = %s::uuid AND league_id = %s::uuid AND user_id IS NOT NULL AND is_cpu_controlled <> %s
+                """,
+                (is_cpu_controlled, member_id, league_id, is_cpu_controlled),
+            )
+            return cur.rowcount > 0
+
     # `state` (the sim carry-over) is deliberately left out - only the season runner reads it, via
     # `get_league_season_state`.
     _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, status, config, seed, champion_team_id, awards, summary,
@@ -14396,16 +14453,19 @@ class PostgresDB:
     _LEAGUE_SEASON_UUID_FIELDS = ('season_id', 'league_id', 'champion_team_id')
 
     def start_league_season(self, league_id: str, season_number: int, status: str, draft_slots: dict[str, int],
-                            teams: dict[str, dict], seed: int) -> str | None:
+                            teams: dict[str, dict], seed: int, cards: dict[str, dict] | None = None) -> str | None:
         """Create season `season_number` and one `user_teams` row per member (source 'league'),
         and set each member's draft slot. `teams` maps member_id -> user_teams column values
         (name, abbreviation, colors, showdown_set, roster rules); `status` is 'drafting' for a
-        draft, 'setup' when rosters are copied in afterwards. Returns the season id, or None if
-        that season already exists."""
+        draft, 'setup' when the teams come with a `roster` (slots of card_id, card_source and
+        roster_position) and maybe `lineups_from_team_id`, a team whose saved lineups to copy; `cards`
+        (card_id -> full card) then freezes the cards on them. Returns the season id, or None if that
+        season already exists."""
         if not self.connection:
             raise RuntimeError("No database connection")
         team_columns = ('user_id', 'name', 'abbreviation', 'primary_color', 'secondary_color', 'showdown_set',
-                        'pts_limit', 'roster_size', 'min_bench', 'min_bullpen', 'num_starters', 'bench_pts_multiplier')
+                        'pts_limit', 'roster_size', 'min_bench', 'min_bullpen', 'num_starters', 'bench_pts_multiplier',
+                        'logo_url', 'bullpen_order_custom')
         try:
             with self._transaction() as cur:
                 cur.execute(
@@ -14438,6 +14498,24 @@ class PostgresDB:
                         "INSERT INTO internal.league_team (season_id, member_id, team_id) VALUES (%s::uuid, %s::uuid, %s)",
                         (season_id, member_id, team_id),
                     )
+                    if team.get('roster'):
+                        extras.execute_values(
+                            cur,
+                            """
+                            INSERT INTO internal.user_team_roster
+                                (team_id, card_id, card_source, roster_position, sort_order, pick_source, updated_at) VALUES %s
+                            """,
+                            [(team_id, slot['card_id'], slot['card_source'], slot['roster_position'], index)
+                             for index, slot in enumerate(team['roster'])],
+                            template="(%s, %s, %s, %s, %s, 'IMPORTED', NOW())",
+                        )
+                    if team.get('lineups_from_team_id'):
+                        self._copy_team_lineups(cur, team['lineups_from_team_id'], team_id)
+                if cards:
+                    extras.execute_values(
+                        cur, "INSERT INTO internal.league_card (season_id, card_id, card_data) VALUES %s",
+                        [(season_id, card_id, extras.Json(card)) for card_id, card in cards.items()],
+                    )
                 cur.execute(
                     "UPDATE internal.league SET status = 'active', updated_at = NOW() WHERE league_id = %s::uuid",
                     (league_id,),
@@ -14445,6 +14523,49 @@ class PostgresDB:
         except psycopg2.errors.UniqueViolation:
             return None
         return season_id
+
+    @staticmethod
+    def _copy_team_lineups(cur, from_team_id: str, to_team_id: str) -> None:
+        cur.execute(
+            """
+            INSERT INTO internal.user_team_lineups (team_id, lineup_index, lineup_name, card_id, card_source, batting_order, updated_at)
+            SELECT %s, lineup_index, lineup_name, card_id, card_source, batting_order, NOW()
+              FROM internal.user_team_lineups WHERE team_id = %s
+            """,
+            (to_team_id, from_team_id),
+        )
+
+    def get_league_entries(self, league_id: str) -> list[dict]:
+        """The team each member has entered for the next season (leagues without a draft), as it is now."""
+        if not self.connection:
+            return []
+        rows = self.execute_query(
+            """
+            SELECT e.member_id, e.team_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
+              FROM internal.league_entry e
+              JOIN internal.league_member m ON m.member_id = e.member_id
+              JOIN internal.user_teams t ON t.team_id = e.team_id
+             WHERE m.league_id = %s::uuid
+            """,
+            (league_id,),
+        )
+        return [self._stringify_uuid_fields(dict(row), ('member_id', 'team_id')) for row in rows]
+
+    def set_league_entry(self, member_id: str, team_id: str | None) -> None:
+        """Enter a member's team for the next season, or take it out (None)."""
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            if team_id is None:
+                cur.execute("DELETE FROM internal.league_entry WHERE member_id = %s::uuid", (member_id,))
+                return
+            cur.execute(
+                """
+                INSERT INTO internal.league_entry (member_id, team_id) VALUES (%s::uuid, %s::uuid)
+                ON CONFLICT (member_id) DO UPDATE SET team_id = EXCLUDED.team_id, entered_at = NOW()
+                """,
+                (member_id, team_id),
+            )
 
     def get_league_season(self, league_id: str, season_number: int | None = None) -> dict | None:
         """A league's season by number, or its latest when `season_number` is None."""
@@ -14607,13 +14728,18 @@ class PostgresDB:
         return dict(rows[0]) if rows else None
 
     def get_league_draft_cards(self, season_id: str) -> dict[str, dict]:
-        """release_card_id -> the full card frozen when it was drafted, for every pick this season."""
+        """Roster card id -> the full card frozen when it was drafted (or when the season started, for teams
+        managers brought), for every card this season."""
         if not self.connection:
             return {}
         rows = self.execute_query(
             "SELECT release_card_id::text AS release_card_id, card_data FROM internal.league_draft_pick WHERE season_id = %s::uuid",
             (season_id,),
         )
+        if not rows:  # NO DRAFT
+            rows = self.execute_query(
+                "SELECT card_id AS release_card_id, card_data FROM internal.league_card WHERE season_id = %s::uuid", (season_id,),
+            )
         return {row['release_card_id']: row['card_data'] for row in rows}
 
     def get_league_history(self, league_id: str) -> list[dict]:
@@ -14625,7 +14751,7 @@ class PostgresDB:
             SELECT s.season_id, s.season_number, s.status, s.awards, s.completed_at, s.champion_team_id,
                    t.name AS champion_name, t.abbreviation AS champion_abbreviation,
                    t.primary_color AS champion_primary_color, t.secondary_color AS champion_secondary_color,
-                   m.display_name AS champion_member_name
+                   CASE WHEN m.member_id IS NOT NULL AND m.user_id IS NULL THEN 'CPU' ELSE m.display_name END AS champion_member_name
               FROM internal.league_season s
               LEFT JOIN internal.user_teams t ON t.team_id = s.champion_team_id
               LEFT JOIN internal.league_team lt ON lt.team_id = s.champion_team_id
@@ -14637,11 +14763,11 @@ class PostgresDB:
         )
         return [self._stringify_uuid_fields(dict(row), ('season_id', 'champion_team_id')) for row in rows]
 
-    def copy_league_season(self, league_id: str, from_season_id: str, season_number: int, seed: int) -> str | None:
+    def copy_league_season(self, league_id: str, from_season_id: str, season_number: int, seed: int, is_drafted: bool = True) -> str | None:
         """Run it back: create season `season_number` in `setup` with every team copied from
         `from_season_id` - a fresh `user_teams` row per member carrying the same identity, roster
-        slots and saved lineups - plus that season's picks, so each card keeps the version frozen
-        when it was drafted. Returns the new season id, or None if that season already exists."""
+        slots and saved lineups - plus that season's picks (or its frozen cards, if `is_drafted` is
+        False), so each card keeps the version it was frozen at. Returns the new season id, or None if that season already exists."""
         if not self.connection:
             raise RuntimeError("No database connection")
         try:
@@ -14664,9 +14790,9 @@ class PostgresDB:
                         """
                         INSERT INTO internal.user_teams
                             (user_id, name, abbreviation, primary_color, secondary_color, showdown_set, logo_url,
-                             pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, source, is_public)
+                             pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, bullpen_order_custom, source, is_public)
                         SELECT user_id, name, abbreviation, primary_color, secondary_color, showdown_set, logo_url,
-                               pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, 'league', FALSE
+                               pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, bullpen_order_custom, 'league', FALSE
                           FROM internal.user_teams WHERE team_id = %s
                         RETURNING team_id
                         """,
@@ -14681,14 +14807,7 @@ class PostgresDB:
                         """,
                         (new_team_id, old['team_id']),
                     )
-                    cur.execute(
-                        """
-                        INSERT INTO internal.user_team_lineups (team_id, lineup_index, lineup_name, card_id, card_source, batting_order, updated_at)
-                        SELECT %s, lineup_index, lineup_name, card_id, card_source, batting_order, NOW()
-                          FROM internal.user_team_lineups WHERE team_id = %s
-                        """,
-                        (new_team_id, old['team_id']),
-                    )
+                    self._copy_team_lineups(cur, old['team_id'], new_team_id)
                     cur.execute(
                         "INSERT INTO internal.league_team (season_id, member_id, team_id) VALUES (%s::uuid, %s, %s)",
                         (season_id, old['member_id'], new_team_id),
@@ -14702,6 +14821,14 @@ class PostgresDB:
                     """,
                     (season_id, from_season_id),
                 )
+                if not is_drafted:
+                    cur.execute(
+                        """
+                        INSERT INTO internal.league_card (season_id, card_id, card_data)
+                        SELECT %s::uuid, card_id, card_data FROM internal.league_card WHERE season_id = %s::uuid
+                        """,
+                        (season_id, from_season_id),
+                    )
                 cur.execute("UPDATE internal.league SET updated_at = NOW() WHERE league_id = %s::uuid", (league_id,))
         except psycopg2.errors.UniqueViolation:
             return None
@@ -14729,7 +14856,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             """
-            SELECT lt.season_id, lt.member_id, lt.team_id, m.user_id, m.display_name, m.draft_slot,
+            SELECT lt.season_id, lt.member_id, lt.team_id, m.user_id, m.display_name, m.draft_slot, m.is_cpu_controlled,
                    t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_team lt
               JOIN internal.league_member m ON m.member_id = lt.member_id
@@ -14819,51 +14946,137 @@ class PostgresDB:
         )
         return [(row['card_source'], row['card_id']) for row in rows]
 
-    # What the draft logic reads off a release card: the same snapshot fields the card search
-    # shows, so draft decisions (bot value, points cap) match what drafters see.
+    # What the draft logic reads off a pool card (`c`): the same fields the card search shows, so draft
+    # decisions (bot value, points cap) match what drafters see.
     _LEAGUE_DRAFT_CARD_COLUMNS = """
-        rc.id::text AS release_card_id, rc.source_card_id,
-        rc.card_snapshot->>'name' AS name,
-        COALESCE((rc.card_snapshot->>'points')::float, 0) AS points,
-        UPPER(rc.card_snapshot->>'player_type') AS player_type,
-        rc.card_snapshot->'positions_and_defense' AS positions_and_defense,
-        COALESCE((rc.card_snapshot->>'is_small_sample_size')::boolean, FALSE) AS is_small_sample_size,
-        rc.card_snapshot->>'bref_id' AS bref_id"""
+        c.pool_card_id AS release_card_id, c.pool_source_id AS source_card_id, c.name,
+        COALESCE(c.pool_points, 0)::float AS points, UPPER(c.player_type) AS player_type,
+        c.positions_and_defense, COALESCE(c.is_small_sample_size, FALSE) AS is_small_sample_size, c.bref_id"""
 
-    def fetch_league_draft_card(self, release_card_id: str, edition_ids: list[str]) -> dict | None:
-        """One release card's draft fields, only if it belongs to one of `edition_ids` (the
-        league's card pool). None when it doesn't, or the card no longer exists."""
+    # The CPU drafter and the points cap plan from a pool of this many cards per position group and points
+    # end, plus an even spread of what's between. A Bot set has 58k cards, and only the extremes and a
+    # few mid-priced options ever get picked.
+    _LEAGUE_POOL_TOP_CARDS = 40
+    _LEAGUE_POOL_CHEAPEST_CARDS = 60
+    _LEAGUE_POOL_SPREAD_CARDS = 60
+
+    def _league_pool_source(self, pool: 'LeagueCardPool', card_ids: list[str] | None = None) -> tuple[sql.Composable, list]:
+        """FROM subquery (aliased `c`) of every card `pool` draws from, before its player filters, each with
+        its `pool_card_id` (the id a pick and a roster slot hold), `pool_source_id` (the archived card behind
+        it) and `pool_points`. `card_ids` looks up just those cards instead, two-way sides included and
+        whether or not they're in the pool, with that in `in_pool_source`."""
+        match pool.source:
+            case 'RELEASE':
+                where, values = ("rc.id::text = ANY(%s)", [card_ids]) if card_ids is not None else \
+                                ("rc.edition_id = ANY(%s::uuid[]) AND rc.retired_at IS NULL", [pool.edition_ids])
+                return sql.SQL(f"""(
+                    SELECT card.*, rc.id::text AS pool_card_id, COALESCE(rc.source_card_id, rc.id::text) AS pool_source_id, card.points AS pool_points,
+                           (rc.edition_id = ANY(%s::uuid[]) AND rc.retired_at IS NULL) AS in_pool_source
+                      FROM internal.release_cards rc
+                     CROSS JOIN LATERAL jsonb_populate_record(NULL::card_bot, rc.card_snapshot || jsonb_build_object('id', rc.id::text)) AS card
+                     WHERE {where}
+                ) c"""), [pool.edition_ids, *values]
+            case 'BOT' | 'WOTC':
+                is_bot = pool.source == 'BOT'
+                table, points = ("card_bot", "COALESCE(cards.side_points, cards.points)") if is_bot else ("card_wotc", "cards.points")
+                if card_ids is not None:
+                    where, values = "cards.card_id = ANY(%s)", [card_ids]
+                else:
+                    where = f"cards.showdown_set = %s{f' AND cards.{self.SINGLE_ROLE_CARDS_CLAUSE}' if is_bot else ''}"
+                    values = [pool.showdown_set]
+                return sql.SQL(f"""(
+                    SELECT cards.*, cards.card_id AS pool_card_id, cards.card_id AS pool_source_id, {points} AS pool_points,
+                           cards.showdown_set = %s AS in_pool_source
+                      FROM {table} cards WHERE {where}
+                ) c"""), [pool.showdown_set, *values]
+            case _:
+                raise ValueError(f"Unknown league card pool source: {pool.source}")
+
+    def _league_pool_filters(self, pool: 'LeagueCardPool') -> tuple[sql.Composable, list]:
+        """`pool`'s player restrictions as one condition on `c`."""
+        clauses, values = self._card_list_filter_clauses(pool.source.lower(), dict(pool.filters))
+        return sql.SQL(" AND ").join([sql.SQL("TRUE"), *clauses]), values
+
+    def count_league_card_pool(self, pool: 'LeagueCardPool') -> int:
+        """How many cards a league could draft from `pool`, or players when each can only go once."""
         if not self.connection:
-            return None
+            return 0
+        source, source_values = self._league_pool_source(pool)
+        filters, filter_values = self._league_pool_filters(pool)
+        column = "COALESCE(c.bref_id, c.pool_card_id)" if pool.one_card_per_player else "c.pool_source_id"
         rows = self.execute_query(
-            f"""
-            SELECT {self._LEAGUE_DRAFT_CARD_COLUMNS}
-              FROM internal.release_cards rc
-             WHERE rc.id = %s::uuid AND rc.edition_id = ANY(%s::uuid[])
-            """,
-            (release_card_id, edition_ids),
+            sql.SQL("SELECT COUNT(DISTINCT {column}) AS card_count FROM {source} WHERE {filters}").format(
+                column=sql.SQL(column), source=source, filters=filters),
+            tuple(source_values + filter_values),
         )
-        return dict(rows[0]) if rows else None
+        return rows[0]['card_count'] if rows else 0
 
-    def fetch_league_card_pool(self, season_id: str | None, edition_ids: list[str]) -> list[dict]:
-        """Every card in the league's editions not drafted yet this season, one row per source
-        card (a card in several editions appears once). Draft fields only, no `card_data`.
-        `season_id` None = the whole pool, before any season exists."""
+    def fetch_league_draft_card(self, card_id: str, pool: 'LeagueCardPool') -> dict | None:
+        """One card's draft fields, only if it's in `pool`. None when it isn't, or no longer exists."""
+        card = next(iter(self.fetch_league_cards(pool, [card_id])), None)
+        return card if card and card['is_in_pool'] and not card['is_two_way_card'] else None
+
+    def fetch_league_cards(self, pool: 'LeagueCardPool', card_ids: list[str]) -> list[dict]:
+        """Draft fields for each of `card_ids` from `pool`'s card source, with `is_in_pool` for whether the
+        league's set and restrictions allow it."""
+        if not self.connection or not card_ids:
+            return []
+        source, source_values = self._league_pool_source(pool, card_ids=list(card_ids))
+        filters, filter_values = self._league_pool_filters(pool)
+        return [dict(row) for row in self.execute_query(
+            sql.SQL("""
+                SELECT DISTINCT ON (c.pool_card_id) {columns}, c.year::text AS year, {is_two_way} AS is_two_way_card,
+                       COALESCE(c.in_pool_source AND {filters}, FALSE) AS is_in_pool
+                  FROM {source}
+                 ORDER BY c.pool_card_id
+            """).format(
+                columns=sql.SQL(self._LEAGUE_DRAFT_CARD_COLUMNS), source=source, filters=filters,
+                is_two_way=sql.SQL("FALSE" if pool.source == 'WOTC' else "COALESCE(c.is_two_way_card, FALSE)"),
+            ),
+            tuple(filter_values + source_values),
+        )]
+
+    def fetch_league_card_pool(self, season_id: str | None, pool: 'LeagueCardPool') -> list[dict]:
+        """`pool`'s cards not drafted yet this season (nor any card of a drafted player, when each can only
+        go once), one row per source card (a card in several editions appears once). Draft fields only, no
+        `card_data`. `season_id` None = the whole pool, before any season exists.
+
+        A Bot or WOTC pool is thinned to the cards worth planning with (see `_LEAGUE_POOL_TOP_CARDS`);
+        check a single card with `fetch_league_draft_card`."""
         if not self.connection:
             return []
+        source, source_values = self._league_pool_source(pool)
+        filters, filter_values = self._league_pool_filters(pool)
+        drafted = "SELECT {column} FROM internal.league_draft_pick p WHERE p.season_id = %s::uuid AND {column} IS NOT NULL"
+        conditions = [
+            f"c.pool_card_id NOT IN ({drafted.format(column='p.release_card_id::text')})",
+            f"c.pool_source_id NOT IN ({drafted.format(column='p.source_card_id')})",
+        ]
+        if pool.one_card_per_player:
+            player_ids = drafted.format(column="p.card_data->>'bref_id'")
+            conditions.append(f"(c.bref_id IS NULL OR c.bref_id NOT IN ({player_ids}))")
         rows = self.execute_query(
-            f"""
-            SELECT DISTINCT ON (rc.source_card_id) {self._LEAGUE_DRAFT_CARD_COLUMNS}
-              FROM internal.release_cards rc
-             WHERE rc.edition_id = ANY(%s::uuid[])
-               AND NOT EXISTS (
-                   SELECT 1 FROM internal.league_draft_pick p
-                    WHERE p.season_id = %s::uuid
-                      AND (p.release_card_id = rc.id OR p.source_card_id = rc.source_card_id)
-               )
-             ORDER BY rc.source_card_id, rc.card_number NULLS LAST
-            """,
-            (edition_ids, season_id),
+            sql.SQL("""
+                WITH pool AS (
+                    SELECT DISTINCT ON (c.pool_source_id) {columns}, c.positions_list
+                      FROM {source}
+                     WHERE {filters} AND {undrafted}
+                     ORDER BY c.pool_source_id, c.pool_card_id
+                ), ranked AS (
+                    SELECT pool.*, ROW_NUMBER() OVER by_points AS points_rank,
+                           COUNT(*) OVER (PARTITION BY player_type, positions_list) AS group_size
+                      FROM pool WINDOW by_points AS (PARTITION BY player_type, positions_list ORDER BY points DESC, release_card_id)
+                )
+                SELECT release_card_id, source_card_id, name, points, player_type, positions_and_defense, is_small_sample_size, bref_id
+                  FROM ranked
+                 WHERE %s
+                    OR points_rank <= %s
+                    OR points_rank > group_size - %s
+                    OR points_rank %% GREATEST(1, group_size / %s) = 0
+            """).format(columns=sql.SQL(self._LEAGUE_DRAFT_CARD_COLUMNS), source=source, filters=filters,
+                        undrafted=sql.SQL(" AND ".join(conditions))),
+            tuple(source_values + filter_values + [season_id] * len(conditions)
+                  + [pool.source == 'RELEASE', self._LEAGUE_POOL_TOP_CARDS, self._LEAGUE_POOL_CHEAPEST_CARDS, self._LEAGUE_POOL_SPREAD_CARDS]),
         )
         return [dict(row) for row in rows]
 
@@ -14883,7 +15096,7 @@ class PostgresDB:
               FROM internal.league_team lt
               JOIN internal.user_team_roster r ON r.team_id = lt.team_id
               LEFT JOIN internal.league_draft_pick p ON p.season_id = lt.season_id AND p.release_card_id::text = r.card_id
-              LEFT JOIN internal.release_cards rc ON rc.id = p.release_card_id
+              LEFT JOIN internal.release_cards rc ON rc.id = CASE WHEN r.card_source = 'RELEASE' THEN p.release_card_id::text::uuid END
              WHERE lt.season_id = %s::uuid
              ORDER BY lt.member_id, p.overall_pick NULLS LAST, r.draft_order NULLS LAST, r.id
             """,
@@ -14891,11 +15104,24 @@ class PostgresDB:
         )
         return [self._stringify_uuid_fields(dict(row), ('member_id',)) for row in rows]
 
+    # A pick's card id, source card id, frozen card and `is_auto`, by card source. Binds `is_auto`, then the card id.
+    _LEAGUE_PICK_CARD_SELECT = {
+        'RELEASE': f"""rc.id, rc.source_card_id, {_RELEASE_CARD_DATA_COLUMN}, %s
+                          FROM {_RELEASE_CARD_DATA_FROM}
+                         WHERE rc.id = %s::uuid AND {_RELEASE_CARD_DATA_COLUMN} IS NOT NULL""",
+        'BOT': """d.id, d.id, d.card_data, %s
+                          FROM internal.dim_card d
+                         WHERE d.id = %s AND d.card_data IS NOT NULL""",
+        'WOTC': """w.card_id, w.card_id, w.card_data, %s
+                          FROM card_wotc w
+                         WHERE w.card_id = %s AND w.card_data IS NOT NULL LIMIT 1""",
+    }
+
     def record_league_draft_pick(self, season_id: str, overall_pick: int, round: int, member_id: str, team_id: str,
-                                 release_card_id: str, roster_position: str, is_auto: bool,
+                                 release_card_id: str, card_source: str, roster_position: str, is_auto: bool,
                                  expected_positions: list[str] | None = None) -> bool:
         """Record one pick and add the card to the member's roster, atomically. The pick's
-        `card_data` (and source card id) are copied from the release card in the same statement,
+        `card_data` (and source card id) are copied from the card's `card_source` in the same statement,
         freezing the card as drafted.
 
         The caller validates the pick against the board as it read it; this re-checks under a
@@ -14930,14 +15156,12 @@ class PostgresDB:
                     WITH pick AS (
                         INSERT INTO internal.league_draft_pick
                             (season_id, overall_pick, round, member_id, release_card_id, source_card_id, card_data, is_auto)
-                        SELECT %s::uuid, %s, %s, %s::uuid, rc.id, rc.source_card_id, {self._RELEASE_CARD_DATA_COLUMN}, %s
-                          FROM {self._RELEASE_CARD_DATA_FROM}
-                         WHERE rc.id = %s::uuid AND {self._RELEASE_CARD_DATA_COLUMN} IS NOT NULL
+                        SELECT %s::uuid, %s, %s, %s::uuid, {self._LEAGUE_PICK_CARD_SELECT[card_source]}
                         RETURNING release_card_id
                     ), slot AS (
                         INSERT INTO internal.user_team_roster
                             (team_id, card_id, card_source, roster_position, sort_order, draft_order, pick_source, updated_at)
-                        SELECT %s::uuid, release_card_id::text, 'RELEASE', %s, %s, %s, 'DRAFT', NOW() FROM pick
+                        SELECT %s::uuid, release_card_id::text, %s, %s, %s, %s, 'DRAFT', NOW() FROM pick
                         RETURNING team_id
                     )
                     UPDATE internal.user_teams t SET updated_at = NOW()
@@ -14945,9 +15169,9 @@ class PostgresDB:
                     RETURNING t.team_id
                     """,
                     (season_id, overall_pick, round, member_id, is_auto, release_card_id,
-                     team_id, roster_position, overall_pick, overall_pick),
+                     team_id, card_source, roster_position, overall_pick, overall_pick),
                 )
-                if cur.fetchone() is None:  # THE RELEASE CARD (OR ITS CARD DATA) IS GONE
+                if cur.fetchone() is None:  # THE CARD (OR ITS CARD DATA) IS GONE
                     raise _LeagueWriteRejected()
         except (_LeagueWriteRejected, psycopg2.errors.UniqueViolation):
             return False

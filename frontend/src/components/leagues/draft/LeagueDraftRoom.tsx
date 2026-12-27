@@ -6,16 +6,17 @@ import { Tabs } from '../../shared/Tabs';
 import { DraftPositionModal, type DraftPositionOption } from '../../team_builder/DraftPositionModal';
 import { type PendingSlot, getSearchFiltersForSlot, pendingSlotHighlight, pendingSlotLabel } from '../../team_builder/draftSlot';
 import { PendingSlotChip } from '../../team_builder/PendingSlotChip';
-import { CardSource } from '../../../types/cardSource';
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
-import { makeDraftPick, moveRosterPlayer, type League } from '../../../api/leagues';
+import { makeDraftPick, moveRosterPlayer, setMemberCpuControl, type League } from '../../../api/leagues';
 import type { RosterMove } from '../../../domain/roster';
+import { useResumeStalledDraft } from '../../../hooks/useResumeStalledDraft';
 import { useLeagueDraft } from '../../../hooks/useLeagueDraft';
 import { useCardMap } from '../../../hooks/useCardMap';
 import { useDraftQueue } from '../../../hooks/useDraftQueue';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
-import { errorMessage } from '../leagueUi';
+import { errorMessage, leaguePoolSource } from '../leagueUi';
 import { InlineError } from '../../shared/InlineError';
+import { SoftNotice } from '../../shared/SoftNotice';
 import { buttonClass } from '../../shared/buttonStyles';
 import { DraftBoard, DraftBoardSkeleton } from './DraftBoard';
 import { DraftClock, DraftClockSkeleton, DraftPickStrip, DraftPickStripSkeleton, DraftTopBar } from './DraftHeader';
@@ -23,12 +24,10 @@ import { DraftHistory } from './DraftHistory';
 import { DraftQueuePanel } from './DraftQueuePanel';
 import { DraftTeamFab } from './DraftTeamFab';
 import { DraftTeamPanel } from './DraftTeamPanel';
-import { draftView, legalDraftSlots, rosterPoints } from './draftView';
+import { cardPoolFilters, draftView, legalDraftSlots, pickCardRef, poolCardId, rosterPoints } from './draftView';
 
-const LOCKED_FILTERS = ['release_edition_id'];
 // The pool leads with the best cards, not a release's card-number order
 const POOL_DEFAULT_SORT = { sort_by: 'points', sort_direction: 'desc' };
-const NO_IDS: string[] = [];
 const CONTENT_CLASS = 'flex-1 w-full max-w-[1800px] mx-auto py-3 md:py-0 flex flex-col gap-3';
 // Desktop drops the content's vertical padding so the team column runs flush top to bottom; the rest re-adds it
 const DESKTOP_PY_CLASS = 'md:py-3';
@@ -73,16 +72,29 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
     const [picking, setPicking] = useState<string | null>(null);
     const [pickError, setPickError] = useState<string | null>(null);
     const [isLive, setIsLive] = useState(true);
+    const [savingCpu, setSavingCpu] = useState(false);
 
-    const { data, setData, error } = useLeagueDraft(token, league.league_id, seasonNumber, isLive);
+    const { data, setData, error, refresh } = useLeagueDraft(token, league.league_id, seasonNumber, isLive);
     const draft = data?.draft ?? null;
     const view = useMemo(() => (draft ? draftView(draft, myMemberId) : null), [draft, myMemberId]);
     const pickSlots = useMemo(
-        () => (draft?.picks ?? []).map(pick => ({ card_id: pick.release_card_id, card_source: CardSource.RELEASE })),
-        [draft?.picks],
+        () => (draft?.picks ?? []).map(pick => pickCardRef(pick, league.settings)),
+        [draft?.picks, league.settings],
     );
     const { cardMap, loading: cardsLoading } = useCardMap(pickSlots, token);
-    const queue = useDraftQueue(league.league_id, seasonNumber, view?.draftedIds ?? NO_IDS);
+    // Only members can restart it
+    useResumeStalledDraft(token, league.league_id, seasonNumber, myMemberId && view?.isCpuUp ? draft?.next_pick ?? null : null, setData);
+    // With one card per player, a pick takes the rest of that player's cards too
+    const takenPlayerIds = useMemo(
+        () => (league.settings.one_card_per_player ? (draft?.picks ?? []).flatMap(pick => pick.bref_id ?? []) : []),
+        [draft?.picks, league.settings.one_card_per_player],
+    );
+    const isTaken = useMemo(() => {
+        const draftedIds = new Set(view?.draftedIds);
+        const players = new Set(takenPlayerIds);
+        return (card: CardDatabaseRecord) => draftedIds.has(poolCardId(card, league.settings)) || (!!card.bref_id && players.has(card.bref_id));
+    }, [view?.draftedIds, takenPlayerIds, league.settings]);
+    const queue = useDraftQueue(league.league_id, seasonNumber, isTaken);
 
     // Stop refreshing once the draft is done, and hand off to season setup
     const isComplete = !!view?.isComplete;
@@ -96,9 +108,13 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isComplete]);
 
+    // Polling hands over a new `league` each time, so the filters are keyed on what's in them
+    const leagueFiltersKey = JSON.stringify(cardPoolFilters(league));
+    const leagueFilters = useMemo<Partial<FilterSelections>>(() => JSON.parse(leagueFiltersKey), [leagueFiltersKey]);
+    const lockedFilters = useMemo(() => Object.keys(leagueFilters).filter(key => leagueFilters[key as keyof FilterSelections]?.toString()), [leagueFilters]);
     const poolFilters = useMemo<Partial<FilterSelections>>(
-        () => ({ release_edition_id: league.edition_ids, ...getSearchFiltersForSlot(pendingSlot) }),
-        [league.edition_ids, pendingSlot],
+        () => ({ ...leagueFilters, ...getSearchFiltersForSlot(pendingSlot) }),
+        [leagueFilters, pendingSlot],
     );
 
     /** A click on an empty slot of my roster: open the player pool filtered to what fits it. */
@@ -123,6 +139,20 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
             // A 409 means the board moved - the Realtime ping for that pick brings it up to date
         } finally {
             setPicking(null);
+        }
+    }
+
+    /** Hand my picks to the CPU, or take them back. */
+    async function setCpuPicking(memberId: string, enabled: boolean) {
+        setSavingCpu(true);
+        setPickError(null);
+        try {
+            await setMemberCpuControl(token, league.league_id, memberId, enabled);
+            await refresh();
+        } catch (err) {
+            setPickError(errorMessage(err));
+        } finally {
+            setSavingCpu(false);
         }
     }
 
@@ -187,11 +217,12 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
     const poolPanel = (
         <div className={`min-h-[60vh] overflow-hidden ${GUTTER_CLASS}`}>
             <ShowdownCardSearch
-                source={CardSource.RELEASE}
+                source={leaguePoolSource(league.settings)}
                 defaultFilters={poolFilters}
-                lockedFilters={LOCKED_FILTERS}
+                lockedFilters={lockedFilters}
                 defaultSort={POOL_DEFAULT_SORT}
                 excludeIds={view.draftedIds}
+                excludePlayerIds={takenPlayerIds}
                 disableLocalStorage
                 enableThumbnailView
                 compact
@@ -253,12 +284,27 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                     isCommissioner={isCommissioner}
                     autoPicking={picking === 'auto'}
                     onAutoPick={() => pick(null)}
+                    onHandToCpu={myMemberId ? () => setCpuPicking(myMemberId, true) : undefined}
+                    handingToCpu={savingCpu}
                     onOpenBigBoard={onOpenBigBoard}
                 />
             </DraftTopBar>
             <DraftPickStrip draft={draft} view={view} myMemberId={myMemberId} />
             <div className={CONTENT_CLASS}>
                 {pickError && !confirmCard && <div className={`${GUTTER_CLASS} md:pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
+
+                {myMemberId && view.isCpuPickingForMe && !view.isComplete && (
+                    <div className={`${GUTTER_CLASS} md:pt-3`}>
+                        <SoftNotice>
+                            <div className="flex items-center justify-between gap-3">
+                                <span>The CPU is making your picks. It goes by its own judgment, not your queue.</span>
+                                <button type="button" onClick={() => setCpuPicking(myMemberId, false)} disabled={savingCpu} className={buttonClass('primary', 'sm', 'shrink-0')}>
+                                    {savingCpu && <FaSpinner className="animate-spin" />} Take over
+                                </button>
+                            </div>
+                        </SoftNotice>
+                    </div>
+                )}
 
                 {isDesktop ? (
                     <div className="grid grid-cols-3 items-start">
@@ -324,7 +370,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                     <DraftPositionModal
                         card={confirmCard}
                         options={confirmOptions}
-                        onSelect={position => pick(confirmCard.id, position)}
+                        onSelect={position => pick(poolCardId(confirmCard, league.settings), position)}
                         onClose={() => { setConfirmCard(null); setPickError(null); }}
                         savingPosition={picking}
                         disabled={!view.isMyTurn}
@@ -335,7 +381,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                             // Nothing fits - the server only allows this when no card left in the pool fits either
                             <div className="flex flex-col items-start gap-2">
                                 <p className="text-[12px] text-(--text-secondary)">No open spot on your roster fits this card. If nothing left in the pool fits either, it can be drafted out of position.</p>
-                                <button type="button" onClick={() => pick(confirmCard.id)} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
+                                <button type="button" onClick={() => pick(poolCardId(confirmCard, league.settings))} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
                                     {picking === 'any' ? <FaSpinner className="animate-spin" /> : <FaHandPointer />}
                                     Draft anyway
                                 </button>

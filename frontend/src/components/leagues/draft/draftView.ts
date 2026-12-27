@@ -1,7 +1,10 @@
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
-import type { DraftMyRoster, DraftPick, DraftState, LeagueSettings, LeagueTeam, LuxuryTax } from '../../../api/leagues';
+import type { DraftMyRoster, DraftPick, DraftState, League, LeagueSettings, LeagueTeam, LuxuryTax } from '../../../api/leagues';
 import { TWO_WAY_PTS_MULTIPLIER, benchBullpenSlotCounts, effectiveBenchBullpenMinimums, getEligiblePositions } from '../../../domain/roster';
 import { CardSource } from '../../../types/cardSource';
+import type { FilterSelections } from '../../cards/ShowdownCardSearch';
+import { cleanPlayerFilters } from '../../../domain/playerFilters';
+import { isCpuSeat, leaguePoolSource } from '../leagueUi';
 import type { DepthChartTeam } from '../../team_builder/DepthChartPanel';
 import type { FieldViewRosterData } from '../../team_builder/FieldView';
 
@@ -36,18 +39,42 @@ export function luxuryTaxCost(points: number, cap: number, tax: LuxuryTax): { to
     return { total: tax.buy_in + amount, tax: amount };
 }
 
+/** A pick's card as a roster slot points at it. */
+export const pickCardRef = (pick: DraftPick, settings: LeagueSettings) => ({ card_id: pick.release_card_id, card_source: leaguePoolSource(settings) });
+
+/** The id a card from the league's pool is drafted by: a release's own card id, or the shared `card_id`. */
+export const poolCardId = (card: Pick<CardDatabaseRecord, 'id' | 'card_id'>, settings: LeagueSettings): string =>
+    leaguePoolSource(settings) === CardSource.RELEASE ? card.id : card.card_id;
+
+/** The league's card pool as card search filters. All of them are fixed for the league. */
+export function cardPoolFilters({ settings, edition_ids, showdown_set }: Pick<League, 'settings' | 'edition_ids' | 'showdown_set'>): Partial<FilterSelections> {
+    const limits = cleanPlayerFilters(settings.player_filters);
+    // The search starts Bot cards on MLB, which would hide everything in a pool of, say, Negro League teams
+    const isTeamLimited = !!(limits.organization || limits.league || limits.team);
+    return {
+        ...(leaguePoolSource(settings) === CardSource.RELEASE ? { release_edition_id: edition_ids } : { showdown_set: [showdown_set] }),
+        ...(isTeamLimited ? { organization: [] } : {}),
+        ...limits,
+    };
+}
+
 /** Lookups every draft view needs, derived once from the polled draft state. */
 export function draftView(draft: DraftState, myMemberId: string | null) {
     const teamsByMember = new Map(draft.teams.map(team => [team.member_id, team]));
     const pickAt = new Map(draft.picks.map(pick => [`${pick.round}:${pick.member_id}`, pick]));
     const onTheClock = draft.on_the_clock_member_id ? teamsByMember.get(draft.on_the_clock_member_id) ?? null : null;
+    const isCpuPickingForMe = !!myMemberId && !!teamsByMember.get(myMemberId)?.is_cpu_controlled;
     return {
         teams: [...draft.teams].sort((a, b) => (a.draft_slot ?? 0) - (b.draft_slot ?? 0)),
         teamsByMember,
         /** The pick a team made in a round, if it has. */
         pickFor: (round: number, memberId: string) => pickAt.get(`${round}:${memberId}`) ?? null,
         onTheClock,
-        isMyTurn: !!myMemberId && draft.on_the_clock_member_id === myMemberId,
+        /** The CPU has the pick on the clock. */
+        isCpuUp: !!onTheClock && isCpuSeat(onTheClock),
+        /** I handed my drafting to the CPU (or the commissioner did). */
+        isCpuPickingForMe,
+        isMyTurn: !!myMemberId && !isCpuPickingForMe && draft.on_the_clock_member_id === myMemberId,
         lastPick: draft.picks.length ? draft.picks[draft.picks.length - 1] : null,
         isComplete: draft.next_pick === null,
         draftedIds: draft.picks.map(pick => pick.release_card_id),
@@ -60,7 +87,7 @@ export type DraftView = ReturnType<typeof draftView>;
  *  ids), plus how many required spots are still open. */
 export function teamRoster(picks: DraftPick[], team: LeagueTeam, settings: LeagueSettings) {
     const mine = picks.filter(pick => pick.member_id === team.member_id);
-    const ref = (pick: DraftPick) => ({ card_id: pick.release_card_id, card_source: CardSource.RELEASE });
+    const ref = (pick: DraftPick) => pickCardRef(pick, settings);
     const lineupPicks = mine.filter(pick => LINEUP_POSITIONS.includes(pick.roster_position ?? ''));
     const pitcherPicks = mine.filter(pick => pick.roster_position?.startsWith('SP') || BULLPEN_POSITIONS.includes(pick.roster_position ?? ''));
 

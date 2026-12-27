@@ -49,6 +49,10 @@ class NotificationKind(str, Enum):
     LEAGUE_ON_THE_CLOCK = 'league_on_the_clock'
     # The commissioner removed you from a league
     LEAGUE_REMOVED = 'league_removed'
+    # The commissioner started a season with the teams everyone brought (leagues without a draft)
+    LEAGUE_SEASON_START = 'league_season_start'
+    # The commissioner had the CPU take over your drafting
+    LEAGUE_CPU_TAKEOVER = 'league_cpu_takeover'
     # A season's regular season is over (members)
     LEAGUE_REGULAR_SEASON_END = 'league_regular_season_end'
     # A season is over (members)
@@ -81,6 +85,8 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_DRAFT_START: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_ON_THE_CLOCK: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REMOVED: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_SEASON_START: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_CPU_TAKEOVER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REGULAR_SEASON_END: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_SEASON_COMPLETE: NotificationGroup.LEAGUES,
     NotificationKind.LIVE_GAME_ACCEPTED: NotificationGroup.GAMES,
@@ -175,14 +181,25 @@ class Notifier:
             self._send_league(league, actor_id, [removed_user_id], NotificationKind.LEAGUE_REMOVED)
 
     @_best_effort
+    def league_cpu_took_over(self, league: dict, user_id: str, actor_id: str) -> None:
+        """Only reaches them when someone else did it: `_send` never notifies you about your own actions."""
+        self._send_league(league, actor_id, [user_id], NotificationKind.LEAGUE_CPU_TAKEOVER)
+
+    @_best_effort
     def league_draft_started(self, league: dict, members: list[dict], actor_id: str) -> None:
         self._send_league(league, actor_id, [m.get('user_id') for m in members], NotificationKind.LEAGUE_DRAFT_START)
 
     @_best_effort
-    def league_draft_advanced(self, league: dict, picker_id: str, on_the_clock: Optional[dict]) -> None:
+    def league_season_started(self, league: dict, members: list[dict], actor_id: str) -> None:
+        """A season started without a draft: everyone can set their lineup."""
+        self._send_league(league, actor_id, [m.get('user_id') for m in members], NotificationKind.LEAGUE_SEASON_START)
+
+    @_best_effort
+    def league_draft_advanced(self, league: dict, picker_id: Optional[str], on_the_clock: Optional[dict]) -> None:
         """After a pick (and any bot picks after it): everyone else's "on the clock" is done, and whoever
-        is up now hears about it, unless they already have an unread one for this league."""
-        up_next = on_the_clock.get('user_id') if on_the_clock else None
+        is up now hears about it, unless they already have an unread one for this league or the CPU
+        is picking for them."""
+        up_next = on_the_clock.get('user_id') if on_the_clock and not on_the_clock.get('is_cpu_controlled') else None
         self.db.mark_stale_notifications_read(NotificationKind.LEAGUE_ON_THE_CLOCK.value, 'league', str(league['league_id']), up_next)
         if up_next:
             self._send_league(league, picker_id, [up_next], NotificationKind.LEAGUE_ON_THE_CLOCK, skip_if_unread=True)

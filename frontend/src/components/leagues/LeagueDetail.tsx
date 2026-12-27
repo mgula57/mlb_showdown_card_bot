@@ -4,7 +4,7 @@ import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import { fetchLeague, type LeagueState } from '../../api/leagues';
 import { usePolling } from '../../hooks/usePolling';
-import { SEASON_STATUS_LABEL } from './leagueUi';
+import { SEASON_STATUS_LABEL, isDraftLeague, waitingLabel } from './leagueUi';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
@@ -41,8 +41,8 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
     const season = state?.season ?? null;
     const [isJoinOpen, setIsJoinOpen] = useState(false);
 
-    // No draft to show until the commissioner starts one
-    const hasNoDraft = isDraftOpen && !!state && !season;
+    // No draft to show until the commissioner starts one, or ever in a league of brought teams
+    const hasNoDraft = isDraftOpen && !!state && (!season || !isDraftLeague(state.league.settings));
     useEffect(() => {
         if (hasNoDraft) onNavigate(base, true);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -61,7 +61,9 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
     const isVisitor = !myMemberId;
     const canJoin = isVisitor && league.status === 'open' && members.length < league.settings.team_count;
 
-    if (isDraftOpen && season) {
+    const isDraft = isDraftLeague(league.settings);
+
+    if (isDraftOpen && season && isDraft) {
         return (
             <LeagueDraftScreen
                 state={state}
@@ -93,7 +95,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
                     <Heading level="page" fit>{league.name}</Heading>
                     <p className="text-[12px] text-(--text-secondary)">
                         Set {league.showdown_set}
-                        {season ? ` · Season ${season.season_number} · ${SEASON_STATUS_LABEL[season.status]}` : ' · Waiting for the draft'}
+                        {season ? ` · Season ${season.season_number} · ${SEASON_STATUS_LABEL[season.status]}` : ` · ${waitingLabel(league.settings)}`}
                         {isCommissioner ? ' · You run this league' : isVisitor ? " · You're looking in on a public league" : ''}
                     </p>
                 </div>
@@ -107,7 +109,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
                     <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('primary', 'sm')}>
                         <FaArrowRightToBracket className="text-[11px]" /> {isVisitor ? 'Watch draft' : 'Join draft'}
                     </button>
-                ) : season && (
+                ) : season && isDraft && (
                     <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('secondary', 'sm')}>
                         <FaListOl className="text-[11px]" /> <span><span className="hidden sm:inline">Draft </span>results</span>
                     </button>
@@ -138,7 +140,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
                             token={token}
                             userId={userId}
                             onStateChange={setData}
-                            onDraftStarted={async () => { await refresh(); onNavigate(`${base}/draft`); }}
+                            onStarted={async () => { await refresh(); onNavigate(`${base}/${isDraft ? 'draft' : 'season'}`, !isDraft); }}
                             onLeft={onBack}
                         />
                     )}

@@ -24,24 +24,23 @@ function save(key: string, cards: CardDatabaseRecord[]) {
 /**
  * The drafter's own ranked wish list for one league season's draft. Kept in this browser
  * (localStorage) - it's private, and only steers the drafter's own picks. Cards are stored whole
- * so the list renders without refetching. Anything in `draftedIds` is hidden as soon as it's
- * drafted, and pruned from storage on the next change.
+ * so the list renders without refetching. Anything `isTaken` (memoize it) is hidden as soon as
+ * it is, and pruned from storage on the next change.
  */
-export function useDraftQueue(leagueId: string, seasonNumber: number, draftedIds: string[]) {
+export function useDraftQueue(leagueId: string, seasonNumber: number, isTaken: (card: CardDatabaseRecord) => boolean) {
     const key = `${STORAGE_PREFIX}:${leagueId}:${seasonNumber}`;
     const [stored, setStored] = useState<CardDatabaseRecord[]>(() => load(key));
-    const drafted = useMemo(() => new Set(draftedIds), [draftedIds]);
 
     // Each change also prunes cards drafted since (by anyone), so the saved list doesn't grow stale
     const update = useCallback((next: (cards: CardDatabaseRecord[]) => CardDatabaseRecord[]) => {
         setStored(prev => {
-            const cards = next(prev.filter(card => !drafted.has(card.id)));
+            const cards = next(prev.filter(card => !isTaken(card)));
             save(key, cards);
             return cards;
         });
-    }, [key, drafted]);
+    }, [key, isTaken]);
 
-    const queue = useMemo(() => stored.filter(card => !drafted.has(card.id)), [stored, drafted]);
+    const queue = useMemo(() => stored.filter(card => !isTaken(card)), [stored, isTaken]);
     const queuedIds = useMemo(() => new Set(queue.map(card => card.id)), [queue]);
 
     return {

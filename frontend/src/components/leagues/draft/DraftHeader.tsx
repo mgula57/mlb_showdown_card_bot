@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { FaAnglesLeft, FaAnglesRight, FaDisplay, FaRobot, FaSpinner, FaTrophy } from 'react-icons/fa6';
+import { FaAnglesLeft, FaAnglesRight, FaDisplay, FaPersonWalkingArrowRight, FaRobot, FaSpinner, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../../shared/TeamChip';
 import type { DraftState, LeagueTeam } from '../../../api/leagues';
 import { leagueTeamIdentity } from '../leagueUi';
@@ -49,12 +49,15 @@ type ClockProps = {
     isCommissioner: boolean;
     autoPicking: boolean;
     onAutoPick: () => void;
+    /** Hand all my picks to the CPU. Missing for spectators. */
+    onHandToCpu?: () => void;
+    handingToCpu: boolean;
     onOpenBigBoard: () => void;
 };
 
 /** Who's on the clock and the draft actions - lives in the top bar. */
-export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPicking, onAutoPick, onOpenBigBoard }: ClockProps) {
-    const { onTheClock, isMyTurn, isComplete } = view;
+export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPicking, onAutoPick, onHandToCpu, handingToCpu, onOpenBigBoard }: ClockProps) {
+    const { onTheClock, isMyTurn, isComplete, isCpuPickingForMe } = view;
     const picksUntilMine = myMemberId ? draft.upcoming.findIndex(p => p.member_id === myMemberId) : -1;
     const canAutoPick = !isComplete && (isMyTurn || isCommissioner);
 
@@ -68,7 +71,7 @@ export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPickin
                 <div className="flex flex-col min-w-0">
                     <div className={`${CAPS_LABEL_CLASS} text-(--text-tertiary) truncate`}>
                         On the clock · Pick {draft.next_pick} · Rd {draft.current_round}
-                        {!isMyTurn && picksUntilMine > 0 && <span className="text-(--showdown-red)"> · You're up in {picksUntilMine}</span>}
+                        {!isMyTurn && !isCpuPickingForMe && picksUntilMine > 0 && <span className="text-(--showdown-red)"> · You're up in {picksUntilMine}</span>}
                     </div>
                     <div className="flex items-center gap-2 min-w-0">
                         {onTheClock && <TeamChip team={leagueTeamIdentity(onTheClock)} size="sm" />}
@@ -84,8 +87,14 @@ export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPickin
                 <button type="button" onClick={onOpenBigBoard} className={`${SECONDARY_SM} max-md:hidden`}>
                     <FaDisplay /> Big Board
                 </button>
+                {/* Phones hand over from the Members tab - there's no room for it here */}
+                {onHandToCpu && !isComplete && !isCpuPickingForMe && (
+                    <button type="button" onClick={onHandToCpu} disabled={handingToCpu || autoPicking} className={`${SECONDARY_SM} max-md:hidden`} title="The CPU makes all your picks until you take over again">
+                        {handingToCpu ? <FaSpinner className="animate-spin" /> : <FaPersonWalkingArrowRight />} Step away
+                    </button>
+                )}
                 {canAutoPick && (
-                    <button type="button" onClick={onAutoPick} disabled={autoPicking} className={SECONDARY_SM} title={isMyTurn ? 'Let the bot pick for you' : `Auto-pick for ${onTheClock?.display_name}`}>
+                    <button type="button" onClick={onAutoPick} disabled={autoPicking} className={SECONDARY_SM} title={isMyTurn ? 'Let the CPU pick for you' : `Auto-pick for ${onTheClock?.display_name}`}>
                         {autoPicking ? <FaSpinner className="animate-spin" /> : <FaRobot />}
                         <span className="hidden sm:inline">Auto-pick</span>
                     </button>

@@ -75,6 +75,7 @@ class LeagueSeasonRunner:
         self.league = league
         self.season = season
         self.config = SeasonConfig(**(season.get('config') or {}))
+        self.builder_teams: list[BuilderTeam] = []  # SET BY `run`
 
     @property
     def season_id(self) -> str:
@@ -191,6 +192,7 @@ class LeagueSeasonRunner:
         state = self.db.get_league_season_state(self.season_id)
         builder_teams = self._builder_teams()
         self.validate_rosters(builder_teams)
+        self.builder_teams = list(builder_teams.values())
         teams = self._sim_teams(state, builder_teams)
         standings = Standings(
             year=state['year'], tournament=self.league['name'],
@@ -430,7 +432,8 @@ class LeagueSeasonRunner:
         return SeasonSimulationResult(
             config=SeasonSimulationConfig(
                 year=year, set=Set(self.league['showdown_set']), seed=self.season.get('seed'),
-                custom_teams=[], tournament_name=self.league['name'], include_box_scores=True,
+                # SO EACH STATLINE LINKS TO ITS CARD IN THE RIGHT CARD SOURCE (RELEASE, BOT OR WOTC)
+                custom_teams=self.builder_teams, tournament_name=self.league['name'], include_box_scores=True,
             ),
             started_at=now,
             ended_at=now,

@@ -12,6 +12,11 @@ Under test:
      in two editions), roster-fit rejections, and a stale board raising DraftConflict.
   5. ROSTER MOVES - moving a drafted player to an open spot or swapping two, eligibility, not
      opening a need the remaining picks can't fill, and a pick checked against a pre-move roster.
+  6. CPU TEAMS - open seats filled when the first draft starts (and only then, and only if it can
+     start), club identities, and bot picks that stop partway picking up where they left off.
+  7. CPU TAKEOVER - the CPU picks for a manager who handed over, until they take over again.
+  8. ONE CARD PER PLAYER - a drafted player's other cards come off the board, for managers, the CPU
+     and the points cap's math alike, and stay on it without the setting.
 """
 
 import os
@@ -25,7 +30,7 @@ from pydantic import ValidationError
 
 from mlb_showdown_bot.core.card.team_builder.autofill import OFFENSE_POSITIONS
 from mlb_showdown_bot.core.league import (
-    DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft, LeagueRosterMove, LeagueSettings, SnakeOrder,
+    CpuClubs, DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft, LeagueRosterMove, LeagueSettings, SnakeOrder,
 )
 
 failures: list[str] = []
@@ -42,7 +47,7 @@ def check(label: str, condition: bool, detail: str = "") -> None:
 EDITION_A, EDITION_B = 'edition-a', 'edition-b'
 
 
-def card_row(card_id: str, position: str, points: float, edition: str = EDITION_A, source: str | None = None) -> dict:
+def card_row(card_id: str, position: str, points: float, edition: str = EDITION_A, source: str | None = None, player: str | None = None) -> dict:
     is_pitcher = position in ('STARTER', 'RELIEVER', 'CLOSER')
     return {
         'release_card_id': card_id,
@@ -53,6 +58,7 @@ def card_row(card_id: str, position: str, points: float, edition: str = EDITION_
         'positions_and_defense': {position: 0},
         'is_small_sample_size': False,
         'edition_id': edition,
+        'bref_id': player or f"player-{card_id}",
     }
 
 
@@ -91,20 +97,28 @@ class FakeLeagueDB:
     def get_league_draft_picks(self, season_id, include_card_data=False):
         return [dict(p) for p in self.picks]
 
-    def _drafted(self, card: dict) -> bool:
-        return any(p['release_card_id'] == card['release_card_id'] or p['source_card_id'] == card['source_card_id'] for p in self.picks)
+    def _drafted(self, card: dict, one_card_per_player: bool = False) -> bool:
+        return any(
+            p['release_card_id'] == card['release_card_id'] or p['source_card_id'] == card['source_card_id']
+            or (one_card_per_player and p['bref_id'] == card['bref_id'])
+            for p in self.picks
+        )
 
-    def fetch_league_card_pool(self, season_id, edition_ids):
+    def fetch_league_card_pool(self, season_id, card_pool):
         seen_sources, pool = set(), []
         for card in self.cards.values():
-            if card['edition_id'] in edition_ids and not self._drafted(card) and card['source_card_id'] not in seen_sources:
+            if card['edition_id'] in card_pool.edition_ids and not self._drafted(card, card_pool.one_card_per_player) and card['source_card_id'] not in seen_sources:
                 seen_sources.add(card['source_card_id'])
                 pool.append(dict(card))
         return pool
 
-    def fetch_league_draft_card(self, release_card_id, edition_ids):
+    def count_league_card_pool(self, card_pool):
+        pool = self.fetch_league_card_pool(None, card_pool)
+        return len({c['bref_id'] for c in pool} if card_pool.one_card_per_player else pool)
+
+    def fetch_league_draft_card(self, release_card_id, card_pool):
         card = self.cards.get(release_card_id)
-        if card is None or card['edition_id'] not in edition_ids:
+        if card is None or card['edition_id'] not in card_pool.edition_ids:
             return None
         return dict(card)
 
@@ -112,7 +126,7 @@ class FakeLeagueDB:
         member_id = next(t['member_id'] for t in self.teams if t['team_id'] == team_id)
         return sorted(r['roster_position'] for r in self.roster if r['member_id'] == member_id)
 
-    def record_league_draft_pick(self, season_id, overall_pick, round, member_id, team_id, release_card_id,
+    def record_league_draft_pick(self, season_id, overall_pick, round, member_id, team_id, release_card_id, card_source,
                                  roster_position, is_auto, expected_positions=None):
         if self.reject_next_record:
             self.reject_next_record = False
@@ -417,6 +431,121 @@ check("no moves once the season is over",
       raises(lambda: LeagueRosterMove(full_db, move_league, {'season_id': 'S1', 'status': 'complete'}, full_db.teams[0]).move(dh, 'BE'), DraftError))
 
 # ----------------------------------------------------------
+
+# ----------------------------------------------------------
+print("\nCPU TEAMS")
+
+
+class FakeStartDB(FakeLeagueDB):
+    """Adds the methods `LeagueDraft.start` calls."""
+
+    def __init__(self, cards, is_full=False):
+        super().__init__(cards, member_count=0)
+        self.is_full = is_full
+        self.added: list[tuple] = []
+        self.started: dict | None = None
+
+    def add_league_members(self, league_id, members, max_members):
+        if self.is_full:
+            return None
+        self.added += members
+        return [f"cpu{i}" for i in range(len(members))]
+
+    def start_league_season(self, **kwargs):
+        self.started = kwargs
+        return 'season-1'
+
+
+def start(db, members, status='open', **settings):
+    league = {'league_id': 'L1', 'status': status, 'showdown_set': '2001', 'edition_ids': [EDITION_A],
+              'settings': {'team_count': 4, **settings}}
+    order = settings.get('draft_order_mode') == 'manual' and [m['member_id'] for m in members]
+    LeagueDraft.start(db, league, members, 1, manual_order=order or None)
+    return db.started['teams'], db.started['draft_slots']
+
+
+solo = [{'member_id': 'm0', 'user_id': 'user0', 'display_name': 'Matt'}]
+db = FakeStartDB(build_pool())
+teams, slots = start(db, solo, cpu_fill=True)
+cpu_teams = [team for team in teams.values() if team['user_id'] is None]
+check("one manager and three CPU teams fill a 4-team league", len(teams) == 4 and len(cpu_teams) == 3)
+check("draft slots cover every seat", sorted(slots.values()) == [0, 1, 2, 3])
+check("CPU teams use their club's name and abbreviation",
+      all(CpuClubs.by_name(t['name']) and CpuClubs.by_name(t['name']).abbreviation == t['abbreviation'] for t in cpu_teams), str(cpu_teams))
+check("a manager's team keeps the usual name", teams['m0']['name'] == "Matt's Team" and teams['m0']['abbreviation'] == 'MAT')
+
+teams, slots = start(FakeStartDB(build_pool()), solo, cpu_fill=True, draft_order_mode='manual')
+check("a manual order puts CPU teams after everyone listed", slots['m0'] == 0 and len(slots) == 4)
+
+db = FakeStartDB(build_pool())
+check("without the setting, one manager can't start", raises(lambda: start(db, solo), DraftError) and not db.added)
+db = FakeStartDB(build_pool())
+check("a league past its first draft never adds teams", raises(lambda: start(db, solo, status='active', cpu_fill=True), DraftError) and not db.added)
+db = FakeStartDB(build_pool()[:60])
+check("a pool too small for every seat fails without taking the seats", raises(lambda: start(db, solo, cpu_fill=True), DraftError) and not db.added)
+check("a seat taken mid-start is a conflict", raises(lambda: start(FakeStartDB(build_pool(), is_full=True), solo, cpu_fill=True), DraftConflict))
+
+check("club names and abbreviations are unique and there are enough",
+      len({c.name for c in CpuClubs.ALL}) == len({c.abbreviation for c in CpuClubs.ALL}) == len(CpuClubs.ALL) >= 12)
+rest = CpuClubs.pick(len(CpuClubs.ALL) - 1, ['harbor city gulls'], Random(1))
+check("a club whose name a manager took isn't handed out", 'Harbor City Gulls' not in [c.name for c in rest])
+
+db = FakeLeagueDB(build_pool(), member_count=3, human_slots=(2,))
+db.reject_next_record = True
+check("a bot run that finds the board moved stops quietly", make_draft(db, default_settings.model_dump()).run_bot_picks() == [])
+check("resuming makes the bot picks and stops at the manager", len(make_draft(db, default_settings.model_dump()).run_bot_picks()) == 2)
+check("resuming with a manager up does nothing", make_draft(db, default_settings.model_dump()).run_bot_picks() == [])
+
+# ----------------------------------------------------------
+print("\nCPU TAKEOVER")
+db = FakeLeagueDB(build_pool(), member_count=3, human_slots=(0, 1))
+db.teams[0]['is_cpu_controlled'] = True
+made = make_draft(db, default_settings.model_dump()).run_bot_picks()
+check("the CPU picks for a manager who handed over, then stops at the next one", [p['member_id'] for p in made] == ['m0'])
+db.teams[0]['is_cpu_controlled'] = False
+make_draft(db, default_settings.model_dump()).make_pick('m1', False, None)
+made = make_draft(db, default_settings.model_dump()).run_bot_picks()
+check("once they take over again the CPU leaves their picks alone", {p['member_id'] for p in made} == {'m2'})
+
+# ----------------------------------------------------------
+print("\nONE CARD PER PLAYER")
+star_pool = build_pool(seed=21) + [
+    card_row('star-2024', 'DH', 700, player='star'), card_row('star-2018', 'DH', 690, player='star'),
+    card_row('star-2018-p', 'STARTER', 680, player='star'),
+]
+one_each = LeagueSettings(**{**default_settings.model_dump(), 'one_card_per_player': True})
+db = FakeLeagueDB(star_pool, member_count=2, human_slots=(0, 1))
+make_draft(db, one_each.model_dump()).make_pick('m0', False, 'star-2024')
+try:
+    make_draft(db, one_each.model_dump()).make_pick('m1', False, 'star-2018')
+    message = ''
+except DraftError as exc:
+    message = str(exc)
+check("another year of a drafted player is rejected, saying why", 'one card per player' in message and 'pick 1' in message, message)
+check("so is their pitching card", raises(lambda: make_draft(db, one_each.model_dump()).make_pick('m1', False, 'star-2018-p'), DraftError))
+check("another player is fine", make_draft(db, one_each.model_dump()).make_pick('m1', False, 'SS-0')['overall_pick'] == 2)
+
+db = FakeLeagueDB(star_pool, member_count=2, human_slots=(0, 1))
+make_draft(db, default_settings.model_dump()).make_pick('m0', False, 'star-2024')
+check("without the setting, the other year can be drafted", make_draft(db, default_settings.model_dump()).make_pick('m1', False, 'star-2018')['overall_pick'] == 2)
+
+# THREE CARDS OF EVERY PLAYER
+several_each = [{**row, 'release_card_id': f"{row['release_card_id']}-{year}", 'source_card_id': f"{row['source_card_id']}-{year}"}
+                for row in build_pool(seed=22) for year in (2001, 2002, 2003)]
+for label, extra in (("", {}), (" under a cap", {'pts_cap': 4000})):
+    rules = LeagueSettings(**{**one_each.model_dump(), **extra})
+    db = FakeLeagueDB(several_each, member_count=4)
+    make_draft(db, rules.model_dump()).run_bot_picks()
+    players = [pick['bref_id'] for pick in db.picks]
+    check(f"an all-CPU draft never repeats a player{label}", db.status == 'setup' and len(players) == len(set(players)) == 4 * rules.roster_size)
+check("CPU rosters are complete", roster_problems(db, rules) == [], str(roster_problems(db, rules)))
+
+cards = [DraftCard.from_row(row) for row in several_each]
+_, used = DraftRoster(settings=one_each).cheapest_fill(cards)
+check("the cheapest roster counts each player once", len(used) == one_each.roster_size)
+check("the pool is sized by players, not cards",
+      raises(lambda: start(FakeStartDB(several_each), solo, cpu_fill=True, one_card_per_player=True, team_count=9), DraftError)
+      and bool(start(FakeStartDB(several_each), solo, cpu_fill=True, team_count=9)))
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")

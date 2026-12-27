@@ -85,7 +85,7 @@ export default function Leagues() {
     if (!token) {
         return (
             <div className={`py-10 ${px}`}>
-                <SignInPrompt icon={<FaTrophy />} title="Start a league with friends." message="Draft teams from a Release Builder card pool, then play out seasons together." />
+                <SignInPrompt icon={<FaTrophy />} title="Start a league with friends." message="Draft teams from a shared card pool or bring your own, then play out seasons together." />
             </div>
         );
     }
@@ -119,7 +119,7 @@ export default function Leagues() {
                 <div className={`flex items-center justify-between gap-3 ${px}`}>
                     <div className="min-w-0">
                         <Heading level="page">Leagues</Heading>
-                        <p className="text-[13px] text-(--text-secondary)">Draft a team with friends, then play out seasons together</p>
+                        <p className="text-[13px] text-(--text-secondary)">Draft a team or bring your own, then play out seasons against friends or the CPU</p>
                     </div>
                     <div className="flex gap-2 shrink-0">
                         <button type="button" onClick={() => setJoining('code')} className={buttonClass('secondary', 'sm', TOUCH_TARGET)}>
@@ -149,7 +149,7 @@ export default function Leagues() {
                                 </button>
                             }
                         >
-                            Start one, join with a code from a friend, or take a seat in an open league below.
+                            Start one with friends or just CPU teams, join with a code, or take a seat in an open league below.
                         </EmptyState>
                     ) : (
                         <div className={GRID}>

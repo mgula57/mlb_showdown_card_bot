@@ -1,5 +1,5 @@
-"""Leagues: create/join a league over a card pool of Release Builder editions, draft teams, and
-play seasons of simulated games.
+"""Leagues: create/join a league over a card pool (Release Builder editions, or a set of Bot or WOTC
+cards), draft teams or bring them from the Team Builder, and play seasons of simulated games.
 
 Thin routes over `core/league` (draft rules, bot picks, the season runner) and the league methods
 on `PostgresDB`.
@@ -21,8 +21,8 @@ from pydantic import ValidationError
 
 from ..core.database.postgres_db import PostgresDB
 from ..core.league import (
-    DraftConflict, DraftError, LeagueDraft, LeagueListItem, LeagueRosterMove, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings, SeasonConfig,
-    SimTarget,
+    DraftConflict, DraftError, LeagueCardPool, LeagueDraft, LeagueListItem, LeagueRosterMove, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
+    LeagueTeamEntries, SeasonConfig, SimTarget,
 )
 from ..core.notifications import Notifier
 from ..core.supabase.realtime_broadcast import RealtimeBroadcaster
@@ -97,7 +97,32 @@ def _parse_settings(raw: dict) -> LeagueSettings:
     try:
         return LeagueSettings(**raw)
     except ValidationError as exc:
-        raise _ApiError('; '.join(err['msg'] for err in exc.errors()))
+        raise _ApiError('; '.join(err['msg'].removeprefix('Value error, ') for err in exc.errors()))
+
+
+def _parse_card_pool(db: PostgresDB, payload: dict, settings: LeagueSettings, is_public: bool) -> LeagueCardPool:
+    """The card pool a new league asked for, once it's one the caller may use: `edition_ids` for a
+    release pool, or `showdown_set` for a Bot or WOTC one. A league plays with a single Showdown set."""
+    if settings.pool_source != 'RELEASE':
+        showdown_set = str(payload.get('showdown_set') or '')
+        if showdown_set not in LeagueCardPool.SETS_BY_SOURCE[settings.pool_source]:
+            raise _ApiError('Pick a Showdown set for the card pool')
+        return LeagueCardPool.from_settings(settings, showdown_set)
+
+    edition_ids = list(dict.fromkeys(str(e) for e in (payload.get('edition_ids') or []) if e))
+    if not edition_ids:
+        raise _ApiError('Pick at least one edition for the card pool')
+    if len(edition_ids) > _MAX_EDITIONS:
+        raise _ApiError(f'A league can use up to {_MAX_EDITIONS} editions')
+    editions = db.get_league_edition_summaries(edition_ids, g.user_id)
+    if len(editions) != len(edition_ids):
+        raise _ApiError('One or more editions were not found, or are private drafts you do not own', 404)
+    if is_public and not all(edition['is_shared'] for edition in editions):
+        raise _ApiError(_PRIVATE_POOL_ERROR)
+    showdown_sets = {s for edition in editions for s in (edition.get('showdown_sets') or [])}
+    if len(showdown_sets) != 1:
+        raise _ApiError('Every edition in a league must use the same Showdown set')
+    return LeagueCardPool.from_settings(settings, showdown_sets.pop(), edition_ids)
 
 
 def _parse_access(payload: dict) -> dict:
@@ -183,9 +208,21 @@ class _LeagueContext:
                              if self.is_commissioner and self.league['status'] == 'open' else [],
             'season': season,
             'teams': db.get_league_teams(season['season_id']) if season else [],
+            # LEAGUES WITHOUT A DRAFT: WHO HAS A TEAM IN FOR THE NEXT SEASON
+            'entries': db.get_league_entries(self.league['league_id']) if not self.settings.is_draft else [],
             'my_member_id': my_member['member_id'] if my_member else None,
             'is_commissioner': self.is_commissioner,
         })
+
+    def check_can_start(self, db: PostgresDB, season_number: int) -> Optional[dict]:
+        """The latest season (None before the first), once `season_number` is confirmed as the next to start."""
+        latest = db.get_league_season(self.league['league_id'])
+        expected = (latest['season_number'] + 1) if latest else 1
+        if season_number != expected:
+            raise _ApiError(f'The next season to start is season {expected}', 409)
+        if latest and latest['status'] != 'complete':
+            raise _ApiError(f'Season {latest["season_number"]} is still in progress', 409)
+        return latest
 
     def preview(self, db: PostgresDB) -> dict:
         """What someone sees before joining: who's in, the seats left, the card pool and the rules."""
@@ -260,6 +297,47 @@ def _draft_changed_payload(context: _LeagueContext, draft: LeagueDraft) -> dict:
     return _draft_payload(context, draft)
 
 
+class _BotPickRun:
+    """Makes the bot picks that follow something already saved (a manager's pick, the draft starting, a
+    seat handed to the CPU).
+
+    With at least one manager still picking, the bots between two of their turns fit in the request. When
+    every seat left is a CPU's the whole rest of the draft would run, so past that the picks move to
+    a background thread with its own DB connection, which pings the draft rooms once a round.
+
+    A failure is logged rather than raised, since what came before it is saved. Either way the draft
+    rooms restart a run that stops early (`resume_draft`)."""
+
+    def __init__(self, context: _LeagueContext, draft: LeagueDraft) -> None:
+        self.league = context.league
+        self.season_number = draft.season['season_number']
+        self.draft = draft
+        self.round_size = max(2, len(context.members))
+
+    def start(self) -> bool:
+        """Make the picks. Returns whether any were made."""
+        limit = self.round_size * 2  # THE LONGEST GAP BETWEEN ONE MANAGER'S PICKS IN A SNAKE DRAFT
+        try:
+            made = self.draft.run_bot_picks(limit=limit)
+        except Exception:
+            traceback.print_exc()
+            return False
+        if len(made) == limit:
+            threading.Thread(target=self._finish, name=f"league-draft-{self.league['league_id'][:8]}", daemon=True).start()
+        return bool(made)
+
+    def _finish(self) -> None:
+        try:
+            with PostgresDB() as db:
+                draft = LeagueDraft(db, self.league, db.get_league_season(self.league['league_id'], self.season_number))
+                # EACH ROUND REREADS THE BOARD, SO A MANAGER WHO TAKES THEIR SEAT BACK GETS THEIR NEXT PICK
+                while draft.run_bot_picks(limit=self.round_size):
+                    RealtimeBroadcaster().league_draft_changed(self.league['league_id'], self.season_number)
+                Notifier(db).league_draft_advanced(self.league, None, draft.board().on_the_clock)
+        except Exception:
+            traceback.print_exc()
+
+
 def _draft_advanced_payload(db: PostgresDB, context: _LeagueContext, draft: LeagueDraft) -> dict:
     """`_draft_changed_payload` after the caller picked (or started the draft): whoever is up now hears
     they're on the clock."""
@@ -275,31 +353,17 @@ def _draft_advanced_payload(db: PostgresDB, context: _LeagueContext, draft: Leag
 @require_auth
 @_json_errors
 def create_league():
-    """Create a league over one or more editions. The caller becomes commissioner and member 1."""
+    """Create a league over a card pool: release editions, or a set of Bot or WOTC cards. The caller
+    becomes commissioner and member 1."""
     payload = request.get_json(silent=True) or {}
     name = _clean_name(payload.get('name'), 'League name', _LEAGUE_NAME_MAX)
     settings = _parse_settings(payload.get('settings') or {})
     access = _parse_access(payload)
 
-    edition_ids = list(dict.fromkeys(str(e) for e in (payload.get('edition_ids') or []) if e))
-    if not edition_ids:
-        raise _ApiError('Pick at least one edition for the card pool')
-    if len(edition_ids) > _MAX_EDITIONS:
-        raise _ApiError(f'A league can use up to {_MAX_EDITIONS} editions')
-
     with PostgresDB() as db:
-        editions = db.get_league_edition_summaries(edition_ids, g.user_id)
-        if len(editions) != len(edition_ids):
-            raise _ApiError('One or more editions were not found, or are private drafts you do not own', 404)
-        if access.get('visibility') == 'public' and not all(edition['is_shared'] for edition in editions):
-            raise _ApiError(_PRIVATE_POOL_ERROR)
-        showdown_sets = {s for edition in editions for s in (edition.get('showdown_sets') or [])}
-        if len(showdown_sets) != 1:
-            raise _ApiError('Every edition in a league must use the same Showdown set')
-        card_count = sum(edition['card_count'] or 0 for edition in editions)
-        needed = settings.roster_size * settings.team_count
-        if card_count < needed:
-            raise _ApiError(f'These editions have {card_count} cards; {settings.team_count} teams of {settings.roster_size} need {needed}')
+        card_pool = _parse_card_pool(db, payload, settings, is_public=access.get('visibility') == 'public')
+        # BROUGHT TEAMS MAY SHARE CARDS, SO THAT POOL ONLY HAS TO COVER ONE ROSTER
+        LeagueDraft.check_pool(db, card_pool, settings, settings.team_count if settings.is_draft else 1)
 
         join_code = JoinCode.generate(db.is_league_join_code_taken)
         if join_code is None:
@@ -309,8 +373,8 @@ def create_league():
             commissioner_display_name=_display_name(db, payload.get('display_name')),
             name=name,
             join_code=join_code,
-            showdown_set=showdown_sets.pop(),
-            edition_ids=edition_ids,
+            showdown_set=card_pool.showdown_set,
+            edition_ids=card_pool.edition_ids,
             settings=settings.model_dump(),
             **access,
         )
@@ -428,29 +492,13 @@ def update_league(league_id: str):
             if context.league['status'] != 'open':
                 raise _ApiError('Settings are locked once the first draft starts', 409)
             merged = _parse_settings({**(context.league.get('settings') or {}), **payload['settings']})
+            # THE CARD POOL AND HOW TEAMS ARE MADE ARE WHAT PEOPLE JOINED FOR
+            if (merged.pool_source, merged.roster_mode) != (context.settings.pool_source, context.settings.roster_mode):
+                raise _ApiError("A league's card source, and whether it drafts, can't change after it's created", 409)
             if merged.team_count < len(context.members):
                 raise _ApiError(f'The league already has {len(context.members)} members')
             settings = merged.model_dump()
         db.update_league(league_id, name=name, settings=settings, **access)
-        return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
-
-
-@leagues_bp.route('/leagues/<league_id>/bots', methods=['POST'])
-@require_auth
-@_json_errors
-def add_bots(league_id: str):
-    """Fill `count` empty seats (default: all of them) with bot teams."""
-    payload = request.get_json(silent=True) or {}
-    with PostgresDB() as db:
-        context = _LeagueContext.load(db, league_id, require_commissioner=True)
-        open_seats = context.settings.team_count - len(context.members)
-        count = int(payload.get('count') or open_seats)
-        if count < 1 or count > open_seats:
-            raise _ApiError(f'There {"is" if open_seats == 1 else "are"} {open_seats} open seat{"" if open_seats == 1 else "s"}')
-        bot_count = sum(1 for m in context.members if m.get('user_id') is None)
-        bots = [(None, f'Bot {bot_count + i + 1}') for i in range(count)]
-        if db.add_league_members(league_id, bots, max_members=context.settings.team_count) is None:
-            raise _ApiError('This league is full or has already started', 409)
         return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
 
 
@@ -474,6 +522,37 @@ def remove_member(league_id: str, member_id: str):
         return jsonify(_LeagueContext.load(db, league_id, require_member=False).payload(db)), 200
 
 
+@leagues_bp.route('/leagues/<league_id>/members/<member_id>/cpu', methods=['PUT'])
+@require_auth
+@_json_errors
+def set_member_cpu_control(league_id: str, member_id: str):
+    """`{"enabled": true | false}`: hand a manager's drafting to the CPU, or give it back. A manager can
+    for themselves, the commissioner for anyone. Mid-draft, a CPU now on the clock picks right away."""
+    payload = request.get_json(silent=True) or {}
+    enabled = payload.get('enabled')
+    if not isinstance(enabled, bool):
+        raise _ApiError('enabled must be true or false')
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id)
+        member = next((m for m in context.members if m['member_id'] == member_id), None)
+        if member is None:
+            raise _ApiError('Member not found', 404)
+        if member.get('user_id') is None:
+            raise _ApiError('That team is already run by the CPU')
+        if not context.is_commissioner and member['user_id'] != g.user_id:
+            raise _ApiError('Only the commissioner can do that for other members', 403)
+        if db.set_league_member_cpu_controlled(league_id, member_id, enabled):
+            if enabled:
+                Notifier(db).league_cpu_took_over(context.league, member['user_id'], g.user_id)
+            season = db.get_league_season(league_id)
+            if season and season['status'] == 'drafting':
+                draft = LeagueDraft(db, context.league, season)
+                _BotPickRun(context, draft).start()
+                # PINGS THE DRAFT ROOMS, AND TELLS WHOEVER IS UP NOW - THE MEMBER THEMSELVES, IF THEY GOT A LIVE PICK BACK
+                _draft_advanced_payload(db, context, draft)
+        return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
+
+
 # ----------------------------------------------------------
 # MARK: - DRAFT
 # ----------------------------------------------------------
@@ -483,23 +562,18 @@ def remove_member(league_id: str, member_id: str):
 @_json_errors
 def start_draft(league_id: str, season_number: int):
     """Start season `season_number`'s draft: set the order (random, or the commissioner's
-    `order` of member ids), create every member's team, and make any opening bot picks."""
+    `order` of member ids), fill open seats with CPU teams if the league does that, create every
+    member's team, and make any opening bot picks."""
     payload = request.get_json(silent=True) or {}
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
-        latest = db.get_league_season(league_id)
-        expected = (latest['season_number'] + 1) if latest else 1
-        if season_number != expected:
-            raise _ApiError(f'The next season to start is season {expected}', 409)
-        if latest and latest['status'] != 'complete':
-            raise _ApiError(f'Season {latest["season_number"]} is still in progress', 409)
-
+        latest = context.check_can_start(db, season_number)
         manual_order = payload.get('order') if context.settings.draft_order_mode == 'manual' else None
         season_id = LeagueDraft.start(db, context.league, context.members, season_number, manual_order=manual_order)
         if latest:  # A REDRAFT KEEPS LAST SEASON'S SCHEDULE AND POSTSEASON SETTINGS
             db.update_league_season_config(season_id, latest.get('config') or {})
         draft = LeagueDraft(db, context.league, context.season(db, season_number))
-        draft.run_bot_picks()
+        _BotPickRun(context, draft).start()
         Notifier(db).league_draft_started(context.league, context.members, g.user_id)
         return jsonify(_draft_advanced_payload(db, context, draft)), 201
 
@@ -531,8 +605,22 @@ def make_pick(league_id: str, season_number: int):
         context = _LeagueContext.load(db, league_id)
         draft = LeagueDraft(db, context.league, context.season(db, season_number))
         draft.make_pick(context.my_member['member_id'], context.is_commissioner, release_card_id, roster_position)
-        draft.run_bot_picks()
+        _BotPickRun(context, draft).start()
         return jsonify(_draft_advanced_payload(db, context, draft)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/draft/resume', methods=['POST'])
+@require_auth
+@_json_errors
+def resume_draft(league_id: str, season_number: int):
+    """Restart bot picks that stopped partway. Any member's draft room calls this when a bot seat
+    sits on the clock; with a manager on the clock it does nothing. Returns the draft board."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id)
+        draft = LeagueDraft(db, context.league, context.season(db, season_number))
+        if _BotPickRun(context, draft).start():
+            return jsonify(_draft_advanced_payload(db, context, draft)), 200
+        return jsonify(_draft_payload(context, draft)), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/roster/move', methods=['POST'])
@@ -556,6 +644,55 @@ def move_roster_player(league_id: str, season_number: int):
             raise _ApiError("You don't have a team this season", 404)
         LeagueRosterMove(db, context.league, season, team).move(release_card_id, str(to_position or ''), swap_with_card_id)
         return jsonify(_draft_changed_payload(context, LeagueDraft(db, context.league, season))), 200
+
+
+# ----------------------------------------------------------
+# MARK: - BROUGHT TEAMS (NO DRAFT)
+# ----------------------------------------------------------
+
+@leagues_bp.route('/leagues/<league_id>/team_options', methods=['GET'])
+@require_auth
+@_json_errors
+def list_team_options(league_id: str):
+    """The caller's own teams, each with its points under the league's rules and what (if anything)
+    keeps it out."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id)
+        return jsonify(LeagueTeamEntries(db, context.league).options(g.user_id)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/entry', methods=['PUT'])
+@require_auth
+@_json_errors
+def set_team_entry(league_id: str):
+    """Enter `{"team_id"}` as the caller's team for the next season, or take it back out with null."""
+    team_id = (request.get_json(silent=True) or {}).get('team_id')
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id)
+        latest = db.get_league_season(league_id)
+        if latest and latest['status'] != 'complete':
+            raise _ApiError(f'Season {latest["season_number"]} is still in progress', 409)
+        if team_id is None:
+            db.set_league_entry(context.my_member['member_id'], None)
+        else:
+            LeagueTeamEntries(db, context.league).enter(context.my_member, str(team_id))
+        return jsonify(context.payload(db)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/teams/start', methods=['POST'])
+@require_auth
+@_json_errors
+def start_with_entered_teams(league_id: str, season_number: int):
+    """Start season `season_number` in `setup` with copies of the teams everyone entered, filling open
+    seats with CPU teams if the league does that."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        latest = context.check_can_start(db, season_number)
+        season_id = LeagueTeamEntries(db, context.league).start(context.members, season_number)
+        if latest:
+            db.update_league_season_config(season_id, latest.get('config') or {})
+        Notifier(db).league_season_started(context.league, context.members, g.user_id)
+        return jsonify(_season_payload(context, db, context.season(db, season_number))), 201
 
 
 # ----------------------------------------------------------
@@ -731,6 +868,7 @@ def run_it_back(league_id: str):
             raise _ApiError('Finish the current season first', 409)
         new_season_id = db.copy_league_season(
             league_id, latest['season_id'], latest['season_number'] + 1, seed=random.SystemRandom().getrandbits(62),
+            is_drafted=context.settings.is_draft,
         )
         if new_season_id is None:
             raise _ApiError('The next season has already started', 409)

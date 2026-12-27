@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaArrowRotateRight, FaForward, FaPenToSquare, FaPlay, FaShuffle, FaSpinner, FaTrophy } from 'react-icons/fa6';
+import { FaArrowRotateRight, FaForward, FaPenToSquare, FaPlay, FaShuffle, FaSpinner, FaTrophy, FaUsers } from 'react-icons/fa6';
 import { SimResult } from '../../team_builder/sim/SimResult';
 import { TeamChip } from '../../shared/TeamChip';
 import {
@@ -8,7 +8,7 @@ import {
     type League, type SeasonPayload, type SimTarget,
 } from '../../../api/leagues';
 import { usePolling } from '../../../hooks/usePolling';
-import { errorMessage, leagueTeamIdentity } from '../leagueUi';
+import { errorMessage, isDraftLeague, leagueTeamIdentity, managerLabel } from '../leagueUi';
 import { Heading } from '../../shared/Heading';
 import { InlineError } from '../../shared/InlineError';
 import { EmptyState } from '../../shared/EmptyState';
@@ -76,6 +76,7 @@ export function LeagueSeasonTab({ league, seasonNumber, token, myMemberId, isCom
 
     const myTeam = teams.find(t => t.member_id === myMemberId) ?? null;
     const canManage = isCommissioner && !readOnly;
+    const isDraft = isDraftLeague(league.settings);
 
     const inProgressLabel = useMemo(() => {
         if (!season || season.status === 'complete') return undefined;
@@ -140,7 +141,7 @@ export function LeagueSeasonTab({ league, seasonNumber, token, myMemberId, isCom
                                         <TeamChip team={leagueTeamIdentity(team)} />
                                         <div className="flex-1 min-w-0">
                                             <div className="text-[13px] font-bold text-(--text-primary) truncate">{team.name}</div>
-                                            <div className="text-[11px] text-(--text-tertiary)">{team.display_name}</div>
+                                            <div className="text-[11px] text-(--text-tertiary)">{managerLabel(team)}</div>
                                         </div>
                                         {team.member_id === myMemberId && (
                                             <button type="button" onClick={() => navigate(`/teams/${team.team_id}`)} className={SECONDARY_SM}>
@@ -174,26 +175,35 @@ export function LeagueSeasonTab({ league, seasonNumber, token, myMemberId, isCom
                             <TeamChip team={leagueTeamIdentity(champion)} />
                             <Heading level="section" as="div" fit>{champion.name}</Heading>
                         </div>
-                        <div className="text-[11px] text-(--text-secondary)">{champion.display_name}{mvp ? ` · MVP ${mvp}` : ''}</div>
+                        <div className="text-[11px] text-(--text-secondary)">{managerLabel(champion)}{mvp ? ` · MVP ${mvp}` : ''}</div>
                     </div>
                 </div>
             )}
 
             {/* NEXT SEASON */}
-            {season.status === 'complete' && canManage && (
+            {season.status === 'complete' && !readOnly && (canManage || (!isDraft && myMemberId)) && (
                 <section className="flex flex-col gap-2">
                     <Heading level="panel" as="h2">Next season</Heading>
                     <div className="flex flex-wrap gap-2">
-                        <button type="button" onClick={() => act('again', async () => { await runItBack(token, league.league_id); onLeagueChange(); })} disabled={busy !== null} className={PRIMARY_SM}>
+                        {canManage && <button type="button" onClick={() => act('again', async () => { await runItBack(token, league.league_id); onLeagueChange(); })} disabled={busy !== null} className={PRIMARY_SM}>
                             {busy === 'again' ? <FaSpinner className="animate-spin" /> : <FaArrowRotateRight />}
                             Run it back
-                        </button>
-                        <button type="button" onClick={() => act('redraft', async () => { await startDraft(token, league.league_id, seasonNumber + 1); onLeagueChange(); })} disabled={busy !== null} className={SECONDARY_SM}>
+                        </button>}
+                        {!isDraft && (
+                            <button type="button" onClick={() => navigate(`/leagues/${league.league_id}/members`)} className={canManage ? SECONDARY_SM : PRIMARY_SM}>
+                                <FaUsers /> {canManage ? 'Bring new teams' : 'Pick your next team'}
+                            </button>
+                        )}
+                        {isDraft && <button type="button" onClick={() => act('redraft', async () => { await startDraft(token, league.league_id, seasonNumber + 1); onLeagueChange(); })} disabled={busy !== null} className={SECONDARY_SM}>
                             {busy === 'redraft' ? <FaSpinner className="animate-spin" /> : <FaShuffle />}
                             Redraft
-                        </button>
+                        </button>}
                     </div>
-                    <span className="text-[11px] text-(--text-tertiary)">Run it back keeps every team's roster. Redraft starts a new draft from empty teams.</span>
+                    <span className="text-[11px] text-(--text-tertiary)">
+                        {isDraft ? "Run it back keeps every team's roster. Redraft starts a new draft from empty teams."
+                            : canManage ? "Run it back keeps every team's roster. Or have everyone enter a team in Members, then start the season there."
+                            : 'Have a team ready in case the commissioner starts the next season with new ones.'}
+                    </span>
                 </section>
             )}
 

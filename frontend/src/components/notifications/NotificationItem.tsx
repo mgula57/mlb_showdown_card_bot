@@ -23,8 +23,10 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'league_request_approved': return { actor: true, lead: 'let you into' };
         case 'league_request_declined': return { actor: true, lead: 'declined your request to join' };
         case 'league_draft_start': return { actor: true, lead: 'started the draft in' };
+        case 'league_season_start': return { actor: true, lead: 'started the season in' };
         case 'league_on_the_clock': return { actor: false, lead: "You're on the clock in" };
         case 'league_removed': return { actor: true, lead: 'removed you from' };
+        case 'league_cpu_takeover': return { actor: true, lead: 'had the CPU take over your drafting in' };
         case 'league_regular_season_end': return { actor: false, lead: 'The regular season is over in' };
         case 'league_season_complete': return { actor: false, lead: 'The season is over in' };
         case 'live_game_accepted': return { actor: true, lead: 'accepted your invite to' };

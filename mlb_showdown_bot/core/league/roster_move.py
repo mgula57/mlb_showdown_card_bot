@@ -11,6 +11,7 @@ from typing import Optional
 
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import ROTATION_ROLES
+from .card_pool import LeagueCardPool
 from .draft import DraftCard, DraftConflict, DraftError, DraftRoster
 from .settings import LeagueSettings
 
@@ -107,7 +108,7 @@ class LeagueRosterMove:
         if new.slack < 0 and new.slack < old.slack:
             raise DraftError("That would open a spot you don't have picks left to fill.")
         if self.season.get('status') == 'drafting' and self.settings.hard_cap:
-            pool = [DraftCard.from_row(row) for row in self.db.fetch_league_card_pool(self.season['season_id'], self.league['edition_ids'])]
+            pool = [DraftCard.from_row(row) for row in self.db.fetch_league_card_pool(self.season['season_id'], LeagueCardPool.from_league(self.league))]
             cap = self.settings.hard_cap
             new_total = new.points + new.cheapest_fill(pool)[0]
             if new_total > cap and new_total > old.points + old.cheapest_fill(pool)[0]:

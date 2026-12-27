@@ -1,14 +1,22 @@
 import { useState } from 'react';
-import { FaPlus, FaSpinner } from 'react-icons/fa6';
+import { FaFilter, FaPlus, FaSpinner } from 'react-icons/fa6';
 import { Modal } from '../shared/Modal';
 import FormInput from '../customs/FormInput';
 import FormDropdown from '../customs/FormDropdown';
 import FormEnabler from '../customs/FormEnabler';
+import FormSection from '../customs/FormSection';
+import { playerRestrictionsLabel } from '../team_builder/sim/challengeLabels';
 import NumberInput from '../customs/NumberInput';
 import SetMultiSelect from '../cards/SetMultiSelect';
+import { ChoiceCards, type ChoiceCardOption } from '../shared/ChoiceCards';
+import { ChoiceRow } from '../shared/ChoiceRow';
+import { useSiteSettings } from '../shared/SiteSettingsContext';
+import { PlayerRestrictionFields } from '../team_builder/PlayerRestrictionFields';
+import { setOptionsForSource } from '../../domain/teamSets';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
-import { createLeague, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, type LeagueAccess, type LeagueSettings, type LeagueState, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
-import { errorMessage } from './leagueUi';
+import { createLeague, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, type LeagueAccess, type LeaguePoolSource, type LeagueRosterMode, type LeagueSettings, type LeagueState, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
+import { errorMessage, isDraftLeague, leaguePoolSource, setName as showdownSetName } from './leagueUi';
+import { CpuFillField } from './CpuFillField';
 import { LeagueAccessFields } from './LeagueAccessFields';
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { InlineError } from '../shared/InlineError';
@@ -16,6 +24,19 @@ import { buttonClass } from '../shared/buttonStyles';
 
 const TEAM_COUNT_OPTIONS = Array.from({ length: 11 }, (_, i) => ({ value: String(i + 2), label: `${i + 2} teams` }));
 const LINEUP_SPOTS = 9;
+const ROSTER_MODE_OPTIONS: ChoiceCardOption<LeagueRosterMode>[] = [
+    { value: 'draft', label: 'Draft', detail: 'Take turns picking from one card pool' },
+    { value: 'bring', label: 'Bring your own', detail: 'Everyone enters a Team Builder team that fits the rules' },
+];
+const BRING_POOL_OPTIONS: ChoiceCardOption<LeaguePoolSource>[] = [
+    { value: 'BOT', label: 'Bot', detail: 'Any season, in one Showdown set' },
+    { value: 'WOTC', label: 'WOTC', detail: 'The original cards from one set' },
+];
+// Team Builder teams can't use release cards, so those need a draft
+const DRAFT_POOL_OPTIONS: ChoiceCardOption<LeaguePoolSource>[] = [
+    { value: 'RELEASE', label: 'Releases', detail: 'Release Builder editions you pick' },
+    ...BRING_POOL_OPTIONS,
+];
 const LUXURY_TAX_TYPE_OPTIONS = [
     { value: 'linear', label: 'Linear ($1 / 10 pts)' },
     { value: 'exponential', label: 'Exponential' },
@@ -27,12 +48,14 @@ type Props = {
     onClose: () => void;
 };
 
-/** Create a league: name, the editions that make up its card pool, and its roster rules. */
+/** Create a league: name, whether it drafts, its card pool, and its roster rules. */
 export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const editionOptions = useReleaseEditionOptions(token);
     const [name, setName] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [editionIds, setEditionIds] = useState<string[]>([]);
+    const { userShowdownSet } = useSiteSettings();
+    const [pickedSet, setPickedSet] = useState<string>(userShowdownSet);
     const [settings, setSettings] = useState<LeagueSettings>(DEFAULT_LEAGUE_SETTINGS);
     const [access, setAccess] = useState<LeagueAccess>({ visibility: 'invite', requires_approval: false });
     const [creating, setCreating] = useState(false);
@@ -44,10 +67,26 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const requiredSlots = LINEUP_SPOTS + settings.num_starters + settings.min_bench + settings.min_bullpen;
     const rosterTooSmall = settings.roster_size < requiredSlots;
     // A public league shows its cards to anyone, so it can't draw on a private release
-    const privateEditions = access.visibility === 'public'
+    const isDraft = isDraftLeague(settings);
+    const poolSource = leaguePoolSource(settings);
+    const isReleasePool = poolSource === 'RELEASE';
+    const setOptions = isReleasePool ? [] : setOptionsForSource(poolSource);
+    // WOTC never made every set Bot has
+    const showdownSet = setOptions.includes(pickedSet) ? pickedSet : setOptions[0];
+    const { min_year: minYear, max_year: maxYear } = settings.player_filters ?? {};
+    const yearsReversed = !!minYear && !!maxYear && minYear > maxYear;
+    const privateEditions = isReleasePool && access.visibility === 'public'
         ? (editionOptions ?? []).filter(option => editionIds.includes(option.value) && !option.isShared)
         : [];
-    const canCreate = name.trim().length > 0 && editionIds.length > 0 && privateEditions.length === 0 && !rosterTooSmall && !creating;
+    const canCreate = name.trim().length > 0 && (!isReleasePool || editionIds.length > 0) && !yearsReversed && privateEditions.length === 0 && !rosterTooSmall && !creating;
+
+    // A brought team can't hold release cards, and the luxury tax and one card per player only apply to a draft
+    const changeRosterMode = (roster_mode: LeagueRosterMode) => update(roster_mode === 'draft' ? { roster_mode } : {
+        roster_mode,
+        pool_source: isReleasePool ? 'BOT' : poolSource,
+        luxury_tax: null,
+        one_card_per_player: false,
+    });
 
     async function handleCreate() {
         if (!canCreate) return;
@@ -56,7 +95,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
         try {
             onCreated(await createLeague(token, {
                 name: name.trim(),
-                edition_ids: editionIds,
+                ...(isReleasePool ? { edition_ids: editionIds } : { showdown_set: showdownSet }),
                 settings,
                 ...access,
                 display_name: displayName.trim() || undefined,
@@ -86,8 +125,17 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                 <FormInput label="League name" value={name} onChange={v => setName(v ?? '')} placeholder="Friday Night Showdown" />
                 <FormInput label="Your name in the league" value={displayName} onChange={v => setDisplayName(v ?? '')} placeholder="Defaults to your username" />
 
+                <ChoiceCards label="How teams are made" options={ROSTER_MODE_OPTIONS} value={isDraft ? 'draft' : 'bring'} onChange={changeRosterMode} />
+                <ChoiceCards
+                    label="Card pool"
+                    options={isDraft ? DRAFT_POOL_OPTIONS : BRING_POOL_OPTIONS}
+                    value={poolSource}
+                    onChange={pool_source => update({ pool_source })}
+                />
+
+                {isReleasePool ? (
                 <div className="flex flex-col gap-1">
-                    <label className={FIELD_LABEL_CLASS}>Card pool</label>
+                    <label className={FIELD_LABEL_CLASS}>Editions</label>
                     {editionOptions === null ? (
                         <div aria-hidden className="h-10 w-full rounded-control bg-(--background-tertiary) animate-pulse" />
                     ) : (
@@ -104,6 +152,29 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                         Every card in these Release Builder editions is up for grabs, one copy each. All editions must use the same Showdown set.
                     </span>
                 </div>
+                ) : (
+                    <ChoiceRow
+                        label="Showdown set"
+                        options={setOptions.map(id => ({ id, label: showdownSetName(id) }))}
+                        value={showdownSet}
+                        onChange={setPickedSet}
+                        hint={isDraft ? 'Each card can be drafted once.' : 'The same card can be on more than one team.'}
+                    />
+                )}
+
+                <FormSection title="Player Restrictions" icon={<FaFilter />} isOpenByDefault={false}
+                    childrenWhenClosed={<p className="text-[12px] text-(--text-secondary)">{playerRestrictionsLabel(settings.player_filters) ?? 'Any player in the card pool'}</p>}>
+                    <PlayerRestrictionFields filters={settings.player_filters ?? {}} onChange={player_filters => update({ player_filters })} />
+                </FormSection>
+                {yearsReversed && <InlineError icon>The first year can't be after the last year.</InlineError>}
+                {isDraft && (
+                    <FormEnabler
+                        label="One card per player"
+                        description="Once any of a player's cards is drafted, the rest are off the board, whatever the year."
+                        isEnabled={!!settings.one_card_per_player}
+                        onChange={wasEnabled => update({ one_card_per_player: !wasEnabled })}
+                    />
+                )}
 
                 <LeagueAccessFields access={access} onChange={patch => setAccess(prev => ({ ...prev, ...patch }))} />
                 {privateEditions.length > 0 && (
@@ -118,6 +189,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                     options={TEAM_COUNT_OPTIONS}
                     onChange={v => update({ team_count: Number(v) })}
                 />
+                <CpuFillField isEnabled={!!settings.cpu_fill} onChange={cpu_fill => update({ cpu_fill })} />
 
                 <div className="grid grid-cols-2 gap-3">
                     <NumberInput label="Roster size" value={settings.roster_size} onChange={v => update({ roster_size: v })} />
@@ -139,11 +211,13 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                 {settings.pts_cap !== null && (
                     <>
                         <NumberInput label="Max points per roster" value={settings.pts_cap} onChange={v => update({ pts_cap: v })} />
-                        <FormEnabler
-                            label="Luxury tax (soft cap)"
-                            isEnabled={tax !== null}
-                            onChange={wasEnabled => update({ luxury_tax: wasEnabled ? null : DEFAULT_LUXURY_TAX })}
-                        />
+                        {isDraft && (
+                            <FormEnabler
+                                label="Luxury tax (soft cap)"
+                                isEnabled={tax !== null}
+                                onChange={wasEnabled => update({ luxury_tax: wasEnabled ? null : DEFAULT_LUXURY_TAX })}
+                            />
+                        )}
                         {tax !== null && (
                             <>
                                 <div className="grid grid-cols-2 gap-3">

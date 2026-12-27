@@ -7,9 +7,8 @@ import FormEnabler from '../customs/FormEnabler';
 import { SetBadge } from '../shared/SetBadge';
 import { showdownSets } from '../shared/SiteSettingsContext';
 import FormSection from '../customs/FormSection';
-import RangeFilter from '../customs/RangeFilter';
-import { TeamHierarchy } from '../cards/TeamHierarchy';
-import { fetchTeamHierarchy, type TeamHierarchyRecord } from '../../api/card_db/cardDatabase';
+import { PlayerRestrictionFields } from './PlayerRestrictionFields';
+import { HAND_OPTIONS, type PlayerFilters } from '../../domain/playerFilters';
 import {
     TEAM_CARD_SOURCES, activeSources, allowedSetsForSource, isSingleSetSource,
     normalizeSetSettings, setOptionsForSource, toggleSetForSource,
@@ -28,21 +27,6 @@ import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { choiceClass } from '../shared/choiceStyles';
 import { TWO_WAY_DISCOUNT_MODES, clampTwoWayDiscount, twoWayDiscountLabel } from '../../domain/twoWay';
 const TEAM_NAME_MAX_LENGTH = 25;
-
-type PlayerFilters = {
-    min_year?: number;
-    max_year?: number;
-    organization?: string[];
-    league?: string[];
-    team?: string[];
-    hand?: string[];
-};
-
-const HAND_OPTIONS: { value: string; label: string }[] = [
-    { value: 'L', label: 'Left' },
-    { value: 'R', label: 'Right' },
-    { value: 'S', label: 'Switch' },
-];
 
 type SummaryItem = {
     label?: string;
@@ -78,15 +62,11 @@ type TeamSettingsFormProps = {
 
 export function TeamSettingsForm({ team, onChange, onArchive, archiving = false }: TeamSettingsFormProps) {
     const { syncSetting } = useAuth();
-    const [hierarchyData, setHierarchyData] = useState<TeamHierarchyRecord[]>([]);
     const [savedColorsAsDefault, setSavedColorsAsDefault] = useState(false);
     // Matches the `xl:grid` breakpoint below. In the two-column grid every section starts open so
     // paired sections in a row don't sit half-collapsed next to each other.
     const isGridLayout = useMediaQuery('(min-width: 1024px)');
     const sectionLayoutKey = isGridLayout ? 'grid' : 'stack';
-    useEffect(() => {
-        fetchTeamHierarchy().then(setHierarchyData).catch(() => {});
-    }, []);
 
     // Confirmation is transient, and any further color edit makes it stale.
     useEffect(() => {
@@ -100,14 +80,6 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
 
     const isChallengeTeam = team.creation_source === 'challenge';
     const pf = (team.player_filters ?? {}) as PlayerFilters;
-    const updatePlayerFilters = (patch: Partial<PlayerFilters>) => {
-        const next = { ...pf, ...patch };
-        // strip undefined/empty values so the JSONB stays clean
-        const cleaned = Object.fromEntries(
-            Object.entries(next).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0))
-        );
-        onChange({ player_filters: Object.keys(cleaned).length ? cleaned : null });
-    };
 
     const MIN_ROSTER = 15;
     const MAX_ROSTER = 40;
@@ -420,46 +392,10 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
                 isOpenByDefault={isGridLayout}
                 childrenWhenClosed={playerRestrictionsSummary.length > 0 ? <SectionSummary items={playerRestrictionsSummary} /> : undefined}
             >
-                <RangeFilter
-                    label="Year"
-                    minValue={pf.min_year}
-                    maxValue={pf.max_year}
-                    onMinChange={n => updatePlayerFilters({ min_year: n })}
-                    onMaxChange={n => updatePlayerFilters({ max_year: n })}
+                <PlayerRestrictionFields
+                    filters={pf}
+                    onChange={filters => onChange({ player_filters: Object.keys(filters).length ? filters : null })}
                 />
-                <TeamHierarchy
-                    hierarchyData={hierarchyData}
-                    selectedOrganizations={pf.organization}
-                    selectedLeagues={pf.league}
-                    selectedTeams={pf.team}
-                    onOrganizationChange={values => updatePlayerFilters({ organization: values })}
-                    onLeagueChange={values => updatePlayerFilters({ league: values })}
-                    onTeamChange={values => updatePlayerFilters({ team: values })}
-                />
-                <div className="flex flex-wrap gap-2 col-span-full">
-                    <div className={`w-full ${FIELD_LABEL_CLASS}`}>Bats</div>
-                    {HAND_OPTIONS.map(({ value, label }) => {
-                        const active = (pf.hand ?? []).includes(value);
-                        return (
-                            <button
-                                key={value}
-                                type="button"
-                                onClick={() => {
-                                    const current = pf.hand ?? [];
-                                    const next = active ? current.filter(v => v !== value) : [...current, value];
-                                    updatePlayerFilters({ hand: next });
-                                }}
-                                className={`px-3 py-1.5 rounded-control border-2 text-[12px] font-bold transition-colors cursor-pointer
-                                    ${active
-                                        ? 'border-(--secondary) bg-(--secondary)/10 text-(--secondary)'
-                                        : 'border-(--divider) opacity-40 hover:opacity-70 text-(--text-secondary)'
-                                    }`}
-                            >
-                                {label}
-                            </button>
-                        );
-                    })}
-                </div>
             </FormSection>
 
             {onArchive && (

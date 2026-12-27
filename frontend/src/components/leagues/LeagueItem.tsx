@@ -6,7 +6,7 @@ import { FramedTile } from '../shared/FramedTile';
 import { Heading } from '../shared/Heading';
 import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
-import { SEASON_STATUS_LABEL } from './leagueUi';
+import { SEASON_STATUS_LABEL, waitingLabel } from './leagueUi';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
  *  row needs the width of a full league. */
@@ -180,7 +180,7 @@ function TeamPennant({ team, drop, isMine }: { team: LeagueListTeam; drop: numbe
 
 function SeasonPlate({ league, isMyPick }: { league: LeagueListItem; isMyPick: boolean }) {
     const status = league.current_season_status;
-    if (!status) return <Plate variant="outline" size="sm">Waiting for the draft</Plate>;
+    if (!status) return <Plate variant="outline" size="sm">{waitingLabel(league.settings)}</Plate>;
     if (isMyPick) return <Plate variant="navy" size="sm">Your pick</Plate>;
     if (status === 'drafting') {
         return (

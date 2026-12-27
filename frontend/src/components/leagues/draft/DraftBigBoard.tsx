@@ -8,12 +8,11 @@ import { fetchLeague, type DraftState, type LeagueSettings, type LeagueState } f
 import { useLeagueDraft } from '../../../hooks/useLeagueDraft';
 import { useCardMap } from '../../../hooks/useCardMap';
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
-import { CardSource } from '../../../types/cardSource';
 import { leagueTeamIdentity } from '../leagueUi';
 import { DraftBoard } from './DraftBoard';
 import { DraftTeamFieldView, DraftTeamFieldViewSkeleton } from './DraftTeamFieldView';
 import { DraftTeamSummary } from './DraftTeamSummary';
-import { draftView, teamRoster, type DraftView } from './draftView';
+import { draftView, pickCardRef, teamRoster, type DraftView } from './draftView';
 
 // ROUNDS SHOWN AT ONCE - A WINDOW AROUND THE CURRENT ROUND SO THE BOARD NEVER SCROLLS ON A TV
 const VISIBLE_ROUNDS = 6;
@@ -53,8 +52,8 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     const view = useMemo(() => (draft ? draftView(draft, null) : null), [draft]);
     const settings = league?.league.settings ?? null;
     const pickSlots = useMemo(
-        () => (draft?.picks ?? []).map(pick => ({ card_id: pick.release_card_id, card_source: CardSource.RELEASE })),
-        [draft?.picks],
+        () => (settings ? draft?.picks ?? [] : []).map(pick => pickCardRef(pick, settings!)),
+        [draft?.picks, settings],
     );
     const { cardMap, loading: cardsLoading } = useCardMap(pickSlots, token);
 

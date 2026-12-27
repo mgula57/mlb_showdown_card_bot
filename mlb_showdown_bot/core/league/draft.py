@@ -13,6 +13,8 @@ from typing import Callable, ClassVar, Optional
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import ROTATION_ROLES
 from ..shared.player_position import Position, PositionSlot
+from .card_pool import LeagueCardPool
+from .cpu_clubs import CpuClubs
 from .settings import LeagueSettings
 
 
@@ -72,9 +74,9 @@ _FIELD_VALID_POSITIONS: dict[str, frozenset[Position]] = {
 
 @dataclass
 class DraftCard:
-    """The fields the draft reads off a release card (a `_LEAGUE_DRAFT_CARD_COLUMNS` row)."""
+    """The fields the draft reads off a pool card (a `_LEAGUE_DRAFT_CARD_COLUMNS` row)."""
 
-    release_card_id: str
+    release_card_id: str  # THE CARD'S ID IN ITS POOL: A RELEASE CARD ID, OR A BOT / WOTC CARD ID
     source_card_id: Optional[str]
     name: str
     points: float
@@ -105,6 +107,18 @@ class DraftCard:
     @property
     def is_starter(self) -> bool:
         return self.is_pitcher and Position.SP in self.positions
+
+    def claim(self, one_card_per_player: bool) -> str:
+        """What drafting this card uses up: the card, or the whole player under `one_card_per_player`."""
+        return self.player_id if one_card_per_player and self.player_id else self.release_card_id
+
+    def is_same_card(self, other: 'DraftCard', one_card_per_player: bool = False) -> bool:
+        """Whether drafting one takes the other too: the same archived card (it can sit in several
+        editions), or under `one_card_per_player` any card of the same player."""
+        return (
+            self.claim(one_card_per_player) == other.claim(one_card_per_player)
+            or (self.source_card_id is not None and self.source_card_id == other.source_card_id)
+        )
 
     def can_play(self, field_position: str) -> bool:
         """Whether this hitter's card covers a lineup spot. The auto-drafter fills needs with these."""
@@ -249,17 +263,18 @@ class DraftRoster:
         self.positions.append(slot)
         self.cards.append(card)
 
-    def cheapest_fill(self, pool: list['DraftCard'], exclude_id: Optional[str] = None, competitors: int = 0) -> tuple[float, set[str]]:
+    def cheapest_fill(self, pool: list['DraftCard'], exclude: Optional[DraftCard] = None, competitors: int = 0) -> tuple[float, set[str]]:
         """Lowest points it would take to fill out the roster from `pool` - every remaining hard
-        need (greedy, scarcest lineup spot first) plus the depth picks after them - and the card
-        ids that fill uses. A need nothing left in
+        need (greedy, scarcest lineup spot first) plus the depth picks after them - and what that
+        fill uses up (`DraftCard.claim`). A need nothing left in
         the pool can fill costs 0 - it'll be filled out of position.
 
         `competitors` > 0 assumes that many other teams take the cheapest fitting card ahead of
         this one for each need, so the estimate holds up while rival teams drain the bargains."""
         # Each need draws from the pool cheapest first, priced in the spot it fills: a hitter
         # on the bench counts at the bench discount
-        available = [c for c in pool if c.release_card_id != exclude_id]
+        by_player = self.settings.one_card_per_player
+        available = [c for c in pool if exclude is None or c.claim(by_player) != exclude.claim(by_player)]
         full_price = (sorted(available, key=lambda c: c.points), lambda c: c.points)
         bench_cost = lambda c: c.points if c.is_pitcher else self.card_points(c, 'BE')
         bench_price = (sorted(available, key=bench_cost), bench_cost)
@@ -275,16 +290,24 @@ class DraftRoster:
 
         used: set[str] = set()
         taken_by_others: set[str] = set()
+
+        def fitting_cards(matches: Callable[[DraftCard], bool], ordered: list[DraftCard]):
+            return (c for c in ordered if matches(c) and c.claim(by_player) not in used and c.claim(by_player) not in taken_by_others)
+
         cost = 0.0
-        for matches, (ordered, cost_of) in needs:
-            fitting = (c for c in ordered if c.release_card_id not in used and c.release_card_id not in taken_by_others and matches(c))
+        previous_need, fitting = None, iter(())
+        for need in needs:
+            matches, (ordered, cost_of) = need
+            # The next need of the same kind carries on where the last stopped: whatever it passed is still gone
+            if need is not previous_need:
+                previous_need, fitting = need, fitting_cards(matches, ordered)
             for _ in range(competitors):
                 rival_pick = next(fitting, None)
                 if rival_pick is not None:
-                    taken_by_others.add(rival_pick.release_card_id)
+                    taken_by_others.add(rival_pick.claim(by_player))
             card = next(fitting, None)
             if card is not None:
-                used.add(card.release_card_id)
+                used.add(card.claim(by_player))
                 cost += cost_of(card)
         return cost, used
 
@@ -370,6 +393,7 @@ class DraftBoard:
     teams: list[dict]                  # league_team rows, in draft-slot order
     picks: list[dict]                  # league_draft_pick rows, in pick order
     rosters: dict[str, DraftRoster]    # member_id -> roster
+    one_card_per_player: bool = False
 
     @property
     def next_pick(self) -> int:
@@ -385,12 +409,9 @@ class DraftBoard:
             return None
         return self.teams[self.order.slot_for_pick(self.next_pick)]
 
-    def drafted(self, card: DraftCard) -> bool:
-        return any(
-            pick['release_card_id'] == card.release_card_id
-            or (card.source_card_id and pick.get('source_card_id') == card.source_card_id)
-            for pick in self.picks
-        )
+    def pick_taking(self, card: DraftCard) -> Optional[dict]:
+        """The pick that already took `card` (or, under `one_card_per_player`, its player), if any."""
+        return next((pick for pick in self.picks if DraftCard.from_row(pick).is_same_card(card, self.one_card_per_player)), None)
 
 
 class LeagueDraft:
@@ -402,6 +423,12 @@ class LeagueDraft:
         self.league = league
         self.season = season
         self.settings = LeagueSettings(**(league.get('settings') or {}))
+        self.card_pool = LeagueCardPool.from_league(league)
+
+    @staticmethod
+    def is_cpu_seat(team: dict) -> bool:
+        """Whether the CPU picks for this team: it has no manager, or its manager handed it over."""
+        return not team.get('user_id') or bool(team.get('is_cpu_controlled'))
 
     # MARK: Start
 
@@ -409,53 +436,37 @@ class LeagueDraft:
     def start(db, league: dict, members: list[dict], season_number: int, manual_order: Optional[list[str]] = None) -> str:
         """Create season `season_number` in the `drafting` state: set each member's draft slot
         (random, or `manual_order` as a list of member ids) and give each an empty league team.
-        Returns the season id."""
+        With the `cpu_fill` setting, CPU teams first take the seats nobody joined (after everyone
+        in a manual order). Returns the season id."""
         settings = LeagueSettings(**(league.get('settings') or {}))
-        if len(members) < 2:
-            raise DraftError("A league needs at least 2 teams to draft.")
-        if len(members) > settings.team_count:
-            raise DraftError(f"This league is set to {settings.team_count} teams but has {len(members)} members.")
+        if not settings.is_draft:
+            raise DraftError("Managers bring their own teams to this league, so there's no draft.")
+        open_seats = LeagueDraft.open_cpu_seats(league, settings, members)
+        team_count = len(members) + open_seats
 
         seed = random.SystemRandom().getrandbits(62)
+        if manual_order and sorted(manual_order) != sorted(m['member_id'] for m in members):
+            raise DraftError("The draft order must list every member exactly once.")
+
+        LeagueDraft.check_pool(db, LeagueCardPool.from_league(league), settings, team_count)
+
+        # ONLY ONCE NOTHING ELSE CAN STOP THE DRAFT, SO A FAILED START LEAVES THE SEATS OPEN
+        if open_seats:
+            members = members + LeagueDraft._add_cpu_members(db, league, members, open_seats, settings.team_count, random.Random(seed))
         member_ids = [m['member_id'] for m in members]
         if manual_order:
-            if sorted(manual_order) != sorted(member_ids):
-                raise DraftError("The draft order must list every member exactly once.")
-            ordered = list(manual_order)
+            ordered = list(manual_order) + [member_id for member_id in member_ids if member_id not in manual_order]
         else:
             ordered = member_ids[:]
             random.Random(seed).shuffle(ordered)
 
-        pool = [DraftCard.from_row(row) for row in db.fetch_league_card_pool(None, league['edition_ids'])]
-        if len(pool) < settings.roster_size * len(members):
-            raise DraftError(
-                f"This league's editions have {len(pool)} cards, but {len(members)} teams of {settings.roster_size} "
-                f"need {settings.roster_size * len(members)}. Add editions or shrink the rosters."
-            )
-        if settings.hard_cap:
-            minimum = LeagueDraft.minimum_points_per_team(pool, settings, len(members))
-            if minimum > settings.hard_cap:
-                raise DraftError(
-                    f"The {settings.pts_cap}-point cap is too low for this card pool: {len(members)} full rosters "
-                    f"need at least {round(minimum)} points each. Raise the cap or add editions."
-                )
-
         members_by_id = {m['member_id']: m for m in members}
-        abbreviations = LeagueDraft._unique_abbreviations([members_by_id[member_id]['display_name'] for member_id in ordered])
+        identities = LeagueDraft._team_identities([members_by_id[member_id] for member_id in ordered])
         teams = {
             member_id: {
                 'user_id': members_by_id[member_id].get('user_id'),
-                'name': f"{members_by_id[member_id]['display_name']}'s Team",
-                'abbreviation': abbreviations[slot],
-                'primary_color': LeagueDraft.TEAM_COLORS[slot % len(LeagueDraft.TEAM_COLORS)][0],
-                'secondary_color': LeagueDraft.TEAM_COLORS[slot % len(LeagueDraft.TEAM_COLORS)][1],
-                'showdown_set': league['showdown_set'],
-                'pts_limit': settings.pts_cap,
-                'roster_size': settings.roster_size,
-                'min_bench': settings.min_bench,
-                'min_bullpen': settings.min_bullpen,
-                'num_starters': settings.num_starters,
-                'bench_pts_multiplier': DraftRoster.BENCH_PTS_MULTIPLIER,
+                **identities[slot],
+                **LeagueDraft.team_rules(league, settings),
             }
             for slot, member_id in enumerate(ordered)
         }
@@ -472,6 +483,60 @@ class LeagueDraft:
         return season_id
 
     @staticmethod
+    def team_rules(league: dict, settings: LeagueSettings) -> dict:
+        """The `user_teams` columns every team in the league gets from its settings."""
+        return {
+            'showdown_set': league['showdown_set'],
+            'pts_limit': settings.pts_cap,
+            'roster_size': settings.roster_size,
+            'min_bench': settings.min_bench,
+            'min_bullpen': settings.min_bullpen,
+            'num_starters': settings.num_starters,
+            'bench_pts_multiplier': DraftRoster.BENCH_PTS_MULTIPLIER,
+        }
+
+    @staticmethod
+    def open_cpu_seats(league: dict, settings: LeagueSettings, members: list[dict]) -> int:
+        """Seats CPU teams take when a season starts. Raises DraftError if the league's teams would be
+        too few or too many to start."""
+        # MEMBERS ARE FIXED ONCE THE FIRST SEASON STARTS, SO LATER SEASONS HAVE NO SEATS TO FILL
+        is_filling = settings.cpu_fill and league.get('status') == 'open'
+        open_seats = max(0, settings.team_count - len(members)) if is_filling else 0
+        if len(members) + open_seats < 2:
+            raise DraftError(f"A league needs at least 2 teams to {'draft' if settings.is_draft else 'start'}.")
+        if len(members) > settings.team_count:
+            raise DraftError(f"This league is set to {settings.team_count} teams but has {len(members)} members.")
+        return open_seats
+
+    @staticmethod
+    def check_pool(db, card_pool: LeagueCardPool, settings: LeagueSettings, team_count: int) -> None:
+        """Raise DraftError unless the card pool can fill `team_count` rosters, under the cap if there is one."""
+        available, needed = db.count_league_card_pool(card_pool), settings.roster_size * team_count
+        if available < needed:
+            counted = 'players' if card_pool.one_card_per_player else 'cards'
+            raise DraftError(
+                f"This card pool has {available} {counted}, but {team_count} teams of {settings.roster_size} "
+                f"need {needed}. Widen the card pool or shrink the rosters."
+            )
+        if settings.hard_cap:
+            pool = [DraftCard.from_row(row) for row in db.fetch_league_card_pool(None, card_pool)]
+            minimum = LeagueDraft.minimum_points_per_team(pool, settings, team_count)
+            if minimum > settings.hard_cap:
+                raise DraftError(
+                    f"The {settings.pts_cap}-point cap is too low for this card pool: {team_count} full rosters "
+                    f"need at least {round(minimum)} points each. Raise the cap or widen the card pool."
+                )
+
+    @staticmethod
+    def _add_cpu_members(db, league: dict, members: list[dict], count: int, max_members: int, rng: random.Random) -> list[dict]:
+        """Seat `count` CPU teams, each named for its club, and return them as member rows."""
+        clubs = CpuClubs.pick(count, taken_names=[m['display_name'] for m in members], rng=rng)
+        member_ids = db.add_league_members(league['league_id'], [(None, club.name) for club in clubs], max_members=max_members)
+        if member_ids is None:
+            raise DraftConflict("Someone just took a seat, or the draft already started. Refresh and try again.")
+        return [{'member_id': member_id, 'user_id': None, 'display_name': club.name} for member_id, club in zip(member_ids, clubs)]
+
+    @staticmethod
     def minimum_points_per_team(pool: list[DraftCard], settings: LeagueSettings, team_count: int) -> float:
         """Rough floor on what the priciest of `team_count` rosters costs if every team drafts as
         cheaply as possible: teams fill one after another from what's left, so later teams pay
@@ -481,7 +546,7 @@ class LeagueDraft:
         for _ in range(team_count):
             cost, used = DraftRoster(settings=settings).cheapest_fill(remaining)
             worst = max(worst, cost)
-            remaining = [card for card in remaining if card.release_card_id not in used]
+            remaining = [card for card in remaining if card.claim(settings.one_card_per_player) not in used]
         return worst
 
     # STARTING (PRIMARY, SECONDARY) COLORS, ONE PAIR PER DRAFT SLOT - OWNERS CAN CHANGE THEIRS
@@ -493,14 +558,36 @@ class LeagueDraft:
     ]
 
     @staticmethod
-    def _unique_abbreviations(display_names: list[str]) -> list[str]:
+    def _team_identities(members: list[dict]) -> list[dict]:
+        """Starting name, abbreviation and colors for each member's team, in draft-slot order: a CPU
+        team's are its club's, a manager's come from their display name and slot."""
+        clubs = [None if m.get('user_id') else CpuClubs.by_name(m['display_name']) for m in members]
+        abbreviations = LeagueDraft._unique_abbreviations([
+            club.abbreviation if club else m['display_name'] for m, club in zip(members, clubs)
+        ])
+        identities = []
+        for slot, (member, club, abbreviation) in enumerate(zip(members, clubs, abbreviations)):
+            primary, secondary = (
+                (club.primary_color, club.secondary_color) if club
+                else LeagueDraft.TEAM_COLORS[slot % len(LeagueDraft.TEAM_COLORS)]
+            )
+            identities.append({
+                'name': club.name if club else f"{member['display_name']}'s Team",
+                'abbreviation': abbreviation,
+                'primary_color': primary,
+                'secondary_color': secondary,
+            })
+        return identities
+
+    @staticmethod
+    def _unique_abbreviations(names: list[str], max_letters: int = 3) -> list[str]:
         """A distinct 2-4 character abbreviation per team - the season's schedule and stats key
         teams by it, so two teams can never share one."""
         taken: set[str] = set()
         abbreviations = []
-        for display_name in display_names:
-            letters = ''.join(ch for ch in display_name.upper() if ch.isalnum())
-            base = letters[:3] if len(letters) >= 2 else 'TM'
+        for name in names:
+            letters = ''.join(ch for ch in name.upper() if ch.isalnum())
+            base = letters[:max_letters] if len(letters) >= 2 else 'TM'
             abbreviation, n = base, 2
             while abbreviation in taken:
                 abbreviation = f"{base[:3]}{n}"
@@ -524,6 +611,7 @@ class LeagueDraft:
             teams=teams,
             picks=self.db.get_league_draft_picks(season_id),
             rosters=rosters,
+            one_card_per_player=self.settings.one_card_per_player,
         )
 
     def state(self, viewer_member_id: Optional[str] = None, upcoming_count: Optional[int] = None) -> dict:
@@ -559,7 +647,7 @@ class LeagueDraft:
         }
 
     def _pool(self) -> list[DraftCard]:
-        rows = self.db.fetch_league_card_pool(self.season['season_id'], self.league['edition_ids'])
+        rows = self.db.fetch_league_card_pool(self.season['season_id'], self.card_pool)
         return [DraftCard.from_row(row) for row in rows]
 
     @staticmethod
@@ -581,8 +669,8 @@ class LeagueDraft:
             if reserve_cache is not None:
                 reserve_cache[slot] = cached
         reserve, used = cached
-        if card.release_card_id in used:
-            reserve, _ = after.cheapest_fill(pool, exclude_id=card.release_card_id, competitors=competitors)
+        if card.claim(roster.settings.one_card_per_player) in used:
+            reserve, _ = after.cheapest_fill(pool, exclude=card, competitors=competitors)
         return after.points + reserve <= pts_cap
 
     # MARK: Picks
@@ -606,12 +694,17 @@ class LeagueDraft:
         if release_card_id is None:
             return self._auto_pick(board, team, self._pool())
 
-        row = self.db.fetch_league_draft_card(release_card_id, self.league['edition_ids'])
+        row = self.db.fetch_league_draft_card(release_card_id, self.card_pool)
         if row is None:
             raise DraftError("That card isn't in this league's card pool.")
         card = DraftCard.from_row(row)
-        if board.drafted(card):
-            raise DraftError(f"{card.name} has already been drafted.")
+        taken_by = board.pick_taking(card)
+        if taken_by is not None:
+            is_other_card = self.settings.one_card_per_player and taken_by['release_card_id'] != card.release_card_id
+            raise DraftError(
+                f"{card.name} is off the board: this league allows one card per player, and another of their cards went at pick {taken_by['overall_pick']}."
+                if is_other_card else f"{card.name} has already been drafted."
+            )
 
         roster = board.rosters[team['member_id']]
         if roster_position is not None and roster_position not in roster.legal_slots(card):
@@ -633,11 +726,12 @@ class LeagueDraft:
         return self._record(board, team, card, slot, is_auto=False)
 
     def run_bot_picks(self, limit: Optional[int] = None) -> list[dict]:
-        """Make picks for bot seats while a bot is on the clock. Returns the picks made.
+        """Make picks while a CPU seat (`is_cpu_seat`) is on the clock. Returns the picks made.
 
         Reads the board and pool once and keeps them current in memory between picks; each
-        pick's write still re-checks the board under a lock, so a human pick landing mid-run
-        surfaces as a DraftConflict rather than a bad pick."""
+        pick's write still re-checks the board under a lock. If that finds the board has moved,
+        another request is already making these picks (a draft room restarting a run it thinks has
+        stalled), so this one stops and leaves the rest to it."""
         made: list[dict] = []
         if self.season.get('status') != 'drafting':
             return made
@@ -645,9 +739,12 @@ class LeagueDraft:
         pool = self._pool()
         while limit is None or len(made) < limit:
             team = board.on_the_clock
-            if team is None or team.get('user_id'):
+            if team is None or not self.is_cpu_seat(team):
                 break
-            made.append(self._auto_pick(board, team, pool))
+            try:
+                made.append(self._auto_pick(board, team, pool))
+            except DraftConflict:
+                break
         return made
 
     def _auto_pick(self, board: DraftBoard, team: dict, pool: list[DraftCard]) -> dict:
@@ -660,10 +757,7 @@ class LeagueDraft:
             raise DraftError("No cards are left to draft.")
         card, slot = choice
         pick = self._record(board, team, card, slot, is_auto=True)
-        pool[:] = [other for other in pool if not (
-            other.release_card_id == card.release_card_id
-            or (card.source_card_id and other.source_card_id == card.source_card_id)
-        )]
+        pool[:] = [other for other in pool if not other.is_same_card(card, self.settings.one_card_per_player)]
         return pick
 
     def _pick_rng(self, overall_pick: int) -> random.Random:
@@ -681,6 +775,7 @@ class LeagueDraft:
             member_id=team['member_id'],
             team_id=team['team_id'],
             release_card_id=card.release_card_id,
+            card_source=self.settings.pool_source,
             roster_position=slot,
             is_auto=is_auto,
             # The owner may move players between positions mid-draft; the pick was checked against these

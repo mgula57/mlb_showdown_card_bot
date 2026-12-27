@@ -31,10 +31,14 @@ export function challengeDaysLeft(challenge: ChallengeInstance): number {
     return Math.max(0, Math.ceil((new Date(challenge.expires_at).getTime() - Date.now()) / 86_400_000));
 }
 
-/** Short human-readable summary of a challenge's player_filters, e.g. "NYM/NYY, Lefties only,
- *  1990–2000" — null when the challenge has no player restrictions. */
+/** Short human-readable summary of a challenge's player_filters — null when it has none. */
 export function challengeRestrictionsLabel(challenge: ChallengeInstance): string | null {
-    const pf = challenge.player_filters;
+    return playerRestrictionsLabel(challenge.player_filters);
+}
+
+/** Short human-readable summary of a set of player filters (a challenge's, or a league card pool's), e.g.
+ *  "NYM/NYY, Lefties only, 1990–2000" — null when nothing is restricted. */
+export function playerRestrictionsLabel(pf: Record<string, unknown> | null | undefined): string | null {
     if (!pf) return null;
     const parts: string[] = [];
     const team = pf.team as string[] | undefined;

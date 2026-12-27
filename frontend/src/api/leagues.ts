@@ -5,6 +5,7 @@
 
 import type { SeasonAwards, SeasonSimSummary } from './sim';
 import type { RosterMove } from '../domain/roster';
+import type { PlayerFilters } from '../domain/playerFilters';
 
 const API_BASE = import.meta.env.PROD ? "/api" : "http://127.0.0.1:5000/api";
 
@@ -23,6 +24,11 @@ export type LuxuryTax = {
 
 export const DEFAULT_LUXURY_TAX: LuxuryTax = { buy_in: 50, type: 'linear' };
 
+/** `draft` picks teams from the card pool; `bring` has each manager enter a Team Builder team that fits the rules. */
+export type LeagueRosterMode = 'draft' | 'bring';
+/** Where the card pool comes from: the league's Release Builder editions, or every card of its Showdown set. */
+export type LeaguePoolSource = 'RELEASE' | 'BOT' | 'WOTC';
+
 export type LeagueSettings = {
     team_count: number;
     roster_size: number;
@@ -33,6 +39,16 @@ export type LeagueSettings = {
     /** Null for no tax (a hard cap). Needs `pts_cap`. */
     luxury_tax?: LuxuryTax | null;
     draft_order_mode: 'random' | 'manual';
+    /** CPU teams take the seats still open when the first draft starts. Missing (off) on older leagues. */
+    cpu_fill?: boolean;
+    /** Fixed once the league is created, like `pool_source`. Missing (draft) on older leagues. */
+    roster_mode?: LeagueRosterMode;
+    /** Missing (RELEASE) on older leagues. */
+    pool_source?: LeaguePoolSource;
+    /** Which players the card pool is limited to. Unset limits may come back as nulls or empty lists. */
+    player_filters?: PlayerFilters;
+    /** Drafting any of a player's cards takes all of them. Draft leagues only. */
+    one_card_per_player?: boolean;
 };
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
@@ -44,6 +60,11 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     pts_cap: null,
     luxury_tax: null,
     draft_order_mode: 'random',
+    cpu_fill: true,
+    roster_mode: 'draft',
+    pool_source: 'RELEASE',
+    player_filters: {},
+    one_card_per_player: false,
 };
 
 export type LeagueStatus = 'open' | 'active' | 'archived';
@@ -76,7 +97,7 @@ export type League = LeagueAccess & {
  *  the champion first; before that, in draft order. */
 export type LeagueListTeam = {
     team_id: string;
-    /** Null for a bot seat. */
+    /** Null for a CPU team. */
     user_id: string | null;
     name: string;
     abbreviation: string;
@@ -108,11 +129,13 @@ export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared'> & {
 export type LeagueMember = {
     member_id: string;
     league_id: string;
-    /** Null for a bot seat. */
+    /** Null for a CPU team. */
     user_id: string | null;
     display_name: string;
     draft_slot: number | null;
     joined_at: string;
+    /** The CPU drafts for this manager until it's switched off. */
+    is_cpu_controlled: boolean;
     username: string | null;
     avatar_url: string | null;
 };
@@ -170,6 +193,8 @@ export type LeagueTeam = {
     user_id: string | null;
     display_name: string;
     draft_slot: number | null;
+    /** The CPU drafts for this team's manager until it's switched off. */
+    is_cpu_controlled: boolean;
     name: string;
     abbreviation: string;
     primary_color: string | null;
@@ -177,11 +202,24 @@ export type LeagueTeam = {
     logo_url: string | null;
 };
 
+/** The team a manager has in for the next season of a league without a draft. */
+export type LeagueEntry = Pick<LeagueTeam, 'member_id' | 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'>;
+
+/** One of my own teams against a league's rules. No problems means it can be entered. */
+export type LeagueTeamOption = {
+    team_id: string;
+    /** As the league prices it. Null when that couldn't be worked out. */
+    points: number | null;
+    problems: string[];
+};
+
 export type LeagueState = {
     league: League;
     members: LeagueMember[];
     /** Commissioner only, until the first draft. Pending first. */
     join_requests: LeagueJoinRequest[];
+    /** Always empty in a league that drafts. */
+    entries: LeagueEntry[];
     season: LeagueSeason | null;
     teams: LeagueTeam[];
     my_member_id: string | null;
@@ -331,7 +369,8 @@ export const fetchMyLeagues = (token: string) =>
 export const fetchOpenLeagues = (token: string) =>
     request<LeagueListItem[]>('/leagues/open', token);
 
-export const createLeague = (token: string, payload: { name: string; edition_ids: string[]; settings: Partial<LeagueSettings>; display_name?: string } & LeagueAccess) =>
+/** `edition_ids` for a RELEASE card pool, `showdown_set` for a BOT or WOTC one. */
+export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string } & LeagueAccess) =>
     request<LeagueState>('/leagues', token, { method: 'POST', body: payload });
 
 export const fetchLeague = (token: string, leagueId: string) =>
@@ -355,11 +394,12 @@ export const withdrawLeagueRequest = (token: string, leagueId: string) =>
 export const answerLeagueRequest = (token: string, leagueId: string, userId: string, approve: boolean) =>
     request<LeagueState>(`${leaguePath(leagueId)}/requests/${encodeURIComponent(userId)}`, token, { method: 'POST', body: { approve } });
 
-export const addLeagueBots = (token: string, leagueId: string, count?: number) =>
-    request<LeagueState>(`${leaguePath(leagueId)}/bots`, token, { method: 'POST', body: { count } });
-
 export const removeLeagueMember = (token: string, leagueId: string, memberId: string) =>
     request<LeagueState>(`${leaguePath(leagueId)}/members/${memberId}`, token, { method: 'DELETE' });
+
+/** Hand a manager's drafting to the CPU, or give it back: your own, or anyone's as commissioner. */
+export const setMemberCpuControl = (token: string, leagueId: string, memberId: string, enabled: boolean) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/members/${memberId}/cpu`, token, { method: 'PUT', body: { enabled } });
 
 export const fetchLeagueHistory = (token: string, leagueId: string) =>
     request<LeagueHistoryEntry[]>(`${leaguePath(leagueId)}/history`, token);
@@ -376,7 +416,6 @@ export const fetchDraft = (token: string, leagueId: string, seasonNumber: number
 export const leagueDraftTopic = (leagueId: string, seasonNumber: number) => `league-draft:${leagueId}:${seasonNumber}`;
 export const DRAFT_CHANGED_EVENT = 'draft_changed';
 
-/** Draft `releaseCardId`, or let the bot pick (`null`) - the commissioner's way past a stalled seat. */
 /** Draft `releaseCardId` (into `rosterPosition`, or the first open spot it fits when omitted),
  *  or auto-pick when `releaseCardId` is null. */
 export const makeDraftPick = (token: string, leagueId: string, seasonNumber: number, releaseCardId: string | null, rosterPosition?: string | null) =>
@@ -387,12 +426,30 @@ export const makeDraftPick = (token: string, leagueId: string, seasonNumber: num
             : { auto: true },
     });
 
+/** Restart CPU picks that stopped partway. Does nothing while a manager is on the clock. */
+export const resumeDraft = (token: string, leagueId: string, seasonNumber: number) =>
+    request<DraftPayload>(`${seasonPath(leagueId, seasonNumber)}/draft/resume`, token, { method: 'POST' });
+
 /** Move one of my drafted players into an open roster position, or swap it with another of my players. */
 export const moveRosterPlayer = (token: string, leagueId: string, seasonNumber: number, move: RosterMove) =>
     request<DraftPayload>(`${seasonPath(leagueId, seasonNumber)}/roster/move`, token, {
         method: 'POST',
         body: { release_card_id: move.cardId, to_position: move.toPosition, swap_with_card_id: move.swapWithCardId },
     });
+
+// Brought teams (leagues without a draft)
+
+/** Every team I've built, checked against the league's rules. */
+export const fetchTeamOptions = (token: string, leagueId: string) =>
+    request<LeagueTeamOption[]>(`${leaguePath(leagueId)}/team_options`, token);
+
+/** Enter one of my teams for the next season, or take mine back out with null. */
+export const setLeagueEntry = (token: string, leagueId: string, teamId: string | null) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/entry`, token, { method: 'PUT', body: { team_id: teamId } });
+
+/** Start a season with copies of the teams everyone entered. */
+export const startWithEnteredTeams = (token: string, leagueId: string, seasonNumber: number) =>
+    request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/teams/start`, token, { method: 'POST' });
 
 // Seasons
 

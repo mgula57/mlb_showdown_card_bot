@@ -132,6 +132,9 @@ type ShowdownCardSearchProps = {
     secondaryAction?: (card: CardDatabaseRecord) => CardItemActionButton | undefined;
     /** Card IDs to hide from results (e.g. already-drafted players). Filtered client-side. */
     excludeIds?: string[];
+    /** Players to hide every card of, by bref id (a league draft with one card per player). Also left out of
+     *  each new search, so a long list doesn't leave whole pages empty. */
+    excludePlayerIds?: string[];
     /**
      * Filters always sent with the query but never shown, saved or editable - a hard scope the
      * caller owns (e.g. an edition's per-player-type sets via `showdown_set_hitters`/`_pitchers`).
@@ -886,7 +889,7 @@ const DEFAULT_QUICK_FILTERS: Record<CardSource, { id: string; name: string; filt
  * @param disableLocalStorage - Optionally disable storing and loading from local storage
  * @param verticalOffset - Vertical offset of the content that lives above
  */
-export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableThumbnailView = false, enableStyleEditor = false, toolbarSlot, defaultSort, secondaryAction, enableVariableSpeedToggle = false, includeTwoWayCards = false, priceTwoWayBySide = false }: ShowdownCardSearchProps) {
+export default function ShowdownCardSearch({ className, verticalOffset='22', source = CardSource.BOT, defaultFilters: defaultFiltersProp, defaultYears, lockedFilters, disableLocalStorage = false, compact = false, actionButton, excludeIds, excludePlayerIds, scopeFilters, resetTrigger, enableSetSwitcher = false, enableSetOverride = false, enableThumbnailView = false, enableStyleEditor = false, toolbarSlot, defaultSort, secondaryAction, enableVariableSpeedToggle = false, includeTwoWayCards = false, priceTwoWayBySide = false }: ShowdownCardSearchProps) {
     // =============================================================================
     // CORE STATE MANAGEMENT
     // =============================================================================
@@ -1109,14 +1112,21 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [excludeIds?.join(',')]
     );
+    const excludedPlayers = useMemo(
+        () => (excludePlayerIds && excludePlayerIds.length > 0 ? new Set(excludePlayerIds) : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [excludePlayerIds?.join(',')]
+    );
+    // Later pages of a search leave out the same players as its first, so the paging doesn't shift under them
+    const searchedWithoutPlayersRef = useRef<string[]>([]);
     const displayedCards = useMemo(
         // Roster slots key on `card_id` (the showdown card's own id), which is what callers pass
         // in `excludeIds`. Fall back to `id` (the archive row identity) for sources like CUSTOM
         // whose search rows don't carry a separate `card_id`.
-        () => (excludeSet && showdownCards
-            ? showdownCards.filter(c => !excludeSet.has(c.card_id) && !excludeSet.has(c.id))
+        () => ((excludeSet || excludedPlayers) && showdownCards
+            ? showdownCards.filter(c => !excludeSet?.has(c.card_id) && !excludeSet?.has(c.id) && !(c.bref_id && excludedPlayers?.has(c.bref_id)))
             : showdownCards),
-        [showdownCards, excludeSet]
+        [showdownCards, excludeSet, excludedPlayers]
     );
 
     /** Release cards open on their stored edition image (as printed) rather than a freshly generated one */
@@ -1348,11 +1358,14 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                 ? {} 
                 : { showdown_set: effectiveShowdownSet };
 
+            if (pageNum === 1) searchedWithoutPlayersRef.current = excludePlayerIds ?? [];
+
             const combinedFilters = {
                 ...filters,
                 ...searchFilters,
                 ...showdownSetFilter,
                 ...scopeFilters,
+                exclude_bref_ids: searchedWithoutPlayersRef.current,
                 variable_speed: isVariableSpeedAvailable ? filters.variable_speed : undefined,
                 two_way_cards: includeTwoWayCards && source === CardSource.BOT ? true : undefined,
                 two_way_side_points: includeTwoWayCards && priceTwoWayBySide && source === CardSource.BOT ? true : undefined,

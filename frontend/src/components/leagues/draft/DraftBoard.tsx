@@ -3,7 +3,7 @@ import { TeamChip } from '../../shared/TeamChip';
 import { CardItemCompactFromCardDatabaseRecord } from '../../cards/CardItemCompact';
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
 import type { DraftPick, DraftState } from '../../../api/leagues';
-import { leagueTeamIdentity } from '../leagueUi';
+import { isCpuSeat, leagueTeamIdentity } from '../leagueUi';
 import { pickPositionLabel, shortName, type DraftView } from './draftView';
 
 type Props = {
@@ -45,7 +45,10 @@ export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, c
                         className={`sticky top-0 z-10 flex flex-col items-center gap-0.5 px-1 ${sizing.header} border-b border-l border-(--divider) ${team.member_id === myMemberId ? 'bg-(--showdown-red)/10' : 'bg-(--table-header)'}`}
                     >
                         <TeamChip team={leagueTeamIdentity(team)} size={size === 'big' ? 'md' : 'sm'} />
-                        <span className={`truncate max-w-full text-(--text-secondary) ${size === 'big' ? 'text-[1vw]' : 'text-[10px]'}`}>{team.display_name}</span>
+                        <span className={`truncate max-w-full text-(--text-secondary) ${size === 'big' ? 'text-[1vw]' : 'text-[10px]'}`}>
+                            {isCpuSeat(team) && <FaRobot className="inline mr-1 align-[-0.1em]" title="The CPU is drafting" />}
+                            {team.display_name}
+                        </span>
                     </div>
                 ))}
 

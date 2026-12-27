@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FaRightToBracket, FaRobot, FaSpinner } from 'react-icons/fa6';
+import { FaRightToBracket, FaSpinner } from 'react-icons/fa6';
 import { RightPanel } from '../shared/RightPanel';
 import FormInput from '../customs/FormInput';
 import { joinLeague, previewLeague, withdrawLeagueRequest, type LeagueJoinTarget, type LeaguePreview, type LeagueState } from '../../api/leagues';
-import { errorMessage } from './leagueUi';
+import { POOL_SOURCE_LABEL, errorMessage, leaguePoolSource, setName } from './leagueUi';
 import { LeagueRules } from './LeagueRules';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
-import { UserAvatar } from '../shared/UserAvatar';
+import { SeatAvatar } from './SeatAvatar';
 import { buttonClass } from '../shared/buttonStyles';
 
 const JOIN_CODE_LENGTH = 6;
@@ -125,6 +125,7 @@ function JoinLeagueForm({ token, leagueId, initialCode = '', onJoined, onRequest
 /** The league's card pool, managers and rules. */
 function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
     const { members, editions, settings } = preview;
+    const poolSource = leaguePoolSource(settings);
     const openSeats = Math.max(0, settings.team_count - members.length);
     return (
         <>
@@ -142,23 +143,22 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
                 <ul className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
                     {members.map((member, i) => (
                         <li key={i} className="flex items-center gap-2 px-3 py-1.5 bg-(--background-secondary) text-[13px]">
-                            {member.is_bot ? (
-                                <span className="size-6 shrink-0 rounded-full bg-(--background-tertiary) flex items-center justify-center text-[11px] text-(--text-secondary)"><FaRobot /></span>
-                            ) : (
-                                <UserAvatar name={member.display_name} avatarUrl={member.avatar_url} size={24} />
-                            )}
+                            <SeatAvatar name={member.display_name} avatarUrl={member.avatar_url} isCpu={member.is_bot} size={24} />
                             <span className="flex-1 min-w-0 truncate font-semibold text-(--text-primary)">{member.display_name}</span>
                             {member.is_commissioner && <span className="shrink-0 text-[11px] text-(--text-tertiary)">Commissioner</span>}
                         </li>
                     ))}
                     {openSeats > 0 && (
-                        <li className="px-3 py-1.5 text-[12px] text-(--text-tertiary)">{openSeats} open seat{openSeats === 1 ? '' : 's'}</li>
+                        <li className="px-3 py-1.5 text-[12px] text-(--text-tertiary)">{openSeats} open seat{openSeats === 1 ? '' : 's'}{settings.cpu_fill ? ' · CPU if nobody joins' : ''}</li>
                     )}
                 </ul>
             </section>
 
             <section className="flex flex-col gap-1.5">
                 <Heading level="panel" as="h4">Card pool</Heading>
+                {poolSource !== 'RELEASE' && (
+                    <p className="text-[13px] text-(--text-secondary)">{POOL_SOURCE_LABEL[poolSource]} cards from the {setName(preview.showdown_set)} set</p>
+                )}
                 <ul className="flex flex-col gap-0.5 text-[13px] text-(--text-secondary)">
                     {editions.map(edition => (
                         <li key={edition.edition_id} className="flex justify-between gap-3">
@@ -198,7 +198,7 @@ function JoinAction({ preview, displayName, onDisplayNameChange, busy, onJoin, o
     const note = (text: string) => <p className="text-[13px] text-(--text-secondary)">{text}</p>;
 
     if (preview.is_member) return <>{note("You're already in this league.")}{joinButton('Open league')}</>;
-    if (preview.status !== 'open') return note('This league has already drafted.');
+    if (preview.status !== 'open') return note('This league has already started.');
     if (preview.requires_approval && preview.my_request_status === 'pending') {
         return (
             <>
