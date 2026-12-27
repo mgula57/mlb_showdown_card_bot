@@ -25,6 +25,7 @@ import { hittersAfter } from "../../domain/lineup";
 import { resolveCardKey } from "../../domain/players";
 import { CAPS_LABEL_CLASS } from "../shared/fieldStyles";
 import { Plate } from "../shared/Plate";
+import { FocusAnchor } from "./FocusFrame";
 import type { BoardDie } from "./boardDie";
 import { BOARD_PANEL_CLASS } from "./boardStyles";
 import { fullCardWidthIn, MatchupCardImagesContext, MatchupCardRoomContext } from "./matchupCardImages";
@@ -204,9 +205,11 @@ type MatchupSideProps = {
      *  (`GameBoard`'s `spotlight`): its label strip says so, in the advantage color, naming the
      *  chart the swing is rolled on. Which side it is. */
     spotlitAs?: AdvantageSide;
+    /** The board's focus is on this card (`BoardFocus`). With both, one frame goes around the pair. */
+    isFocused?: boolean;
 };
 
-export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, hasAdvantage, isAdvantageSettled, chartHighlight, accessory, rollFocus, rollDice, teamFrame, spotlitAs }: MatchupSideProps) {
+export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, hasAdvantage, isAdvantageSettled, chartHighlight, accessory, rollFocus, rollDice, teamFrame, spotlitAs, isFocused }: MatchupSideProps) {
     const { label, player, cardKey, response, summary, advantagePct } = side;
     // A host showing card images answers for each card; anything else (or a failed render) is a CardItem.
     const imageFor = useContext(MatchupCardImagesContext);
@@ -249,6 +252,7 @@ export function MatchupSide({ side, isLoadingCards, onCardSelect, hideTrend, has
                 chart being rolled on. The team frame stays at full strength around it, outside the
                 advantage ring, laid outside the card so it takes no room from it. */}
             <div className="@container relative">
+                {isFocused && <FocusAnchor />}
                 {teamFrame && <TeamFrameRing frame={teamFrame} />}
                 {teamFrame && <TeamFramePlate frame={teamFrame} />}
                 {rollDice?.pitch && (
@@ -306,9 +310,11 @@ type GameMatchupProps = {
     rollDice?: Partial<Record<AdvantageSide, MatchupRollDice>>;
     /** Each card's club in this game (see `MatchupSide`'s `teamFrame`). */
     teamFrames?: Partial<Record<AdvantageSide, MatchupTeamFrame>>;
+    /** The pitch is being read on the two cards, so one frame goes around the pair (`BoardFocus`). */
+    isPairFramed?: boolean;
 };
 
-export default function GameMatchup({ game, cardMap, isLoadingCards, onCardSelect, hideStatlines = false, advantage, isAdvantageSettled, swingResult, accessories, rollFocus, rollDice, teamFrames }: GameMatchupProps) {
+export default function GameMatchup({ game, cardMap, isLoadingCards, onCardSelect, hideStatlines = false, advantage, isAdvantageSettled, swingResult, accessories, rollFocus, rollDice, teamFrames, isPairFramed = false }: GameMatchupProps) {
     const [rowRef, isFullRow] = useIsWiderThan<HTMLDivElement>(FULL_ROW_MIN_WIDTH);
     const isShowingImages = useContext(MatchupCardImagesContext) != null;
     const matchup = resolveMatchup(game, cardMap, hideStatlines);
@@ -326,7 +332,7 @@ export default function GameMatchup({ game, cardMap, isLoadingCards, onCardSelec
     return (
         <div ref={rowRef} className="mx-2 space-y-1.5">
             <div className={`grid ${teamFrames ? "gap-3" : "gap-2"} ${isSideBySide ? "grid-cols-2" : "grid-cols-1"}`}>
-                <MatchupSide {...shared} side={matchup.pitcher} hasAdvantage={advantage === "pitcher"} chartHighlight={advantage === "pitcher" ? swingResult : undefined} accessory={accessories?.pitcher} rollFocus={rollFocus?.pitcher} rollDice={sideDice("pitcher")} teamFrame={teamFrames?.pitcher} />
+                <MatchupSide {...shared} side={matchup.pitcher} hasAdvantage={advantage === "pitcher"} chartHighlight={advantage === "pitcher" ? swingResult : undefined} accessory={accessories?.pitcher} rollFocus={rollFocus?.pitcher} rollDice={sideDice("pitcher")} teamFrame={teamFrames?.pitcher} isFocused={isPairFramed} />
                 {sharedPitch && (
                     // A zero-height row on the seam (its negative margin takes back the extra grid
                     // gap), sized as a container so the face-off sizes off the cards' width
@@ -337,7 +343,7 @@ export default function GameMatchup({ game, cardMap, isLoadingCards, onCardSelec
                         </div>
                     </div>
                 )}
-                <MatchupSide {...shared} side={matchup.hitter} hasAdvantage={advantage === "hitter"} chartHighlight={advantage === "hitter" ? swingResult : undefined} accessory={accessories?.hitter} rollFocus={rollFocus?.hitter} rollDice={sideDice("hitter")} teamFrame={teamFrames?.hitter} />
+                <MatchupSide {...shared} side={matchup.hitter} hasAdvantage={advantage === "hitter"} chartHighlight={advantage === "hitter" ? swingResult : undefined} accessory={accessories?.hitter} rollFocus={rollFocus?.hitter} rollDice={sideDice("hitter")} teamFrame={teamFrames?.hitter} isFocused={isPairFramed} />
             </div>
 
             <UpNext game={game} cardMap={cardMap} isLoadingCards={isLoadingCards} onCardSelect={onCardSelect} />

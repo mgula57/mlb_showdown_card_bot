@@ -20,6 +20,7 @@ import {
     type GamePlaybackState,
     type PlaybackMode,
 } from "../../hooks/useGamePlayback";
+import { useGamePacing } from "../../hooks/useGamePacing";
 import GamePlaybackBar from "./GamePlaybackBar";
 
 export type PlaybackRenderProps = {
@@ -63,7 +64,7 @@ type TimelinePlaybackProps = {
      *  frame or hides it mid-replay turns this off, since the caveat never applies there. */
     showFrozenBoxscoreCaveat: boolean;
     /** See `useGamePlayback`: a sim's pitch holds for its read over the matchup cards. */
-    holdsPitchRead?: boolean;
+    holdsPitchRead?: boolean | ((cursor: number) => boolean);
     /** See `useGamePlayback`. On by default: every host here shows the matchup's charts. */
     holdsChartRead?: boolean;
     children: (props: PlaybackRenderProps) => ReactNode;
@@ -72,7 +73,8 @@ type TimelinePlaybackProps = {
 export default function TimelinePlayback({
     timeline, initialMode, initialCursor, trailingPlays, bufferedCount, onApplyBuffer, showFrozenBoxscoreCaveat, holdsPitchRead, holdsChartRead = true, children,
 }: TimelinePlaybackProps) {
-    const [playbackState, playbackControls] = useGamePlayback({ timeline, initialMode, initialCursor, holdsPitchRead, holdsChartRead });
+    const pacing = useGamePacing();
+    const [playbackState, playbackControls] = useGamePlayback({ timeline, initialMode, initialCursor, holdsPitchRead, holdsChartRead, pacing });
 
     const revealedPlays = useMemo(() => {
         const upTo = timeline.frames.slice(0, playbackState.cursor + 1);

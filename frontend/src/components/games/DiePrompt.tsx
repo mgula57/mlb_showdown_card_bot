@@ -43,7 +43,6 @@ export function HandDieFace({ label, value = null, onRoll, isBusy = false, isLab
     const canTap = phase === "rest" && value == null && !!onRoll && !isBusy;
     const face = (
         <span className={DIE_BOX}>
-            {canTap && <span className="die-tap-ring absolute inset-0 rounded-full" />}
             <span
                 // A new key per throw, so each one runs its animation from the start
                 key={phase === "throwing" ? `throw-${throwCount}` : "still"}

@@ -14,7 +14,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nextInningFrameIndex, type FrameTransition, type GameFrame, type GameTimeline, type TransitionSeverity } from "../domain/timeline";
 import type { PlayEntry } from "../domain/play";
-import { CHART_READ_BEAT_MS, SIM_PITCH_BEAT_MS } from "./useDieToss";
+import { FIELD_TOSS_MS, HAND_DIE_REVEAL_MS } from "./useDieToss";
+import { PACING_PRESETS, type GamePacing } from "./useGamePacing";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
 export type PlaybackMode = "live" | "playback" | "interactive";
@@ -81,15 +82,30 @@ export type GamePlaybackControls = {
 // beat before anything resolves — the hitter is retired and the result badge reveals as `result`
 // begins, so this is the "time before the outcome" dial; `result` is then the beat between the
 // outcome landing and the runners moving.
+// The holds a viewer can set (`GamePacing`) replace or stretch these.
 const PHASE_MS: Record<"pitch" | "result" | "runners" | "settle", number> = {
     pitch: 1500, result: 1100, runners: 1400, settle: 700,
 };
+/** Time for the eye (and a card) to get from the swing die to the chart before its result lights up. */
+const CHART_ARRIVE_MS = 500;
 
-// A quiet pause after each play COMMITS before autoplay schedules the next one — this is the
+/** How long a beat with dice needs before its result, for each roll to land and be read.
+ *  - A sim's play: the toss, the pitch's total, then who won it (the swing die is tossed with it).
+ *  - A play whose pitch was already read (a game people play): the swing die alone.
+ *  - A throw on a runner: its die, then the total against the runner's Speed. */
+function pitchBeatMs(frame: GameFrame, pacing: GamePacing, holdsPitchRead: boolean): number {
+    if (frame.play?.roll) {
+        return holdsPitchRead
+            ? FIELD_TOSS_MS + pacing.dieLands + pacing.pitchTotal + pacing.advantage
+            : HAND_DIE_REVEAL_MS + pacing.dieLands + CHART_ARRIVE_MS;
+    }
+    return frame.transition?.runnerRolls?.length ? FIELD_TOSS_MS + pacing.dieLands + pacing.pitchTotal : 0;
+}
+
+// `GamePacing.betweenPlays` is a quiet pause after each play COMMITS before autoplay schedules the next one — this is the
 // "time between events" dial, kept separate from the phase beats above so slowing the gap
 // between plays doesn't also slow the animation of any single play. Only applied while
 // `isPlaying` (the Play button); a manual stepForward lands on the next frame with no wait.
-const PLAY_GAP_MS = 1100;
 const SEVERITY_SCALE: Record<TransitionSeverity, number> = { quiet: 0.7, notable: 1, big: 1.4 };
 /** A live game's cursor gets a 2x boost once it's this many frames behind the live edge, so
  *  resuming from a long pause doesn't take minutes to catch up. */
@@ -106,15 +122,19 @@ export function useGamePlayback(options: {
     gate?: (frame: GameFrame) => AwaitingInput;
     onFrameEnter?: (frame: GameFrame, transition?: FrameTransition) => void;
     /** A play with dice holds its "pitch" beat long enough for the pitch to read over the matchup
-     *  cards (`SIM_PITCH_BEAT_MS`): a sim's, where both dice are tossed in that beat. Not a game
-     *  people play, whose pitch was already read before the swing comes in. */
-    holdsPitchRead?: boolean;
+     *  cards (`pitchBeatMs`): a sim's, where both dice are tossed in that beat. Not a game people
+     *  play, whose pitch was already read before the swing comes in, until it's replayed: a function
+     *  of the cursor the play starts from says which. */
+    holdsPitchRead?: boolean | ((cursor: number) => boolean);
     /** A play with dice puts a "read" beat between "pitch" and "result": the swing's result lights
-     *  up on the winner's chart first and the field reacts a beat later (`CHART_READ_BEAT_MS`), for
+     *  up on the winner's chart first and the field reacts a beat later (`GamePacing.swingRead`), for
      *  a host that shows the chart. */
     holdsChartRead?: boolean;
+    /** How long each stage holds. Left out, the beats keep their quick defaults and none is
+     *  stretched for its dice to be read (a small ambient reel). */
+    pacing?: GamePacing;
 }): [GamePlaybackState, GamePlaybackControls] {
-    const { timeline, initialMode, initialCursor = "live", gate, onFrameEnter, holdsPitchRead = false, holdsChartRead = false } = options;
+    const { timeline, initialMode, initialCursor = "live", gate, onFrameEnter, holdsPitchRead = false, holdsChartRead = false, pacing } = options;
     const frames = timeline.frames;
     if (frames.length === 0) throw new Error("useGamePlayback: timeline has no frames");
 
@@ -208,11 +228,15 @@ export function useGamePlayback(options: {
         const scale = SEVERITY_SCALE[severity];
         const speedNow = effectiveSpeed;
         const reducedMotionMultiplier = prefersReducedMotion ? 0.001 : 1;
-        // A sim's play with dice holds its pitch long enough for the pitch to read: the sum, then
-        // the winner, both before the result (`SIM_PITCH_BEAT_MS`).
-        const baseFor = (p: keyof typeof PHASE_MS) =>
-            p === "pitch" && holdsPitchRead && nextFrame.play?.roll ? Math.max(PHASE_MS.pitch * scale, SIM_PITCH_BEAT_MS) : PHASE_MS[p] * scale;
-        const durationFor = (p: keyof typeof PHASE_MS | "read") => ((p === "read" ? CHART_READ_BEAT_MS : baseFor(p)) * reducedMotionMultiplier) / speedNow;
+        const isPitchHeld = typeof holdsPitchRead === "function" ? holdsPitchRead(cursorIndex) : holdsPitchRead;
+        const baseFor = (p: keyof typeof PHASE_MS | "read") => {
+            if (p === "read") return (pacing ?? PACING_PRESETS.quick).swingRead;
+            if (pacing && p === "pitch") return Math.max(PHASE_MS.pitch * scale, pitchBeatMs(nextFrame, pacing, isPitchHeld));
+            // A big play holds longer than the setting, a quiet one no shorter
+            if (pacing && p === "result") return pacing.result * Math.max(1, scale);
+            return PHASE_MS[p] * scale;
+        };
+        const durationFor = (p: keyof typeof PHASE_MS | "read") => (baseFor(p) * reducedMotionMultiplier) / speedNow;
         const isChartRead = holdsChartRead && !!nextFrame.play?.roll;
 
         setTransition(nextFrame.transition);
@@ -244,9 +268,11 @@ export function useGamePlayback(options: {
             // ...except before a half-inning changeover, which follows the final out of the inning
             // straight away.
             const nextIsBreak = frames[nextIndex + 1]?.kind === "HALF_INNING_BREAK";
-            if (autoplay && !reachedEnd && !nextIsBreak) {
+            // A live game's newest play rests too, though nothing follows it yet: the next roll waits.
+            const restsAtLiveEdge = mode === "live" && !!pacing && nextFrame.kind !== "FINAL";
+            if (autoplay && (!reachedEnd || restsAtLiveEdge) && !nextIsBreak) {
                 setPhase("hold");
-                timerRef.current = setTimeout(() => setPhase("idle"), PLAY_GAP_MS / effectiveSpeed);
+                timerRef.current = setTimeout(() => setPhase("idle"), (pacing ?? PACING_PRESETS.quick).betweenPlays / effectiveSpeed);
             } else {
                 setPhase("idle");
             }

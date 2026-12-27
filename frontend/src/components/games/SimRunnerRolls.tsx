@@ -19,6 +19,7 @@ import type { RunnerRoll } from "../../domain/timeline";
 import type { PlayPhase } from "../../hooks/useGamePlayback";
 import { useDieToss } from "../../hooks/useDieToss";
 import { HandDie } from "./DiePrompt";
+import { FocusAnchor, type BoardFocus } from "./FocusFrame";
 import { RollFaceoff, type FaceoffSideContent } from "./RollFaceoff";
 import { MiniDie, RollSum } from "./RollMirrors";
 import { BASE_NAMES } from "./plateAppearanceSteps";
@@ -85,15 +86,24 @@ function RunnerRollRow({ attempt, index, beatId, phase, speed, plateDice }: {
 
 /** A throw the game is waiting on: who's running and what the die has to beat. On this player's
  *  throw the die takes a tap (as the next-move button rolls it too); on the other club's it's a blank. */
-export function PendingRunnerRoll({ attempt, onRoll, isBusy }: {
+export function PendingRunnerRoll({ attempt, onRoll, isBusy, focus }: {
     attempt: PendingRunnerThrow;
     onRoll?: () => void;
     isBusy?: boolean;
+    /** On `throwDie`, frames the die to tap; on `throw`, the whole face-off. */
+    focus?: BoardFocus;
 }) {
     const die: ReactNode = onRoll || isBusy
-        ? <HandDie label="Throw" isAwaited onRoll={onRoll} isBusy={isBusy} isLabelHidden />
+        ? (
+            <span className="relative">
+                {focus?.target === "throwDie" && <FocusAnchor />}
+                <HandDie label="Throw" isAwaited onRoll={onRoll} isBusy={isBusy} isLabelHidden />
+            </span>
+        )
         : <span className="text-(--text-secondary)">?</span>;
     return (
+        <div className="relative">
+        {focus?.target === "throw" && <FocusAnchor />}
         <RollFaceoff
             size="field"
             speed={1}
@@ -104,10 +114,11 @@ export function PendingRunnerRoll({ attempt, onRoll, isBusy }: {
             status={onRoll ? "Your throw" : "Throwing"}
             footer={<ThrowFooter attempt={attempt} runner={attempt.runner} />}
         />
+        </div>
     );
 }
 
-export default function SimRunnerRolls({ rolls, beatId, phase, speed = 1, plateDice = 2 }: {
+export default function SimRunnerRolls({ rolls, beatId, phase, speed = 1, plateDice = 2, isFramed = false }: {
     rolls?: RunnerRoll[];
     /** How many of the beat's pitch and swing dice are tossed ahead of a double play's: both in a
      *  sim, none in a game people play, where each die is thrown on its own. */
@@ -116,12 +127,15 @@ export default function SimRunnerRolls({ rolls, beatId, phase, speed = 1, plateD
     beatId: string;
     phase: PlayPhase;
     speed?: number;
+    /** The board's focus is on the throw (`BoardFocus`). */
+    isFramed?: boolean;
 }) {
     if (!rolls?.length) return null;
 
     return (
         // Gapped so each face-off's verdict plate, hung off its top edge, clears the one above
-        <div className="flex flex-col gap-3">
+        <div className="relative flex flex-col gap-3">
+            {isFramed && <FocusAnchor />}
             {rolls.map((attempt, index) => (
                 <RunnerRollRow
                     // Keyed on the beat too, so a new beat remounts the row and replays the whole sequence.

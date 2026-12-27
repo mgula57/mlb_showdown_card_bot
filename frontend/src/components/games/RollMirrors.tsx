@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 
 import { D20Face } from "../team_builder/sim/SimDiceRoll";
 import type { AdvantageSide } from "../../domain/play";
+import { useGamePacing } from "../../hooks/useGamePacing";
 import { useScrambledFace } from "../../hooks/useScrambledFace";
 import { CAPS_LABEL_CLASS } from "../shared/fieldStyles";
 import { isDieShown, restingDie, type BoardDie } from "./boardDie";
@@ -56,7 +57,7 @@ const FACEOFF_SIDE = { pitcher: "defense", hitter: "offense" } as const;
 
 /** The pitch as the rules read it, laid over a card zoomed to its command: the die plus the
  *  pitcher's Control against the hitter's On-Base (`RollFaceoff`). The total counts in once the
- *  number is up, and holds there on its own (`PITCH_READ_BEAT_MS`, timed by `GameStage`) before the
+ *  number is up, and holds there on its own (`GamePacing.pitchTotal`, timed by `GameStage`) before the
  *  winner shows, the VS turning into the comparison that decided it. When the engine nudged the
  *  roll (fatigue, a platoon edge), so the sum alone wouldn't reach the same winner, the sum stays
  *  a "?" rather than shown wrong. */
@@ -93,9 +94,9 @@ export function PitchCompare({ die, control, onbase, advantage, perspective }: {
     );
 }
 
-/** Once the total is up, how long the sum's terms stay beside it before fading away, and how long
- *  they take to go (each divided by the playback speed). */
-const SUM_TERMS_HOLD_MS = 450;
+/** Once the total is up, the share of its hold (`GamePacing.pitchTotal`) the sum's terms stay beside
+ *  it before fading away, and how long they take to go (each divided by the playback speed). */
+const SUM_TERMS_HOLD_SHARE = 0.55;
 const SUM_TERMS_FADE_MS = 300;
 
 /** The die plus a rating, and their total popping in once the number is up: the fielding side of
@@ -104,6 +105,7 @@ const SUM_TERMS_FADE_MS = 300;
  *  a moment after the total is in, the die, the rating and the "=" fade away and fold up, leaving
  *  just the total to stand against the other side's number. */
 export function RollSum({ die, rating, total, throwKey, isTotalHeld = false }: { die: ReactNode; rating?: number; total?: number; throwKey: string; isTotalHeld?: boolean }) {
+    const { pitchTotal } = useGamePacing();
     if (!isTotalHeld) {
         return (
             <>
@@ -118,10 +120,10 @@ export function RollSum({ die, rating, total, throwKey, isTotalHeld = false }: {
         <>
             {/* Clipped only across, so the die's tumble isn't cut off above and below */}
             <span
-                className={`flex items-center gap-[inherit] overflow-x-clip whitespace-nowrap transition-[max-width,opacity] ease-out motion-reduce:transition-none ${isTotalUp ? "max-w-0 opacity-0" : "max-w-[8em] opacity-100"}`}
+                className={`flex items-center gap-[inherit] overflow-x-clip whitespace-nowrap ${isTotalUp ? "roll-sum-terms-out" : "max-w-[8em]"}`}
                 style={{
-                    transitionDuration: `calc(${SUM_TERMS_FADE_MS}ms / var(--roll-speed, 1))`,
-                    transitionDelay: isTotalUp ? `calc(${SUM_TERMS_HOLD_MS}ms / var(--roll-speed, 1))` : "0ms",
+                    animationDuration: `calc(${SUM_TERMS_FADE_MS}ms / var(--roll-speed, 1))`,
+                    animationDelay: isTotalUp ? `calc(${pitchTotal * SUM_TERMS_HOLD_SHARE}ms / var(--roll-speed, 1))` : "0ms",
                 }}
             >
                 {die}

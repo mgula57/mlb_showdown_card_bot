@@ -154,6 +154,11 @@
     /* Highlight for whichever side won the pitch roll in a sim plate appearance. */
     --advantage: #f5a623;
 
+    /* The game board's "look here" brackets (`FocusFrame`): white with a thin dark edge in both
+       themes, so they show on the grass, a card and the page alike. */
+    --board-focus: var(--card-edge);
+    --board-focus-edge: var(--field-ink);
+
     /* Shared curve for the side menu's width, the content padding that tracks it, and the
        active-tab indicator — one curve so they move as a single surface. */
     --side-menu-ease: cubic-bezier(0.32, 0.72, 0, 1);
@@ -843,16 +848,20 @@
 
 .hand-die-throw { animation: hand-die-throw 380ms cubic-bezier(0.33, 0, 0.3, 1) forwards; }
 
-/* The ring that calls for a tap on a die waiting to be thrown (`HandDieFace`). Not Tailwind's
-   `animate-ping`: that scales a layer to 2x, and each time it grows over the fielder card beside
-   the die (and shrinks back) the browser moves that card on or off a composited layer, which on a
-   field laid out at fractional pixels (narrow widths) nudges the card - and the field around it -
-   by a pixel every beat. A spreading box-shadow repaints just the ring and creates no layer. */
-@keyframes die-tap-ring {
-    0%       { box-shadow: 0 0 0 0 color-mix(in srgb, var(--showdown-blue-fill) 45%, transparent); }
-    75%, 100% { box-shadow: 0 0 0 0.6rem transparent; }
+/* The board's "look here" brackets (`FocusFrame`, which moves them). */
+.focus-frame {
+    filter:
+        drop-shadow(1px 0 0 var(--board-focus-edge)) drop-shadow(-1px 0 0 var(--board-focus-edge))
+        drop-shadow(0 1px 0 var(--board-focus-edge)) drop-shadow(0 -1px 0 var(--board-focus-edge));
 }
-.die-tap-ring { animation: die-tap-ring 1s cubic-bezier(0, 0, 0.2, 1) infinite; }
+
+/* A face-off's sum (`RollSum`) once its total is up: the terms hold beside it, then fade and fold
+   away. An animation, not a transition, so it plays when the face-off arrives with the total. */
+@keyframes roll-sum-terms-out {
+    from { max-width: 8em; opacity: 1; }
+    to   { max-width: 0;   opacity: 0; }
+}
+.roll-sum-terms-out { animation: roll-sum-terms-out 300ms ease-out both; }
 
 /* A copy of a die set where its result is read (`RollMirrors`): it doesn't make the throw, it
    wobbles in place while its face scrambles, then pops as the number comes up. */
@@ -974,7 +983,6 @@
 @media (prefers-reduced-motion: reduce) {
     .sim-die-toss,
     .hand-die-throw,
-    .die-tap-ring,
     .sim-die-shadow { animation: none; }
     /* Removed rather than paused - a stopped sheen is just a stray white band parked over the
        left of the fill. */

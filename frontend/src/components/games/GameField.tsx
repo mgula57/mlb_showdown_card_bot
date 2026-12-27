@@ -24,6 +24,7 @@ import SimRunnerRolls, { PendingRunnerRoll, type PendingRunnerThrow } from "./Si
 import ChartFaceStrip from "./ChartFaceStrip";
 import FieldMarker from "./FieldMarker";
 import FielderMarker from "./FielderMarker";
+import { FocusAnchor, type BoardFocus } from "./FocusFrame";
 import type { AdvantageSide } from "../../domain/play";
 import { usePresenceList } from "../../hooks/usePresenceList";
 import type { PlayPhase } from "../../hooks/useGamePlayback";
@@ -95,6 +96,9 @@ type GameFieldProps = {
     rollPrompt?: RollPrompt;
     /** Who the board waits on to roll, bobbing in place until the roll is on its way (`GameStage`). */
     rollerUp?: "pitcher" | "batter";
+    /** The one thing on the board to look at now (`GameStage`), framed here when it's on the field:
+     *  a die, the swing's chart, the result or a throw on a runner. */
+    focus?: BoardFocus;
     /** The chart the swing is rolled on, set beside the batter so the swing is read where it's
      *  rolled (`ChartFaceStrip`): its die, and the face and result once they're in. */
     swingChart?: { chart: ShowdownBotCardChart; die?: BoardDie; roll?: number; result?: string };
@@ -488,7 +492,7 @@ function HalfInningFlash({ brk, phase, visible }: {
  *  `HalfInningFlash`). Visible for the stretch of the phase machine where the field is actually
  *  animating, then it fades. Absent entirely outside playback (`phase` stays "idle" when there's
  *  nothing to reveal), so a plain live view never shows it. */
-function ResultFlash({ play, phase, transition }: { play: PlayEntry | undefined; phase: PlayPhase; transition?: FrameTransition }) {
+function ResultFlash({ play, phase, transition, isFocused }: { play: PlayEntry | undefined; phase: PlayPhase; transition?: FrameTransition; isFocused: boolean }) {
     const visible = phase === "result" || phase === "runners";
 
     // The half-inning-break frame carries no `play` — flip the inning arrow instead.
@@ -526,6 +530,7 @@ function ResultFlash({ play, phase, transition }: { play: PlayEntry | undefined;
                     : `bg-(--background-secondary)/95 text-(--primary) text-xs px-3.5 py-1.5 ${negativeBeat ? "border-(--live)" : "border-(--divider)"}`}
             `}
         >
+            {isFocused && <FocusAnchor />}
             <FitText as="span" className="block" minScale={0.7}>{label}</FitText>
         </div>
     );
@@ -534,8 +539,19 @@ function ResultFlash({ play, phase, transition }: { play: PlayEntry | undefined;
 /** Pins a sim die to the left of the player marker it sits inside (the marker's wrapper is the
  *  positioned ancestor), vertically centered on the card. The negative z-index keeps it behind
  *  that marker if they overlap, while the wrapper's own layer keeps it above the runners. */
-function DieDock({ children }: { children: ReactNode }) {
-    return <div className="absolute right-full top-1/2 -z-10 -translate-y-1/2 pr-1">{children}</div>;
+function DieDock({ isFocused, children }: {
+    /** The board's focus is on this die (`BoardFocus`). */
+    isFocused: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <div className="absolute right-full top-1/2 -z-10 -translate-y-1/2 pr-1">
+            <div className="relative">
+                {isFocused && <FocusAnchor />}
+                {children}
+            </div>
+        </div>
+    );
 }
 
 type DefenseZone = "OF" | "IF" | "CA";
@@ -678,8 +694,19 @@ const CORNER_LEFT_STYLE = { bottom: CORNER_BOTTOM, left: CORNER_OUTSET };
 
 /** A marker's own layer for the waiting-to-roll bob (`.field-roller-up`), inside the wrapper that
  *  places and scales it, so the bob never fights those transforms. */
-function RollerUp({ isUp, children }: { isUp: boolean; children: ReactNode }) {
-    return <div className={isUp ? "field-roller-up" : undefined}>{children}</div>;
+function RollerUp({ isUp, isFramed, children }: {
+    isUp: boolean;
+    /** The other player's roll is waited on: they have no die out yet, so the brackets go on whoever
+     *  rolls it. Outside the bob, so the frame holds still. */
+    isFramed: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <div className="relative">
+            {isUp && isFramed && <FocusAnchor />}
+            <div className={isUp ? "field-roller-up" : undefined}>{children}</div>
+        </div>
+    );
 }
 
 /** A hand-thrown die at its dock: on the host's throw when it keeps one, else on its own. */
@@ -689,7 +716,7 @@ function HandDieAt({ label, input, toss, onRoll }: { label: string; input: HandT
         : <HandDie label={label} {...input} onRoll={onRoll} />;
 }
 
-export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, rollerUp, swingChart, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
+export default function GameField({ game, cardMap, onCardSelect, expanded = false, onToggleExpanded, isLoadingCards, transition, pendingPlay, phase = "idle", lastPlay, advantage, isDimmed = false, playbackSpeed, onPlayClick, rollPrompt, rollerUp, focus, swingChart, isHandThrown = false, handTosses, hideFieldArt = false, corner, cornerLeft, drawer, zoom = 1, plopIn = false, className = "" }: GameFieldProps) {
     const situation = game.situation;
     // A prompt only stands in while nothing is animating; once a play resolves the toss takes over.
     const prompt = pendingPlay ? undefined : rollPrompt;
@@ -700,6 +727,8 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
     // The defense total a throw on the bases is testing, waiting on its die or playing out.
     const runnerRollKind = prompt?.throw?.kind ?? transition?.runnerRolls?.[0]?.kind;
     const litZone = runnerRollKind ? ZONE_BY_RUNNER_ROLL[runnerRollKind] : null;
+    const isRollerFramed = !!focus?.isWaiting;
+    const isDieFocused = (die: "pitch" | "swing") => focus?.target === die && !focus.isWaiting;
     const pitchDie = isHandThrown
         ? (
             <HandDieAt label="Pitch" input={handInputs.pitch} toss={handTosses?.pitch} onRoll={prompt?.kind === "pitch" ? prompt.onRoll : undefined} />
@@ -783,7 +812,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                 >
                                     {isBattery ? (
                                         <>
-                                            <RollerUp isUp={rollerUp === "pitcher"}>
+                                            <RollerUp isUp={rollerUp === "pitcher"} isFramed={isRollerFramed}>
                                             <FieldMarker
                                                 player={player}
                                                 role="P"
@@ -799,7 +828,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                                 grounded
                                             />
                                             </RollerUp>
-                                            <DieDock>{pitchDie}</DieDock>
+                                            <DieDock isFocused={isDieFocused("pitch")}>{pitchDie}</DieDock>
                                         </>
                                     ) : (
                                         // The rest of the defense is a small tag, so the battery,
@@ -821,7 +850,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                     {/* Pitcher without an alignment (sim, or a defense the feed hasn't set yet). */}
                     {!defense && situation?.pitcher && (
                         <div className={`absolute -translate-x-1/2 -translate-y-1/2 ${plopClass}`} style={{ ...atPercent(DEFENSE_SPOTS.pitcher), zIndex: FIELD_Z.battery }}>
-                            <RollerUp isUp={rollerUp === "pitcher"}>
+                            <RollerUp isUp={rollerUp === "pitcher"} isFramed={isRollerFramed}>
                             <FieldMarker
                                 player={situation.pitcher}
                                 role="P"
@@ -835,7 +864,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                 grounded
                             />
                             </RollerUp>
-                            <DieDock>{pitchDie}</DieDock>
+                            <DieDock isFocused={isDieFocused("pitch")}>{pitchDie}</DieDock>
                         </div>
                     )}
 
@@ -917,7 +946,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                                     ${occ.presence === "leaving" ? "" : plopClass}
                                 `}
                             >
-                                <RollerUp isUp={rollerUp === "batter" && occ.spot === "plate" && occ.presence === "present"}>
+                                <RollerUp isUp={rollerUp === "batter" && occ.spot === "plate" && occ.presence === "present"} isFramed={isRollerFramed}>
                                     <FieldMarker
                                         player={occ.player}
                                         role="H"
@@ -942,7 +971,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                             className="absolute -translate-x-1/2 -translate-y-1/2 w-18 @[380px]:w-24 @[520px]:w-30 @[650px]:w-40 h-px pointer-events-none"
                             style={{ left: `${SPOTS.plate[0]}%`, top: `${SPOTS.plate[1]}%`, zIndex: FIELD_Z.die }}
                         >
-                            <DieDock>
+                            <DieDock isFocused={isDieFocused("swing")}>
                                 {isHandThrown ? (
                                     <HandDieAt label="Swing" input={handInputs.swing} toss={handTosses?.swing} onRoll={prompt?.kind === "swing" ? prompt.onRoll : undefined} />
                                 ) : (
@@ -961,14 +990,15 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                             style={{ left: `${SPOTS.plate[0]}%`, top: `${SPOTS.plate[1]}%`, zIndex: FIELD_Z.die }}
                         >
                             <div className="absolute left-full top-1/2 -translate-y-1/2 pl-1.5 result-pop">
-                                <div className="w-20 @[380px]:w-24 @[520px]:w-28 @[650px]:w-32 rounded-plate bg-(--background-primary)/80 p-0.5">
+                                <div className="relative w-20 @[380px]:w-24 @[520px]:w-28 @[650px]:w-32 rounded-plate bg-(--background-primary)/80 p-0.5">
+                                    {focus?.target === "chart" && <FocusAnchor />}
                                     <ChartFaceStrip chart={swingChart.chart} die={swingChart.die} roll={swingChart.roll} result={swingChart.result} className="h-2.5 @[520px]:h-3" />
                                 </div>
                             </div>
                         </div>
                     )}
 
-                    <ResultFlash play={pendingPlay} phase={phase} transition={transition} />
+                    <ResultFlash play={pendingPlay} phase={phase} transition={transition} isFocused={focus?.target === "result"} />
 
                     {/* Big, unmissable play prompt — a finished sim otherwise just sits parked on
                         the first pitch with nothing on the field itself hinting that pressing play
@@ -1004,7 +1034,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                         className="absolute z-30 -translate-x-1/2 -translate-y-1/2 result-pop"
                         style={atPercent(DEFENSE_SPOTS.pitcher)}
                     >
-                        <PendingRunnerRoll attempt={prompt.throw} onRoll={prompt.onRoll} isBusy={prompt.isBusy} />
+                        <PendingRunnerRoll attempt={prompt.throw} onRoll={prompt.onRoll} isBusy={prompt.isBusy} focus={focus} />
                     </div>
                 )}
 
@@ -1014,7 +1044,7 @@ export default function GameField({ game, cardMap, onCardSelect, expanded = fals
                         className="absolute z-30 -translate-x-1/2 -translate-y-1/2 result-pop"
                         style={atPercent(DEFENSE_SPOTS.pitcher)}
                     >
-                        <SimRunnerRolls rolls={transition.runnerRolls} beatId={`beat-${transition.toIndex}`} phase={phase} speed={playbackSpeed} plateDice={isHandThrown ? 0 : 2} />
+                        <SimRunnerRolls rolls={transition.runnerRolls} beatId={`beat-${transition.toIndex}`} phase={phase} speed={playbackSpeed} plateDice={isHandThrown ? 0 : 2} isFramed={focus?.target === "throw"} />
                     </div>
                 )}
 

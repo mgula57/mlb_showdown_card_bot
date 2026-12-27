@@ -163,6 +163,8 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
             initialMode={state.is_final ? "playback" : "live"}
             initialCursor="live"
             showFrozenBoxscoreCaveat={false}
+            // Scrubbed back after the final out, older plays toss both dice as a sim's do (`isHandThrown`)
+            holdsPitchRead={(cursor) => state.is_final && cursor < timeline.liveIndex - 1}
         >
             {({ activeView, activePlays, playbackBar, playbackControls, playbackState, isReplaying }) => {
                 // The next roll waits until the last one has finished playing out on the field.
@@ -231,6 +233,7 @@ function LiveBoard({ game, token, cardMap, isLoadingCards, isSubmitting, moveErr
                                     boardAction={side && !state.is_final && (
                                         <LiveActionButton game={game} isCaughtUp={isCaughtUp} isSubmitting={isSubmitting} onRoll={roll} onDecide={() => setCallClosedAt(null)} pass={strategy.pass} />
                                     )}
+                                    isActionDue={strategy.pass ? strategy.pass.isMyCall : isMyCall && isCaughtUp && callClosedAt === state.seq}
                                     // A strategy window speaks for the turn until it closes.
                                     boardTurn={strategy.island ?? islandTurn}
                                     boardTools={!state.is_final && (

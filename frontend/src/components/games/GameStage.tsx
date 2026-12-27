@@ -6,15 +6,16 @@
  */
 import { useCallback, useContext, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { FaRing } from "react-icons/fa";
-import { FaArrowRightArrowLeft, FaStar } from "react-icons/fa6";
+import { FaArrowRightArrowLeft, FaGear, FaStar } from "react-icons/fa6";
 
 import type { ShowdownBotCardAPIResponse } from "../../api/showdownBotCard";
 import { bannerTokens, NEUTRAL_TEAM_COLOR, NEUTRAL_TEAM_COLOR_SECONDARY } from "../../functions/colors";
 import type { GameView } from "../../domain/game";
 import { advantageSideOf, type AdvantageSide, type PlayEntry } from "../../domain/play";
 import type { RunnerRoll } from "../../domain/timeline";
-import { FIELD_TOSS_MS, HAND_DIE_REVEAL_MS, PITCH_READ_BEAT_MS, PITCH_VERDICT_BEAT_MS, useDieToss } from "../../hooks/useDieToss";
+import { FIELD_TOSS_MS, HAND_DIE_REVEAL_MS, useDieToss } from "../../hooks/useDieToss";
 import type { GamePlaybackControls, GamePlaybackState } from "../../hooks/useGamePlayback";
+import { useGamePacing } from "../../hooks/useGamePacing";
 import { useHandToss, type HandToss } from "../../hooks/useHandToss";
 import { useHasHeld } from "../../hooks/useHasHeld";
 import { useIsWiderThan } from "../../hooks/useIsWiderThan";
@@ -28,6 +29,7 @@ import { Modal } from "../shared/Modal";
 import { ResizeHandle } from "../shared/ResizeHandle";
 import { Tabs as TabButtons, type TabItem } from "../shared/Tabs";
 import { buttonVariantClass } from "../shared/buttonStyles";
+import FocusFrame, { FocusAnchor, type BoardFocus } from "./FocusFrame";
 import GameBoard, { NARROW_FIELD_ZOOM, type BoardSpotlight } from "./GameBoard";
 import { LineupUpContext } from "./lineupUpContext";
 import { lineupUp, withLineupDefense } from "../../domain/lineup";
@@ -35,7 +37,8 @@ import ScoreboardIsland, { type TeamAnnouncement, type TeamStatus } from "./Scor
 import { GameScoreTrack, LastPlayLine } from "./GameBoardPanels";
 import GameField, { type RollPrompt } from "./GameField";
 import GameLinescore from "./GameLinescore";
-import { handTossInputs, type BoardDie } from "./boardDie";
+import { handTossInputs, isDieShown, type BoardDie } from "./boardDie";
+import GameSettingsModal from "./GameSettingsModal";
 import GameMatchup, { MatchupSide, type MatchupRollDice, type MatchupRollFocus, type MatchupTeamFrame } from "./GameMatchup";
 import { cardKeyOf, MatchupCardImagesContext } from "./matchupCardImages";
 import MatchupCenterPanel from "./MatchupCenterPanel";
@@ -72,11 +75,6 @@ const railMaxWidth = (container: number) => Math.min(960, container - BOARD_MIN_
  *  rather than as tabs. Opens at `SPLIT_RAIL_WIDTH` when that still leaves the board wide. */
 const RAIL_SPLIT_MIN_WIDTH = 600;
 const SPLIT_RAIL_WIDTH = 640;
-
-/** When a held pitch's winner shows: once its die has landed and shown its number, then the read
- *  beat so the sum against On-Base reads first. Card images then hold on their commands for the
- *  verdict beat before zooming back out to the whole card. */
-const PITCH_REVEAL_MS = HAND_DIE_REVEAL_MS + PITCH_READ_BEAT_MS;
 
 const RAIL_PANEL_CLASS = 'min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+var(--safe-bottom))] scrollbar-hide';
 
@@ -116,6 +114,9 @@ type GameStageProps = {
     /** The player's next move, a thumb-sized button in the field's bottom-right corner beside
      *  `boardTools` on every board (a live game's roll, the same one the die on the field offers). */
     boardAction?: ReactNode;
+    /** The game waits on a call this player makes from `boardAction` (its panel closed), so the
+     *  board's focus goes to that button. */
+    isActionDue?: boolean;
     /** Whose turn it is, grown out of the scoreboard (`ScoreboardIsland`) under the club the game
      *  is waiting on. `key` changes with the message, so a new one pops in. */
     boardTurn?: TeamStatus | null;
@@ -150,12 +151,14 @@ type GameStageProps = {
 export default function GameStage({
     stage, game: gameView, plays, playbackState, playbackControls, isReplaying, playbackBar, detailedState,
     cardMap, isLoadingCards, isSim, gameKey, title, titleAccessory, modeBarColor, onBack,
-    topBarStatus, topBarActions, boxScorePanels, splitsWideRail = false, infoPanel, boardAction, boardTurn, boardTools, teamAnnouncements, strategy, rollPrompt, isHandThrown, heldPitch, preGamePanel, teamControllers, className, children,
+    topBarStatus, topBarActions, boxScorePanels, splitsWideRail = false, infoPanel, boardAction, isActionDue = false, boardTurn, boardTools, teamAnnouncements, strategy, rollPrompt, isHandThrown, heldPitch, preGamePanel, teamControllers, className, children,
 }: GameStageProps) {
     const {
         selectedCard, setSelectedCard, isFieldExpanded, setIsFieldExpanded, railTab, setRailTab, railSide, swapRailSide, isPhoneFieldShown, setIsPhoneFieldShown,
         simPlayStarted, setSimPlayStarted, isRecapDismissed, setIsRecapDismissed,
     } = stage;
+    const pacing = useGamePacing();
+    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [boardRef, isWideBoard] = useIsWiderThan<HTMLDivElement>(WIDE_BOARD_MIN_WIDTH);
     /* A sim or live game doesn't send its defensive alignment, so it's filled in from the box score,
        which is what puts the defense totals and the full field of fielders on the board. */
@@ -235,15 +238,16 @@ export default function GameStage({
        so one that arrived while the field was still playing out the last play is still thrown,
        read and zoomed into rather than having run its course unseen. */
     const heldPitchKey = heldPitch ? `${matchupKey}|${heldPitch.roll}` : null;
-    const isHeldPitchRevealed = useHasHeld(heldPitchKey, PITCH_REVEAL_MS);
-    const isHeldPitchRead = useHasHeld(heldPitchKey, PITCH_REVEAL_MS + PITCH_VERDICT_BEAT_MS);
+    const pitchRevealMs = HAND_DIE_REVEAL_MS + pacing.dieLands + pacing.pitchTotal;
+    const isHeldPitchRevealed = useHasHeld(heldPitchKey, pitchRevealMs);
+    const isHeldPitchRead = useHasHeld(heldPitchKey, pitchRevealMs + pacing.advantage);
     const heldAdvantage = isHeldPitchRevealed ? heldPitch?.advantage : undefined;
     /* A sim's pitch reads the same way inside its "pitch" beat: the die lands, the sum holds on its
        own for the read beat, then the winner shows on the commands for the rest of the beat. The
        swing's result waits for the "result" beat after it. Not a hand-thrown game's: its "pitch"
        beat is the swing, the pitch having been read while it was held. */
     const simPitchKey = !isHandThrown && playbackState.phase === 'pitch' && playbackState.pendingPlay?.roll ? playbackState.pendingPlay.id : null;
-    const isSimPitchDecided = useHasHeld(simPitchKey, (FIELD_TOSS_MS + PITCH_READ_BEAT_MS) / playbackState.effectiveSpeed);
+    const isSimPitchDecided = useHasHeld(simPitchKey, (FIELD_TOSS_MS + pacing.dieLands + pacing.pitchTotal) / playbackState.effectiveSpeed);
     const advantage = isResultRevealed || isSimPitchDecided ? advantageSideOf(playbackState.pendingPlay) : playbackState.phase === "idle" ? heldAdvantage : undefined;
     const swingResult = isResultRevealed ? playbackState.pendingPlay?.roll?.swingResult : swungPlay?.roll?.swingResult;
     const swingRoll = isResultRevealed ? playbackState.pendingPlay?.roll?.swingRoll : swungPlay?.roll?.swingRoll;
@@ -264,7 +268,7 @@ export default function GameStage({
     const isAdvantageSettled = matchupAdvantage != null;
     /* Card images zoom in for the pitch, both to their command, and rest on the whole card through
        the swing (read on the field), zooming the winner to its chart once the play has settled. A
-       live game's pitch zooms in from the tap, not once it's back. */
+       live game's pitch zooms in once its die is down (`isPitchOnCards`). */
     const isPitchInPlay = (rollPrompt?.kind === 'pitch' && !!rollPrompt.isBusy) || (heldPitchKey != null && !isHeldPitchRead);
     const isSwingInPlay = rollPrompt?.kind === 'swing' && !!rollPrompt.isBusy;
     const isPitchRolling = isPitchInPlay || (playbackState.phase === 'pitch' && (!isAdvantageSettled || isSimPitchDecided));
@@ -327,13 +331,22 @@ export default function GameStage({
             swing: { key: `${pendingPlay.id}|swing`, value: simRoll.swingRoll, isTumbling: swingSimToss.isTumbling, speed },
         } : {};
 
-    /* While a roll is read on the matchup cards (the pitch over their commands, the swing on the
-       winner's chart) the field mutes, then comes back to full color as the result lands on it: the
-       cue to look back up. A live game's own roll mutes from the tap, never while it's waited on.
-       Not when the dice don't animate (reduced motion, 4x and up), where it would only strobe. */
-    const isRollOnCards = isPitchInPlay || isSwingInPlay
-        || ((playbackState.phase === 'pitch' || playbackState.phase === 'read') && !!pendingPlay?.roll);
-    const isFieldDimmed = isRollOnCards && !pitchSimToss.isStatic && !showRecap;
+    /* The die in the air, or just down with its number up (`GamePacing.dieLands`). It has the board
+       to itself: the cards step in, the field mutes and the focus moves on only after, so nothing
+       pulls the eye off it. A sim tosses both dice together, so its pitch die stands for the pair
+       (a bunt has only a swing). */
+    const dieHoldMs = pitchSimToss.isStatic ? 0 : pacing.dieLands / speed;
+    const pitchShownKey = isDieShown(dice.pitch) ? dice.pitch.key : null;
+    const swingShownKey = isDieShown(dice.swing) ? dice.swing.key : null;
+    const isPitchDieSeen = useHasHeld(pitchShownKey, dieHoldMs);
+    const isSwingDieSeen = useHasHeld(swingShownKey, dieHoldMs);
+    const rollOnDie: 'pitch' | 'swing' | undefined = pitchSimToss.isStatic ? undefined
+        : dice.pitch?.isTumbling || (pitchShownKey && !isPitchDieSeen) ? 'pitch'
+        : (dice.swing?.isTumbling || (swingShownKey && !isSwingDieSeen)) && (isHandThrown || !dice.pitch) ? 'swing' : undefined;
+    /* The roll is down and being read: the pitch on both cards' commands, the swing on the winner's chart. */
+    const isPitchOnCards = isPitchRolling && rollOnDie !== 'pitch';
+    const isRollRead = !rollOnDie && !pitchSimToss.isStatic && !showRecap && (isPitchInPlay || isSwingInPlay
+        || ((playbackState.phase === 'pitch' || playbackState.phase === 'read') && !!pendingPlay?.roll));
 
     /* With card images on a wide board, a roll is read on the real cards brought to the middle of
        the bottom row, right under the plate (`GameBoard`'s `spotlight`): both for the pitch, meeting
@@ -344,8 +357,12 @@ export default function GameStage({
     const cardImageFor = useContext(MatchupCardImagesContext);
     const isSpotlightBoard = isWideBoard && !!cardImageFor && !pitchSimToss.isStatic && !showRecap;
     const isSwingSpotlit = isSpotlightBoard && !!matchupAdvantage && (isSwingOnField || fieldPrompt?.kind === 'swing');
+    /* While a roll is read down on the cards the field mutes, then comes back to full color as the
+       result lands on it: the cue to look back up. Not for a swing read on the strip beside the
+       batter, which is on the field itself, nor when the dice don't animate, where it would strobe. */
+    const isFieldDimmed = isRollRead && (isPitchOnCards || isSpotlightBoard);
     const spotlight: BoardSpotlight | undefined = !isSpotlightBoard ? undefined
-        : isPitchRolling ? 'both'
+        : isPitchOnCards ? 'both'
         : isSwingSpotlit ? (matchupAdvantage === 'pitcher' ? 'left' : 'right')
         : undefined;
     /* While the swing waits to be rolled, the center panel stays, in the corner the winner's card left. */
@@ -354,9 +371,29 @@ export default function GameStage({
     /* Both cards zoom to their command for the pitch. The winner zooms to its chart while it's
        spotlit for the swing, or else once the swing has played out on the field, and holds there
        until the next hitter steps in. */
-    const rollFocus: Partial<Record<AdvantageSide, MatchupRollFocus>> = isPitchRolling
+    const rollFocus: Partial<Record<AdvantageSide, MatchupRollFocus>> = isPitchOnCards
         ? { pitcher: 'command', hitter: 'command' }
         : matchupAdvantage && (isSwingSpotlit || cardSwingResult) ? { [matchupAdvantage]: 'chart' } : {};
+
+    /* The one thing to look at now, which the board's frame glides to (`FocusFrame`). It follows
+       what's moving: the die until its number is up, where that's read, then the result popping at
+       the plate. Nothing while the runners go. Then whatever is waited on. Only the last when the
+       dice don't animate, where the rest would strobe. */
+    const isThrowPlaying = !pitchSimToss.isStatic && !!playbackState.transition?.runnerRolls?.length && (
+        playbackState.phase === 'result'
+        // A double-play turn rides the swing, which is read on its chart first
+        || ((playbackState.phase === 'pitch' || playbackState.phase === 'read') && !pendingPlay?.roll)
+    );
+    const boardFocus: BoardFocus | undefined = showRecap ? undefined
+        : isThrowPlaying || (fieldPrompt?.throw && fieldPrompt.isBusy) ? { target: 'throw' }
+        : rollOnDie ? { target: rollOnDie }
+        : isRollRead ? { target: isPitchOnCards ? 'matchup' : 'chart' }
+        : playbackState.phase === 'result' && pendingPlay?.roll && !pitchSimToss.isStatic ? { target: 'result' }
+        : isActionDue ? { target: 'action' }
+        : !isWaitingOnRoll ? undefined
+        : fieldPrompt.throw ? (fieldPrompt.onRoll ? { target: 'throwDie' } : { target: 'throw', isWaiting: true })
+        : { target: fieldPrompt.kind === 'swing' ? 'swing' : 'pitch', isWaiting: !fieldPrompt.onRoll };
+    const isPairFramed = boardFocus?.target === 'matchup';
 
     const railTabs = infoPanel ? RAIL_TABS : RAIL_TABS.filter((tab) => tab.id !== 'info');
     /* The Info tab can leave while it's open: a host hides it mid-replay to avoid spoilers. */
@@ -396,7 +433,12 @@ export default function GameStage({
                 corner={showRecap ? undefined : (boardTools || boardAction) && (
                     <>
                         {boardTools}
-                        {boardAction}
+                        {boardAction && (
+                            <div className="relative">
+                                {boardFocus?.target === 'action' && <FocusAnchor />}
+                                {boardAction}
+                            </div>
+                        )}
                     </>
                 )}
                 cornerLeft={showRecap ? undefined : strategy?.hand}
@@ -411,6 +453,7 @@ export default function GameStage({
                 playbackSpeed={playbackState.effectiveSpeed}
                 rollPrompt={fieldPrompt}
                 rollerUp={rollerUp}
+                focus={boardFocus}
                 swingChart={fieldSwingChart}
                 isHandThrown={isHandThrown}
                 handTosses={{ pitch: pitchHandToss, swing: swingHandToss }}
@@ -449,7 +492,7 @@ export default function GameStage({
     };
     const rollDiceFor = (side: AdvantageSide): MatchupRollDice => ({
         pitch: rollFocus[side] === 'command' && pitchCompare ? { ...pitchCompare, perspective: side } : undefined,
-        chart: rollFocus[side] === 'chart' ? dice.swing : undefined,
+        chart: rollFocus[side] === 'chart' && rollOnDie !== 'swing' ? dice.swing : undefined,
     });
     const rollDice: Record<AdvantageSide, MatchupRollDice> = { pitcher: rollDiceFor('pitcher'), hitter: rollDiceFor('hitter') };
     /* A card opened from the board shows the render a host already made for it (card images), or
@@ -488,6 +531,7 @@ export default function GameStage({
             rollDice={rollDice[side]}
             teamFrame={teamFrames[side]}
             spotlitAs={isSwingSpotlit && matchupAdvantage === side ? side : undefined}
+            isFocused={isPairFramed || (boardFocus?.target === 'chart' && isSwingSpotlit && matchupAdvantage === side)}
         />
         </div>
     );
@@ -509,6 +553,16 @@ export default function GameStage({
                 {topBarStatus}
                 <div className="ml-auto flex min-w-0 items-center gap-2">
                     {topBarActions}
+                    {/* Every host's board with dice runs on the same pacing, so its settings live here */}
+                    {(isSim || isHandThrown || !!teamControllers) && (
+                        <TopBarButton
+                            label="Game settings"
+                            icon={<FaGear />}
+                            onClick={() => setIsSettingsOpen(true)}
+                            className={`h-7 rounded-control px-2 py-1 ${modeBarColor ? bannerTokens(modeBarColor).btnClass : buttonVariantClass('secondary')}`}
+                            isIconOnly
+                        />
+                    )}
                 </div>
             </div>
 
@@ -525,6 +579,7 @@ export default function GameStage({
                 since the sidebar takes a varying share of the width. */}
             <div ref={setPanes} className={`flex min-h-0 flex-1 flex-col short:flex-none short:h-[calc(100dvh-var(--app-nav-offset,2.5rem))] ${railSide === 'left' ? 'md:flex-row-reverse' : 'md:flex-row'}`}>
                 <div ref={boardRef} className={`relative min-h-0 flex-1 overflow-y-auto scrollbar-hide md:min-w-0 ${showsBoard ? '' : 'hidden'}`}>
+                    <FocusFrame focus={boardFocus} />
                     <GameBoard
                         isWide={isWideBoard}
                         track={
@@ -552,7 +607,7 @@ export default function GameStage({
                                 swingResult={settledSwingResult}
                                 steps={steps}
                                 // The swing is watched on the field, so the panel only takes its result
-                                dice={{ pitch: dice.pitch }}
+                                dice={{ pitch: rollOnDie === 'pitch' ? undefined : dice.pitch }}
                             />
                         )}
                         cardView={cardImageFor ? 'image' : 'item'}
@@ -577,6 +632,7 @@ export default function GameStage({
                                         rollFocus={rollFocus}
                                         rollDice={rollDice}
                                         teamFrames={teamControllers && teamFrames}
+                                        isPairFramed={isPairFramed}
                                     />
                                     </div>
                                 )}
@@ -655,6 +711,8 @@ export default function GameStage({
                     />
                 </Modal>
             </div>
+
+            {isSettingsOpen && <GameSettingsModal onClose={() => setIsSettingsOpen(false)} />}
 
             {children}
         </div>
