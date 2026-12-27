@@ -2,7 +2,7 @@
  * @fileoverview Leagues page - the user's leagues, creating and joining one, and each league's
  * page. URL shape:
  *   /leagues                         list
- *   /leagues/join/:code              list + the join modal, prefilled (an invite link)
+ *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
  *   /leagues/:id[/members|season|history]
  *   /leagues/:id/draft               the full-screen draft room
  *   /leagues/:id/seasons/:n          a past season's results
@@ -24,7 +24,7 @@ import { buttonClass } from '../shared/buttonStyles';
 import { LeagueDetail, type LeagueTab } from './LeagueDetail';
 import { LeagueItem, LeagueItemSkeleton } from './LeagueItem';
 import { NewLeagueModal } from './NewLeagueModal';
-import { JoinLeagueModal } from './JoinLeagueModal';
+import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
 const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'history'];
@@ -52,7 +52,8 @@ export default function Leagues() {
     const userId = session?.user?.id;
     const location = useLocation();
     const navigate = useNavigate();
-    const route = location.pathname.startsWith('/leagues') ? parseRoute(location.pathname) : { kind: 'list' as const, joinCode: null };
+    const isPageActive = location.pathname.startsWith('/leagues');
+    const route = isPageActive ? parseRoute(location.pathname) : { kind: 'list' as const, joinCode: null };
     const [showCreate, setShowCreate] = useState(false);
     const [showJoin, setShowJoin] = useState(false);
 
@@ -101,6 +102,7 @@ export default function Leagues() {
 
     const joinCode = route.joinCode;
     return (
+        <>
         <div className="@container w-full relative isolate">
             <PinstripeBackdrop heightClass="h-72" />
             <div className="flex flex-col gap-6 py-4 max-w-4xl lg:max-w-7xl mx-auto w-full">
@@ -148,16 +150,19 @@ export default function Leagues() {
                     )}
                 </section>
             </div>
-
-            {showCreate && <NewLeagueModal token={token} onCreated={openLeague} onClose={() => setShowCreate(false)} />}
-            {(showJoin || joinCode) && (
-                <JoinLeagueModal
-                    token={token}
-                    initialCode={joinCode ?? ''}
-                    onJoined={openLeague}
-                    onClose={() => { setShowJoin(false); if (joinCode) navigate('/leagues', { replace: true }); }}
-                />
-            )}
         </div>
+
+        {/* Outside the @container above: it can become the containing block for fixed children,
+            which cuts an overlay off where a short page ends */}
+        {showCreate && <NewLeagueModal token={token} onCreated={openLeague} onClose={() => setShowCreate(false)} />}
+        <JoinLeaguePanel
+            // Pages stay mounted when hidden, so leaving this one has to close the panel
+            isOpen={isPageActive && (showJoin || !!joinCode)}
+            token={token}
+            initialCode={joinCode ?? ''}
+            onJoined={openLeague}
+            onClose={() => { setShowJoin(false); if (joinCode) navigate('/leagues', { replace: true }); }}
+        />
+        </>
     );
 }
