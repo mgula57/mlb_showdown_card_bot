@@ -129,9 +129,11 @@ export function LeagueSeasonTab({ league, seasonNumber, token, myMemberId, isCom
                     {season.status === 'setup' && (
                         <section className="flex flex-col gap-2">
                             <Heading level="panel" as="h2">Teams</Heading>
-                            <p className="text-[12px] text-(--text-secondary)">
-                                Set your lineup, rotation and team name before the season starts. Your abbreviation is locked once it does.
-                            </p>
+                            {myTeam && (
+                                <p className="text-[12px] text-(--text-secondary)">
+                                    Set your lineup, rotation and team name before the season starts. Your abbreviation is locked once it does.
+                                </p>
+                            )}
                             <div className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
                                 {teams.map(team => (
                                     <div key={team.team_id} className="flex items-center gap-3 px-3 py-2 bg-(--background-secondary)">
@@ -220,7 +222,7 @@ export function LeagueSeasonTab({ league, seasonNumber, token, myMemberId, isCom
                         </div>
                     )}
                     {season.job_status === 'failed' && season.job_error && <InlineError size="md">{season.job_error}</InlineError>}
-                    {!canManage && !running && <p className="text-[11px] text-(--text-tertiary)">The commissioner sims the games. You can change your lineup between sims.</p>}
+                    {!canManage && !running && <p className="text-[11px] text-(--text-tertiary)">The commissioner sims the games.{myTeam && ' You can change your lineup between sims.'}</p>}
                     {myTeam && !running && (
                         <div>
                             <button type="button" onClick={() => navigate(`/teams/${myTeam.team_id}`)} className={SECONDARY_SM}>

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { FaClockRotateLeft, FaListOl, FaUsers, FaCalendarDays, FaArrowRightToBracket } from 'react-icons/fa6';
+import { useEffect, useState } from 'react';
+import { FaClockRotateLeft, FaListOl, FaUsers, FaCalendarDays, FaArrowRightToBracket, FaRightToBracket } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import { fetchLeague, type LeagueState } from '../../api/leagues';
@@ -8,6 +8,7 @@ import { SEASON_STATUS_LABEL } from './leagueUi';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
+import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { LeagueMembersTab } from './LeagueMembersTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
@@ -32,11 +33,13 @@ type Props = {
 };
 
 /** One league: header, then Members / Season / History tabs. The draft opens as its own
- *  full-screen page, joined from the header once the commissioner starts it. */
+ *  full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
+ *  public league sees the same page read-only, with a Join button while it has seats. */
 export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, token, userId, onNavigate, onBack }: Props) {
     const { data: state, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), POLL_MS, [leagueId]);
     const base = `/leagues/${leagueId}`;
     const season = state?.season ?? null;
+    const [isJoinOpen, setIsJoinOpen] = useState(false);
 
     // No draft to show until the commissioner starts one
     const hasNoDraft = isDraftOpen && !!state && !season;
@@ -54,7 +57,9 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
         );
     }
 
-    const { league, is_commissioner: isCommissioner, my_member_id: myMemberId } = state;
+    const { league, is_commissioner: isCommissioner, my_member_id: myMemberId, members } = state;
+    const isVisitor = !myMemberId;
+    const canJoin = isVisitor && league.status === 'open' && members.length < league.settings.team_count;
 
     if (isDraftOpen && season) {
         return (
@@ -80,6 +85,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
     const activeTab = tab && tabs.some(t => t.id === tab) ? tab : defaultTab;
 
     return (
+        <>
         <div className="flex flex-col gap-4 py-4 px-4 sm:px-8 max-w-4xl lg:max-w-7xl mx-auto w-full">
             <div className="flex items-start gap-3">
                 <BackButton onBack={onBack} label="" />
@@ -88,13 +94,18 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
                     <p className="text-[12px] text-(--text-secondary)">
                         Set {league.showdown_set}
                         {season ? ` · Season ${season.season_number} · ${SEASON_STATUS_LABEL[season.status]}` : ' · Waiting for the draft'}
-                        {isCommissioner ? ' · You run this league' : ''}
+                        {isCommissioner ? ' · You run this league' : isVisitor ? " · You're looking in on a public league" : ''}
                     </p>
                 </div>
+                {canJoin && (
+                    <button type="button" onClick={() => setIsJoinOpen(true)} className={buttonClass('primary', 'sm')}>
+                        <FaRightToBracket className="text-[11px]" /> Join
+                    </button>
+                )}
                 {/* Joinable once the commissioner starts the draft; the finished board stays viewable */}
                 {isDrafting ? (
                     <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('primary', 'sm')}>
-                        <FaArrowRightToBracket className="text-[11px]" /> Join draft
+                        <FaArrowRightToBracket className="text-[11px]" /> {isVisitor ? 'Watch draft' : 'Join draft'}
                     </button>
                 ) : season && (
                     <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('secondary', 'sm')}>
@@ -148,6 +159,16 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, isDraftOpen, tok
                 </>
             )}
         </div>
+        {isVisitor && (
+            <JoinLeaguePanel
+                isOpen={isJoinOpen}
+                token={token}
+                leagueId={leagueId}
+                onJoined={next => { setIsJoinOpen(false); setData(next); }}
+                onClose={() => setIsJoinOpen(false)}
+            />
+        )}
+        </>
     );
 }
 

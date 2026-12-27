@@ -14,10 +14,11 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { FaPlus, FaRightToBracket, FaTrophy } from 'react-icons/fa6';
 import { useAuth } from '../auth/AuthContext';
 import { SignInPrompt } from '../shared/SignInPrompt';
-import { fetchMyLeagues, type LeagueListItem, type LeagueState } from '../../api/leagues';
+import { fetchMyLeagues, fetchOpenLeagues, type LeagueListItem, type LeagueState } from '../../api/leagues';
 import { usePolling } from '../../hooks/usePolling';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
+import { RetryableError } from '../shared/RetryableError';
 import { EmptyState } from '../shared/EmptyState';
 import { PinstripeBackdrop } from '../shared/PinstripeBackdrop';
 import { buttonClass } from '../shared/buttonStyles';
@@ -29,6 +30,7 @@ import { DraftBigBoard } from './draft/DraftBigBoard';
 
 const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'history'];
 const px = 'px-4 sm:px-8';
+const GRID = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
 const TOUCH_TARGET = 'max-sm:min-h-11';
 
 type Route =
@@ -55,7 +57,8 @@ export default function Leagues() {
     const isPageActive = location.pathname.startsWith('/leagues');
     const route = isPageActive ? parseRoute(location.pathname) : { kind: 'list' as const, joinCode: null };
     const [showCreate, setShowCreate] = useState(false);
-    const [showJoin, setShowJoin] = useState(false);
+    // The join panel: closed, asking for a code, or showing a public league
+    const [joining, setJoining] = useState<'code' | { leagueId: string } | null>(null);
 
     const onList = route.kind === 'list';
     const { data: leagues, error, refresh } = usePolling<LeagueListItem[]>(
@@ -64,10 +67,17 @@ export default function Leagues() {
         [!!token, onList],
     );
 
+    const { data: openLeagues, error: openError, refresh: refreshOpen } = usePolling<LeagueListItem[]>(
+        () => (token ? fetchOpenLeagues(token) : Promise.resolve([])),
+        null,
+        [!!token, onList],
+    );
+
     function openLeague(state: LeagueState) {
         setShowCreate(false);
-        setShowJoin(false);
+        setJoining(null);
         refresh();
+        refreshOpen();
         navigate(`/leagues/${state.league.league_id}`);
     }
 
@@ -112,7 +122,7 @@ export default function Leagues() {
                         <p className="text-[13px] text-(--text-secondary)">Draft a team with friends, then play out seasons together</p>
                     </div>
                     <div className="flex gap-2 shrink-0">
-                        <button type="button" onClick={() => setShowJoin(true)} className={buttonClass('secondary', 'sm', TOUCH_TARGET)}>
+                        <button type="button" onClick={() => setJoining('code')} className={buttonClass('secondary', 'sm', TOUCH_TARGET)}>
                             <FaRightToBracket className="text-[11px]" /> Join
                         </button>
                         <button type="button" onClick={() => setShowCreate(true)} className={buttonClass('primary', 'sm', TOUCH_TARGET)}>
@@ -126,7 +136,7 @@ export default function Leagues() {
                 <section className={px}>
                     <Heading level="section" as="h2" className="mb-3">My Leagues</Heading>
                     {!leagues ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div className={GRID}>
                             {Array.from({ length: 3 }, (_, i) => <LeagueItemSkeleton key={i} />)}
                         </div>
                     ) : leagues.length === 0 ? (
@@ -139,12 +149,32 @@ export default function Leagues() {
                                 </button>
                             }
                         >
-                            Start one, or join with a code from a friend.
+                            Start one, join with a code from a friend, or take a seat in an open league below.
                         </EmptyState>
                     ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div className={GRID}>
                             {leagues.map(league => (
                                 <LeagueItem key={league.league_id} league={league} userId={userId} onClick={() => navigate(`/leagues/${league.league_id}`)} />
+                            ))}
+                        </div>
+                    )}
+                </section>
+
+                <section className={px}>
+                    <Heading level="section" as="h2">Open Leagues</Heading>
+                    <p className="mb-3 text-[13px] text-(--text-secondary)">Public leagues with a seat left. Look one over before you join.</p>
+                    {openError ? (
+                        <RetryableError onRetry={refreshOpen}>{openError}</RetryableError>
+                    ) : !openLeagues ? (
+                        <div className={GRID}>
+                            {Array.from({ length: 3 }, (_, i) => <LeagueItemSkeleton key={i} />)}
+                        </div>
+                    ) : openLeagues.length === 0 ? (
+                        <EmptyState size="inline">No open leagues right now. Start one and make it public to fill the seats.</EmptyState>
+                    ) : (
+                        <div className={GRID}>
+                            {openLeagues.map(league => (
+                                <LeagueItem key={league.league_id} league={league} userId={userId} isJoinable onClick={() => setJoining({ leagueId: league.league_id })} />
                             ))}
                         </div>
                     )}
@@ -157,11 +187,13 @@ export default function Leagues() {
         {showCreate && <NewLeagueModal token={token} onCreated={openLeague} onClose={() => setShowCreate(false)} />}
         <JoinLeaguePanel
             // Pages stay mounted when hidden, so leaving this one has to close the panel
-            isOpen={isPageActive && (showJoin || !!joinCode)}
+            isOpen={isPageActive && (joining !== null || !!joinCode)}
             token={token}
+            leagueId={joining && joining !== 'code' ? joining.leagueId : null}
             initialCode={joinCode ?? ''}
             onJoined={openLeague}
-            onClose={() => { setShowJoin(false); if (joinCode) navigate('/leagues', { replace: true }); }}
+            onRequestChange={refreshOpen}
+            onClose={() => { setJoining(null); if (joinCode) navigate('/leagues', { replace: true }); }}
         />
         </>
     );

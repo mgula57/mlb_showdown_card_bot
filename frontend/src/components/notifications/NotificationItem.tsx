@@ -18,6 +18,10 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'subject_comment': return { actor: true, lead: `commented on your ${noun}` };
         case 'release_remix': return { actor: true, lead: 'remixed your release' };
         case 'league_join': return { actor: true, lead: 'joined your league' };
+        case 'league_full': return { actor: true, lead: 'took the last seat in' };
+        case 'league_request': return { actor: true, lead: 'asked to join your league' };
+        case 'league_request_approved': return { actor: true, lead: 'let you into' };
+        case 'league_request_declined': return { actor: true, lead: 'declined your request to join' };
         case 'league_draft_start': return { actor: true, lead: 'started the draft in' };
         case 'league_on_the_clock': return { actor: false, lead: "You're on the clock in" };
         case 'league_removed': return { actor: true, lead: 'removed you from' };

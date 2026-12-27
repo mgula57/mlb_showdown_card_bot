@@ -3,7 +3,8 @@ play seasons of simulated games.
 
 Thin routes over `core/league` (draft rules, bot picks, the season runner) and the league methods
 on `PostgresDB`.
-Every route needs a signed-in user; everything past the join-code preview needs membership.
+Every route needs a signed-in user. Members can read everything in their league; anyone can read a
+public one (`_LeagueContext.can_view`), but only members and the commissioner change anything.
 """
 
 import random
@@ -35,6 +36,8 @@ leagues_bp = Blueprint('leagues', __name__)
 _MAX_EDITIONS = 10
 _LEAGUE_NAME_MAX = 80
 _DISPLAY_NAME_MAX = 40
+_OPEN_LEAGUES_LIMIT = 24
+_PRIVATE_POOL_ERROR = "A public league can't use a private or unpublished release. Publish it, or keep the league invite only."
 
 
 class _ApiError(Exception):
@@ -97,6 +100,20 @@ def _parse_settings(raw: dict) -> LeagueSettings:
         raise _ApiError('; '.join(err['msg'] for err in exc.errors()))
 
 
+def _parse_access(payload: dict) -> dict:
+    """The `visibility` / `requires_approval` values given in a create or update payload."""
+    access = {}
+    if payload.get('visibility') is not None:
+        if payload['visibility'] not in PostgresDB.LEAGUE_VISIBILITIES:
+            raise _ApiError(f"visibility must be one of {', '.join(PostgresDB.LEAGUE_VISIBILITIES)}")
+        access['visibility'] = payload['visibility']
+    if payload.get('requires_approval') is not None:
+        if not isinstance(payload['requires_approval'], bool):
+            raise _ApiError('requires_approval must be true or false')
+        access['requires_approval'] = payload['requires_approval']
+    return access
+
+
 @dataclass
 class _LeagueContext:
     """One league as the signed-in caller sees it."""
@@ -113,8 +130,29 @@ class _LeagueContext:
         return self.league['commissioner_user_id'] == g.user_id
 
     @property
+    def is_public(self) -> bool:
+        """Listed and viewable by anyone. A card pool that has since gone private hides the league too."""
+        return self.league['visibility'] == 'public' and self.league['is_pool_shared']
+
+    @property
+    def can_view(self) -> bool:
+        return self.is_public or self.my_member is not None
+
+    @property
+    def is_full(self) -> bool:
+        return len(self.members) >= self.settings.team_count
+
+    @property
     def settings(self) -> LeagueSettings:
         return LeagueSettings(**(self.league.get('settings') or {}))
+
+    @classmethod
+    def load_for_viewer(cls, db: PostgresDB, league_id: str) -> '_LeagueContext':
+        """For read-only routes: members, and anyone at all when the league is public."""
+        context = cls.load(db, league_id, require_member=False)
+        if not context.can_view:
+            raise _ApiError('You are not a member of this league', 403)
+        return context
 
     @classmethod
     def load(cls, db: PostgresDB, league_id: str, require_member: bool = True, require_commissioner: bool = False) -> '_LeagueContext':
@@ -138,13 +176,74 @@ class _LeagueContext:
         season = db.get_league_season(self.league['league_id'])
         my_member = self.my_member
         return _jsonable({
-            'league': self.league,
+            # THE CODE IS FOR MEMBERS TO SHARE; SOMEONE LOOKING IN DOESN'T GET IT
+            'league': self.league if my_member else {**self.league, 'join_code': None},
             'members': self.members,
+            'join_requests': db.get_league_join_requests(self.league['league_id'])
+                             if self.is_commissioner and self.league['status'] == 'open' else [],
             'season': season,
             'teams': db.get_league_teams(season['season_id']) if season else [],
             'my_member_id': my_member['member_id'] if my_member else None,
             'is_commissioner': self.is_commissioner,
         })
+
+    def preview(self, db: PostgresDB) -> dict:
+        """What someone sees before joining: who's in, the seats left, the card pool and the rules."""
+        league = self.league
+        request_row = next(iter(db.get_league_join_requests(league['league_id'], user_id=g.user_id)), None)
+        return _jsonable({
+            **{key: league[key] for key in ('league_id', 'name', 'status', 'showdown_set', 'settings', 'visibility', 'requires_approval')},
+            'commissioner_name': next((m['display_name'] for m in self.members if m['user_id'] == league['commissioner_user_id']), None),
+            'members': [
+                {
+                    'display_name': m['display_name'], 'avatar_url': m['avatar_url'], 'is_bot': m['user_id'] is None,
+                    'is_commissioner': m['user_id'] == league['commissioner_user_id'],
+                }
+                for m in self.members
+            ],
+            'editions': [
+                {key: edition[key] for key in ('edition_id', 'name', 'release_name', 'card_count')}
+                for edition in db.get_league_edition_summaries(league['edition_ids'], league['commissioner_user_id'])
+            ],
+            'is_member': self.my_member is not None,
+            'my_request_status': request_row['status'] if request_row else None,
+        })
+
+    def join(self, db: PostgresDB, requested_name) -> tuple[dict, int]:
+        """Take a seat, or ask the commissioner for one. The body is `{state}` once they're in, or
+        `{preview}` (with their request on it) while they wait."""
+        if self.my_member is not None:
+            return {'state': self.payload(db)}, 200
+        league_id = self.league['league_id']
+        if self.is_full or self.league['status'] != 'open':
+            raise _ApiError('This league is full or has already started', 409)
+        display_name = _display_name(db, requested_name)
+        if self.league['requires_approval']:
+            if db.create_league_join_request(league_id, g.user_id, display_name):
+                Notifier(db).league_join_requested(self.league, g.user_id)
+            return {'preview': self.preview(db)}, 202
+        self._add_member(db, g.user_id, display_name)
+        joined = _LeagueContext.load(db, league_id)
+        Notifier(db).league_joined(self.league, g.user_id, is_full=joined.is_full)
+        return {'state': joined.payload(db)}, 200
+
+    def approve(self, db: PostgresDB, user_id: str) -> None:
+        """Give a requester their seat, including one declined earlier."""
+        request_row = next(iter(db.get_league_join_requests(self.league['league_id'], user_id=user_id)), None)
+        if request_row is None:
+            raise _ApiError('That request is no longer there', 404)
+        self._add_member(db, user_id, request_row['display_name'])
+
+    def _add_member(self, db: PostgresDB, user_id: str, display_name: str) -> None:
+        if db.add_league_members(self.league['league_id'], [(user_id, display_name)], max_members=self.settings.team_count) is None:
+            raise _ApiError('This league is full or has already started', 409)
+
+
+def _league_by_code(db: PostgresDB, code: str) -> _LeagueContext:
+    league = db.get_league_by_code(JoinCode.normalize(code))
+    if league is None:
+        raise _ApiError('League not found', 404)
+    return _LeagueContext(league=league, members=db.get_league_members(league['league_id']))
 
 
 def _draft_payload(context: _LeagueContext, draft: LeagueDraft) -> dict:
@@ -180,6 +279,7 @@ def create_league():
     payload = request.get_json(silent=True) or {}
     name = _clean_name(payload.get('name'), 'League name', _LEAGUE_NAME_MAX)
     settings = _parse_settings(payload.get('settings') or {})
+    access = _parse_access(payload)
 
     edition_ids = list(dict.fromkeys(str(e) for e in (payload.get('edition_ids') or []) if e))
     if not edition_ids:
@@ -191,6 +291,8 @@ def create_league():
         editions = db.get_league_edition_summaries(edition_ids, g.user_id)
         if len(editions) != len(edition_ids):
             raise _ApiError('One or more editions were not found, or are private drafts you do not own', 404)
+        if access.get('visibility') == 'public' and not all(edition['is_shared'] for edition in editions):
+            raise _ApiError(_PRIVATE_POOL_ERROR)
         showdown_sets = {s for edition in editions for s in (edition.get('showdown_sets') or [])}
         if len(showdown_sets) != 1:
             raise _ApiError('Every edition in a league must use the same Showdown set')
@@ -210,6 +312,7 @@ def create_league():
             showdown_set=showdown_sets.pop(),
             edition_ids=edition_ids,
             settings=settings.model_dump(),
+            **access,
         )
         return jsonify(_LeagueContext.load(db, league_id).payload(db)), 201
 
@@ -222,49 +325,81 @@ def list_my_leagues():
         return jsonify(_jsonable([LeagueListItem(row).payload() for row in db.list_user_leagues(g.user_id)])), 200
 
 
+@leagues_bp.route('/leagues/open', methods=['GET'])
+@require_auth
+@_json_errors
+def list_open_leagues():
+    """Public leagues with a seat left that the caller isn't in, for the Leagues page's Open Leagues."""
+    with PostgresDB() as db:
+        return jsonify(_jsonable([LeagueListItem(row).payload() for row in db.list_open_leagues(g.user_id, limit=_OPEN_LEAGUES_LIMIT)])), 200
+
+
 @leagues_bp.route('/leagues/code/<code>', methods=['GET'])
 @require_auth
 @_json_errors
-def preview_league(code: str):
-    """What a join code leads to, shown before joining: name, card pool, seats taken."""
+def preview_league_by_code(code: str):
+    """What a join code leads to, shown before joining."""
     with PostgresDB() as db:
-        league = db.get_league_by_code(JoinCode.normalize(code))
-        if league is None:
-            raise _ApiError('League not found', 404)
-        members = db.get_league_members(league['league_id'])
-        settings = LeagueSettings(**(league.get('settings') or {}))
-        return jsonify(_jsonable({
-            'league_id': league['league_id'],
-            'name': league['name'],
-            'status': league['status'],
-            'showdown_set': league['showdown_set'],
-            'team_count': settings.team_count,
-            'member_count': len(members),
-            'commissioner_name': next((m['display_name'] for m in members if m['user_id'] == league['commissioner_user_id']), None),
-            'is_member': any(m['user_id'] == g.user_id for m in members),
-        })), 200
+        return jsonify(_league_by_code(db, code).preview(db)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/preview', methods=['GET'])
+@require_auth
+@_json_errors
+def preview_league(league_id: str):
+    """The same preview for a public league, found by browsing."""
+    with PostgresDB() as db:
+        return jsonify(_LeagueContext.load_for_viewer(db, league_id).preview(db)), 200
 
 
 @leagues_bp.route('/leagues/join/<code>', methods=['POST'])
 @require_auth
 @_json_errors
-def join_league(code: str):
+def join_league_by_code(code: str):
     payload = request.get_json(silent=True) or {}
     with PostgresDB() as db:
-        league = db.get_league_by_code(JoinCode.normalize(code))
-        if league is None:
-            raise _ApiError('League not found', 404)
-        context = _LeagueContext.load(db, league['league_id'], require_member=False)
-        if context.my_member is None:
-            added = db.add_league_members(
-                league['league_id'], [(g.user_id, _display_name(db, payload.get('display_name')))],
-                max_members=context.settings.team_count,
-            )
-            if added is None:
-                raise _ApiError('This league is full or has already started', 409)
-            Notifier(db).league_joined(league, g.user_id)
-            context = _LeagueContext.load(db, league['league_id'])
-        return jsonify(context.payload(db)), 200
+        body, status = _league_by_code(db, code).join(db, payload.get('display_name'))
+        return jsonify(body), status
+
+
+@leagues_bp.route('/leagues/<league_id>/join', methods=['POST'])
+@require_auth
+@_json_errors
+def join_league(league_id: str):
+    """Join (or ask to join) a public league without its code."""
+    payload = request.get_json(silent=True) or {}
+    with PostgresDB() as db:
+        body, status = _LeagueContext.load_for_viewer(db, league_id).join(db, payload.get('display_name'))
+        return jsonify(body), status
+
+
+@leagues_bp.route('/leagues/<league_id>/join', methods=['DELETE'])
+@require_auth
+@_json_errors
+def withdraw_join_request(league_id: str):
+    """Take back the caller's own pending request."""
+    with PostgresDB() as db:
+        if not db.withdraw_league_join_request(league_id, g.user_id):
+            raise _ApiError('That request is no longer there', 404)
+        return jsonify({'withdrawn': True}), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/requests/<user_id>', methods=['POST'])
+@require_auth
+@_json_errors
+def answer_join_request(league_id: str, user_id: str):
+    """The commissioner's answer to a join request: `{"approve": true | false}`."""
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload.get('approve'), bool):
+        raise _ApiError('approve must be true or false')
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        if payload['approve']:
+            context.approve(db, user_id)
+        elif not db.decline_league_join_request(league_id, user_id):
+            raise _ApiError('That request is no longer there', 404)
+        Notifier(db).league_request_answered(context.league, user_id, is_approved=payload['approve'])
+        return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
 
 
 @leagues_bp.route('/leagues/<league_id>', methods=['GET'])
@@ -273,18 +408,21 @@ def join_league(code: str):
 def get_league(league_id: str):
     """League, members, latest season and its teams. Polled by the league page."""
     with PostgresDB() as db:
-        return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
+        return jsonify(_LeagueContext.load_for_viewer(db, league_id).payload(db)), 200
 
 
 @leagues_bp.route('/leagues/<league_id>', methods=['PATCH'])
 @require_auth
 @_json_errors
 def update_league(league_id: str):
-    """Rename the league anytime; change its settings only before the first draft."""
+    """Rename the league or change who can find and join it anytime; its settings only before the first draft."""
     payload = request.get_json(silent=True) or {}
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
         name = _clean_name(payload['name'], 'League name', _LEAGUE_NAME_MAX) if 'name' in payload else None
+        access = _parse_access(payload)
+        if access.get('visibility') == 'public' and not context.league['is_pool_shared']:
+            raise _ApiError(_PRIVATE_POOL_ERROR)
         settings = None
         if payload.get('settings'):
             if context.league['status'] != 'open':
@@ -293,7 +431,7 @@ def update_league(league_id: str):
             if merged.team_count < len(context.members):
                 raise _ApiError(f'The league already has {len(context.members)} members')
             settings = merged.model_dump()
-        db.update_league(league_id, name=name, settings=settings)
+        db.update_league(league_id, name=name, settings=settings, **access)
         return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
 
 
@@ -372,7 +510,7 @@ def start_draft(league_id: str, season_number: int):
 def get_draft(league_id: str, season_number: int):
     """The draft board - refetched by the draft room and the Big Board on each Realtime ping (and a slow poll)."""
     with PostgresDB() as db:
-        context = _LeagueContext.load(db, league_id)
+        context = _LeagueContext.load_for_viewer(db, league_id)
         draft = LeagueDraft(db, context.league, context.season(db, season_number))
         return jsonify(_draft_payload(context, draft)), 200
 
@@ -487,7 +625,7 @@ def get_season(league_id: str, season_number: int):
     """A season's status, config, sim progress, and summary (standings, leaders, postseason,
     awards). Polled by the league page while a chunk runs."""
     with PostgresDB() as db:
-        context = _LeagueContext.load(db, league_id)
+        context = _LeagueContext.load_for_viewer(db, league_id)
         return jsonify(_season_payload(context, db, context.season(db, season_number))), 200
 
 
@@ -562,7 +700,7 @@ def list_season_games(league_id: str, season_number: int):
     day = request.args.get('day', type=int)
     team = request.args.get('team')
     with PostgresDB() as db:
-        context = _LeagueContext.load(db, league_id)
+        context = _LeagueContext.load_for_viewer(db, league_id)
         season = context.season(db, season_number)
         return jsonify(_jsonable(db.get_league_games(season['season_id'], day=day, team_key=team))), 200
 
@@ -573,7 +711,7 @@ def list_season_games(league_id: str, season_number: int):
 def get_season_game(league_id: str, season_number: int, game_index: int):
     """One game with its linescore and box scores."""
     with PostgresDB() as db:
-        context = _LeagueContext.load(db, league_id)
+        context = _LeagueContext.load_for_viewer(db, league_id)
         game = db.get_league_game(context.season(db, season_number)['season_id'], game_index)
         if game is None:
             raise _ApiError('Game not found', 404)
@@ -605,5 +743,5 @@ def run_it_back(league_id: str):
 def league_history(league_id: str):
     """Every season, newest first: champion, awards, status."""
     with PostgresDB() as db:
-        _LeagueContext.load(db, league_id)
+        _LeagueContext.load_for_viewer(db, league_id)
         return jsonify(_jsonable(db.get_league_history(league_id))), 200

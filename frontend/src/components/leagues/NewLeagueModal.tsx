@@ -7,8 +7,9 @@ import FormEnabler from '../customs/FormEnabler';
 import NumberInput from '../customs/NumberInput';
 import SetMultiSelect from '../cards/SetMultiSelect';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
-import { createLeague, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, type LeagueSettings, type LeagueState, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
+import { createLeague, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, type LeagueAccess, type LeagueSettings, type LeagueState, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
 import { errorMessage } from './leagueUi';
+import { LeagueAccessFields } from './LeagueAccessFields';
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
@@ -33,6 +34,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const [displayName, setDisplayName] = useState('');
     const [editionIds, setEditionIds] = useState<string[]>([]);
     const [settings, setSettings] = useState<LeagueSettings>(DEFAULT_LEAGUE_SETTINGS);
+    const [access, setAccess] = useState<LeagueAccess>({ visibility: 'invite', requires_approval: false });
     const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +43,11 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const tax = settings.luxury_tax ?? null;
     const requiredSlots = LINEUP_SPOTS + settings.num_starters + settings.min_bench + settings.min_bullpen;
     const rosterTooSmall = settings.roster_size < requiredSlots;
-    const canCreate = name.trim().length > 0 && editionIds.length > 0 && !rosterTooSmall && !creating;
+    // A public league shows its cards to anyone, so it can't draw on a private release
+    const privateEditions = access.visibility === 'public'
+        ? (editionOptions ?? []).filter(option => editionIds.includes(option.value) && !option.isShared)
+        : [];
+    const canCreate = name.trim().length > 0 && editionIds.length > 0 && privateEditions.length === 0 && !rosterTooSmall && !creating;
 
     async function handleCreate() {
         if (!canCreate) return;
@@ -52,6 +58,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                 name: name.trim(),
                 edition_ids: editionIds,
                 settings,
+                ...access,
                 display_name: displayName.trim() || undefined,
             }));
         } catch (err) {
@@ -97,6 +104,13 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                         Every card in these Release Builder editions is up for grabs, one copy each. All editions must use the same Showdown set.
                     </span>
                 </div>
+
+                <LeagueAccessFields access={access} onChange={patch => setAccess(prev => ({ ...prev, ...patch }))} />
+                {privateEditions.length > 0 && (
+                    <InlineError icon>
+                        A public league can't use private or unpublished releases: {privateEditions.map(option => `${option.group} · ${option.label}`).join(', ')}.
+                    </InlineError>
+                )}
 
                 <FormDropdown
                     label="Teams"

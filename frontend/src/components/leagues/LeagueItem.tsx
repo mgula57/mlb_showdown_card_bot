@@ -37,17 +37,26 @@ const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 
 
 const recordLabel = (team: LeagueListTeam) => `${team.wins}-${team.losses}`;
 
+/** Your standing with an open league you could join, in place of the season status. */
+function requestPlate(league: LeagueListItem) {
+    if (league.my_request_status === 'pending') return <Plate variant="navy" size="sm">Requested</Plate>;
+    if (league.requires_approval) return <Plate variant="outline" size="sm">Needs approval</Plate>;
+    return <Plate variant="success" size="sm">Open</Plate>;
+}
+
 type LeagueItemProps = {
     league: LeagueListItem;
     /** The viewer, to pick out their team and their turn on the clock. */
     userId: string | undefined;
+    /** Listed as one to join rather than one of the viewer's own. */
+    isJoinable?: boolean;
     onClick: () => void;
 };
 
 /** League tile for the Leagues list: the pennant race. Every seat hangs a pennant from the rail in
  *  its team's colors, longest for the best record, over the league's name and where its season is.
  *  Open seats hang empty until someone takes them. */
-export function LeagueItem({ league, userId, onClick }: LeagueItemProps) {
+export function LeagueItem({ league, userId, isJoinable = false, onClick }: LeagueItemProps) {
     const { teams, settings } = league;
     const isCommissioner = league.commissioner_user_id === userId;
     const myTeam = teams.find(team => team.user_id === userId) ?? null;
@@ -73,12 +82,13 @@ export function LeagueItem({ league, userId, onClick }: LeagueItemProps) {
                 <Heading level="section" as="div" fit>{league.name}</Heading>
                 <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-1 min-w-0">
-                        <SeasonPlate league={league} isMyPick={!!myTeam?.is_on_the_clock} />
+                        {isJoinable ? requestPlate(league) : <SeasonPlate league={league} isMyPick={!!myTeam?.is_on_the_clock} />}
                     </div>
                     <SeasonProgress league={league} />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums text-(--text-tertiary)">
                     <span className="min-w-0 truncate">
+                        {isJoinable && league.commissioner_name && `Run by ${league.commissioner_name}`}
                         {myTeam && `${myTeam.name}${hasRecords ? ` · ${recordLabel(myTeam)} · ${ordinal(myRank)} of ${teams.length}` : ''}`}
                     </span>
                     <span className="shrink-0">

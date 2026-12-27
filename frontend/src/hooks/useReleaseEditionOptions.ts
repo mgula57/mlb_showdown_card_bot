@@ -5,9 +5,12 @@ import type { SetMultiSelectOption } from '../components/cards/SetMultiSelect';
 /** Which releases besides the user's own to offer: every published one, or only those they saved. */
 export type ReleaseEditionScope = 'public' | 'saved';
 
+/** `isShared`: anyone may see its cards (published, and not in a private release). */
+export type ReleaseEditionOption = SetMultiSelectOption & { isShared: boolean };
+
 /** One option per selectable edition, grouped under its release: every edition of the user's own
  * releases (drafts included), published editions of the others. */
-const editionOptions = (myReleases: Release[], otherReleases: Release[]): SetMultiSelectOption[] => {
+const editionOptions = (myReleases: Release[], otherReleases: Release[]): ReleaseEditionOption[] => {
     const myReleaseIds = new Set(myReleases.map(r => r.id));
     const releases = [...myReleases, ...otherReleases.filter(r => !myReleaseIds.has(r.id))];
     return releases.flatMap(release => release.editions
@@ -16,6 +19,7 @@ const editionOptions = (myReleases: Release[], otherReleases: Release[]): SetMul
             value: edition.id,
             label: edition.is_published ? edition.name : `${edition.name} (Draft)`,
             group: release.name,
+            isShared: edition.is_published && release.visibility !== 'private',
         }))
     );
 };
@@ -30,8 +34,8 @@ const fetchOtherReleases = (scope: ReleaseEditionScope, token?: string | null): 
  * of the releases in `scope` - for edition pickers like the release card search (`saved`) and
  * league creation (`public`). `null` while loading.
  */
-export function useReleaseEditionOptions(token?: string | null, scope: ReleaseEditionScope = 'public'): SetMultiSelectOption[] | null {
-    const [options, setOptions] = useState<SetMultiSelectOption[] | null>(null);
+export function useReleaseEditionOptions(token?: string | null, scope: ReleaseEditionScope = 'public'): ReleaseEditionOption[] | null {
+    const [options, setOptions] = useState<ReleaseEditionOption[] | null>(null);
 
     useEffect(() => {
         let cancelled = false;

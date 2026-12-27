@@ -13974,6 +13974,32 @@ class PostgresDB:
             """)
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_commissioner ON internal.league (commissioner_user_id);")
 
+            # WHO CAN FIND IT: 'invite' NEEDS THE CODE OR LINK, 'public' IS LISTED WHILE IT HAS SEATS AND
+            # VIEWABLE BY ANY SIGNED-IN USER. `requires_approval` HOLDS EVERY JOIN, CODE OR NOT, FOR
+            # THE COMMISSIONER.
+            cur.execute("""
+                ALTER TABLE internal.league
+                    ADD COLUMN IF NOT EXISTS visibility        TEXT    NOT NULL DEFAULT 'invite'
+                        CONSTRAINT league_visibility_check CHECK (visibility IN ('invite', 'public')),
+                    ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_league_open_public
+                    ON internal.league (updated_at DESC) WHERE visibility = 'public' AND status = 'open';
+            """)
+
+            # A declined row stays, so the same person can't ask again; the commissioner can still approve it
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_join_request (
+                    league_id     UUID NOT NULL REFERENCES internal.league(league_id) ON DELETE CASCADE,
+                    user_id       TEXT NOT NULL,
+                    display_name  VARCHAR(40) NOT NULL,
+                    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'declined')),
+                    requested_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (league_id, user_id)
+                );
+            """)
+
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.league_member (
                     member_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -14097,22 +14123,36 @@ class PostgresDB:
         return row
 
     _LEAGUE_UUID_FIELDS = ('league_id', 'edition_ids')
+    LEAGUE_VISIBILITIES = ('invite', 'public')
+    # An open public league drops off the list after this long with no joins or changes
+    _OPEN_LEAGUE_STALE_DAYS = 14
+    # An edition anyone may see the cards of (`e` release_editions, `r` releases)
+    _EDITION_IS_SHARED = "(e.is_published AND r.visibility <> 'private')"
+    # Whether every edition in league `l`'s card pool is shared. Read live, so a release that goes private
+    # later takes its public leagues out of view with it.
+    _LEAGUE_POOL_IS_SHARED = f"""NOT EXISTS (
+        SELECT 1 FROM internal.release_editions e JOIN internal.releases r ON r.id = e.release_id
+         WHERE e.id = ANY(l.edition_ids) AND NOT {_EDITION_IS_SHARED}
+    )"""
     # edition_ids::text[] - psycopg2 doesn't parse uuid[] into a list
-    _LEAGUE_COLUMNS = "league_id, name, commissioner_user_id, join_code, showdown_set, edition_ids::text[] AS edition_ids, settings, status, created_at, updated_at"
+    _LEAGUE_COLUMNS = f"""l.league_id, l.name, l.commissioner_user_id, l.join_code, l.showdown_set, l.edition_ids::text[] AS edition_ids,
+        l.settings, l.status, l.visibility, l.requires_approval, {_LEAGUE_POOL_IS_SHARED} AS is_pool_shared, l.created_at, l.updated_at"""
 
     def create_league(self, commissioner_user_id: str, commissioner_display_name: str, name: str, join_code: str,
-                      showdown_set: str, edition_ids: list[str], settings: dict) -> str:
+                      showdown_set: str, edition_ids: list[str], settings: dict, visibility: str = 'invite',
+                      requires_approval: bool = False) -> str:
         """Insert a league plus its commissioner as the first member. Returns the league id."""
         if not self.connection:
             raise RuntimeError("No database connection")
         with self._transaction() as cur:
             cur.execute(
                 """
-                INSERT INTO internal.league (name, commissioner_user_id, join_code, showdown_set, edition_ids, settings)
-                VALUES (%s, %s, %s, %s, %s::uuid[], %s)
+                INSERT INTO internal.league (name, commissioner_user_id, join_code, showdown_set, edition_ids, settings,
+                                             visibility, requires_approval)
+                VALUES (%s, %s, %s, %s, %s::uuid[], %s, %s, %s)
                 RETURNING league_id
                 """,
-                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings)),
+                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings), visibility, requires_approval),
             )
             league_id = str(cur.fetchone()['league_id'])
             cur.execute(
@@ -14126,7 +14166,7 @@ class PostgresDB:
         if not self.connection:
             return None
         rows = self.execute_query(
-            f"SELECT {self._LEAGUE_COLUMNS} FROM internal.league WHERE league_id = %s::uuid", (league_id,)
+            f"SELECT {self._LEAGUE_COLUMNS} FROM internal.league l WHERE l.league_id = %s::uuid", (league_id,)
         )
         return self._stringify_uuid_fields(dict(rows[0]), self._LEAGUE_UUID_FIELDS) if rows else None
 
@@ -14134,7 +14174,7 @@ class PostgresDB:
         if not self.connection:
             return None
         rows = self.execute_query(
-            f"SELECT {self._LEAGUE_COLUMNS} FROM internal.league WHERE join_code = %s", (join_code,)
+            f"SELECT {self._LEAGUE_COLUMNS} FROM internal.league l WHERE l.join_code = %s", (join_code,)
         )
         return self._stringify_uuid_fields(dict(rows[0]), self._LEAGUE_UUID_FIELDS) if rows else None
 
@@ -14144,15 +14184,42 @@ class PostgresDB:
         return bool(self.execute_query("SELECT 1 FROM internal.league WHERE join_code = %s", (join_code,)))
 
     def list_user_leagues(self, user_id: str) -> list[dict]:
-        """Leagues `user_id` belongs to, newest first, with member count and the latest season's
+        """Leagues `user_id` belongs to, newest first."""
+        return self._list_leagues(user_id, """
+            EXISTS (SELECT 1 FROM internal.league_member m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
+              AND l.status <> 'archived'
+             ORDER BY l.updated_at DESC
+        """)
+
+    def list_open_leagues(self, user_id: str, limit: int) -> list[dict]:
+        """Public leagues `user_id` could still join: not drafted, with a seat left and a card pool anyone may
+        see, and not gone quiet. Closest to full first, since those start soonest."""
+        member_count = "(SELECT COUNT(*) FROM internal.league_member mm WHERE mm.league_id = l.league_id)"
+        return self._list_leagues(user_id, f"""
+            l.visibility = 'public' AND l.status = 'open'
+              AND l.updated_at > NOW() - INTERVAL '{self._OPEN_LEAGUE_STALE_DAYS} days'
+              AND NOT EXISTS (SELECT 1 FROM internal.league_member m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
+              AND {member_count} < (l.settings->>'team_count')::int
+              AND {self._LEAGUE_POOL_IS_SHARED}
+             ORDER BY {member_count}::float / (l.settings->>'team_count')::int DESC, l.updated_at DESC
+             LIMIT %(limit)s
+        """, limit=limit)
+
+    def _list_leagues(self, user_id: str, where: str, **params) -> list[dict]:
+        """List rows for the leagues matching `where` (conditions on `l`, then any ORDER BY / LIMIT): the
+        commissioner's name, member count, `user_id`'s own join request, and the latest season's
         number/status, teams in draft-slot order, standings, champion and draft progress (NULL or
         empty before the first draft starts). `LeagueListItem` shapes these rows for the list."""
         if not self.connection:
             return []
         rows = self.execute_query(
-            """
+            f"""
             SELECT l.league_id, l.name, l.commissioner_user_id, l.showdown_set, l.edition_ids::text[] AS edition_ids, l.settings, l.status,
-                   l.created_at, l.updated_at,
+                   l.visibility, l.requires_approval, l.created_at, l.updated_at,
+                   (SELECT cm.display_name FROM internal.league_member cm
+                     WHERE cm.league_id = l.league_id AND cm.user_id = l.commissioner_user_id) AS commissioner_name,
+                   (SELECT jr.status FROM internal.league_join_request jr
+                     WHERE jr.league_id = l.league_id AND jr.user_id = %(user_id)s) AS my_request_status,
                    (SELECT COUNT(*) FROM internal.league_member mm WHERE mm.league_id = l.league_id) AS member_count,
                    s.season_number AS current_season_number, s.status AS current_season_status,
                    s.champion_team_id, s.config->>'games_per_team' AS games_per_team,
@@ -14171,21 +14238,19 @@ class PostgresDB:
                         WHERE lt.season_id = s.season_id
                    ), '[]'::json) AS teams
               FROM internal.league l
-              JOIN internal.league_member m ON m.league_id = l.league_id AND m.user_id = %s
               LEFT JOIN LATERAL (
                   SELECT season_id, season_number, status, config, summary, champion_team_id FROM internal.league_season
                    WHERE league_id = l.league_id ORDER BY season_number DESC LIMIT 1
               ) s ON TRUE
-             WHERE l.status <> 'archived'
-             ORDER BY l.updated_at DESC
+             WHERE {where}
             """,
-            (user_id,),
+            {'user_id': user_id, **params},
         )
         return [self._stringify_uuid_fields(dict(row), (*self._LEAGUE_UUID_FIELDS, 'champion_team_id')) for row in rows]
 
     def update_league(self, league_id: str, name: str | None = None, settings: dict | None = None,
-                      status: str | None = None) -> None:
-        """Update a league's name, settings (merged into the stored JSONB), and/or status."""
+                      status: str | None = None, visibility: str | None = None, requires_approval: bool | None = None) -> None:
+        """Update a league's name, settings (merged into the stored JSONB), status, and/or who can join."""
         if not self.connection:
             return
         with self.connection.cursor() as cur:
@@ -14195,11 +14260,65 @@ class PostgresDB:
                    SET name       = COALESCE(%s, name),
                        settings   = settings || COALESCE(%s, '{}'::jsonb),
                        status     = COALESCE(%s, status),
+                       visibility = COALESCE(%s, visibility),
+                       requires_approval = COALESCE(%s, requires_approval),
                        updated_at = NOW()
                  WHERE league_id = %s::uuid
                 """,
-                (name, extras.Json(settings) if settings is not None else None, status, league_id),
+                (name, extras.Json(settings) if settings is not None else None, status, visibility, requires_approval, league_id),
             )
+
+    def create_league_join_request(self, league_id: str, user_id: str, display_name: str) -> bool:
+        """Ask to join. False if they already have (still pending, or declined)."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO internal.league_join_request (league_id, user_id, display_name)
+                VALUES (%s::uuid, %s, %s) ON CONFLICT (league_id, user_id) DO NOTHING
+                """,
+                (league_id, user_id, display_name),
+            )
+            return cur.rowcount > 0
+
+    def get_league_join_requests(self, league_id: str, user_id: str | None = None) -> list[dict]:
+        """A league's join requests (or just `user_id`'s): pending ones first, oldest first."""
+        if not self.connection:
+            return []
+        return self.execute_query(
+            """
+            SELECT q.user_id, q.display_name, q.status, q.requested_at, p.username, us.avatar_url
+              FROM internal.league_join_request q
+              LEFT JOIN public.profiles p ON p.id::text = q.user_id
+              LEFT JOIN internal.user_settings us ON us.user_id = q.user_id
+             WHERE q.league_id = %(league_id)s::uuid AND (%(user_id)s::text IS NULL OR q.user_id = %(user_id)s)
+             ORDER BY q.status = 'declined', q.requested_at
+            """,
+            {'league_id': league_id, 'user_id': user_id},
+        )
+
+    def decline_league_join_request(self, league_id: str, user_id: str) -> bool:
+        """Turn a pending request down. False if there isn't one."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                "UPDATE internal.league_join_request SET status = 'declined' WHERE league_id = %s::uuid AND user_id = %s AND status = 'pending'",
+                (league_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    def withdraw_league_join_request(self, league_id: str, user_id: str) -> bool:
+        """The requester takes a pending request back. False if there isn't one."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                "DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = %s AND status = 'pending'",
+                (league_id, user_id),
+            )
+            return cur.rowcount > 0
 
     def get_league_members(self, league_id: str) -> list[dict]:
         """Members in join order (bots last among equals), with their profile username/avatar."""
@@ -14221,7 +14340,7 @@ class PostgresDB:
 
     def add_league_members(self, league_id: str, members: list[tuple[str | None, str]], max_members: int) -> list[str] | None:
         """Add `(user_id, display_name)` members (user_id None = bot) if they all fit under
-        `max_members`. Locks the league row so two joins can't both take the last seat. Returns the
+        `max_members`, clearing any join request they had. Locks the league row so two joins can't both take the last seat. Returns the
         new member ids, or None when the league is full, not open, or a user is already a member."""
         if not self.connection:
             raise RuntimeError("No database connection")
@@ -14245,6 +14364,10 @@ class PostgresDB:
                         (league_id, user_id, display_name),
                     )
                     member_ids.append(str(cur.fetchone()['member_id']))
+                cur.execute(
+                    "DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = ANY(%s)",
+                    (league_id, [user_id for user_id, _ in members if user_id]),
+                )
                 cur.execute("UPDATE internal.league SET updated_at = NOW() WHERE league_id = %s::uuid", (league_id,))
         except (_LeagueWriteRejected, psycopg2.errors.UniqueViolation):
             return None
@@ -14645,19 +14768,21 @@ class PostgresDB:
 
     def get_league_edition_summaries(self, edition_ids: list[str], user_id: str) -> list[dict]:
         """Lightweight rows for the editions `user_id` may build a league from (published, or
-        their own drafts): name, release, card count, and the showdown sets its cards use."""
+        their own drafts): name, release, card count, whether anyone may see its cards, and the
+        showdown sets those use."""
         if not self.connection or not edition_ids:
             return []
         rows = self.execute_query(
-            """
+            f"""
             SELECT e.id::text AS edition_id, e.name, r.name AS release_name, e.is_published,
+                   {self._EDITION_IS_SHARED} AS is_shared,
                    COUNT(rc.id) AS card_count,
                    ARRAY_REMOVE(ARRAY_AGG(DISTINCT rc.card_snapshot->>'showdown_set'), NULL) AS showdown_sets
               FROM internal.release_editions e
               JOIN internal.releases r ON r.id = e.release_id
               LEFT JOIN internal.release_cards rc ON rc.edition_id = e.id
-             WHERE e.id = ANY(%s::uuid[]) AND ((e.is_published AND r.visibility <> 'private') OR r.created_by = %s)
-             GROUP BY e.id, r.name
+             WHERE e.id = ANY(%s::uuid[]) AND ({self._EDITION_IS_SHARED} OR r.created_by = %s)
+             GROUP BY e.id, r.name, r.visibility
             """,
             (edition_ids, user_id),
         )

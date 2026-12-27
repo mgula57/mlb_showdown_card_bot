@@ -36,6 +36,13 @@ class NotificationKind(str, Enum):
     RELEASE_REMIX = 'release_remix'
     # Someone joined your league (commissioner)
     LEAGUE_JOIN = 'league_join'
+    # Someone took the last seat in your league, so it can draft (commissioner). Sent instead of LEAGUE_JOIN
+    LEAGUE_FULL = 'league_full'
+    # Someone asked to join your league (commissioner)
+    LEAGUE_REQUEST = 'league_request'
+    # The commissioner let you into a league, or turned your request down
+    LEAGUE_REQUEST_APPROVED = 'league_request_approved'
+    LEAGUE_REQUEST_DECLINED = 'league_request_declined'
     # The commissioner started a draft (members)
     LEAGUE_DRAFT_START = 'league_draft_start'
     # It's your pick. At most one unread per league, and making a pick marks it read
@@ -67,6 +74,10 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.SUBJECT_COMMENT: NotificationGroup.COMMENTS,
     NotificationKind.RELEASE_REMIX: NotificationGroup.REMIXES,
     NotificationKind.LEAGUE_JOIN: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_FULL: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_REQUEST: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_REQUEST_APPROVED: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_REQUEST_DECLINED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_DRAFT_START: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_ON_THE_CLOCK: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REMOVED: NotificationGroup.LEAGUES,
@@ -144,8 +155,18 @@ class Notifier:
     # MARK: Leagues
 
     @_best_effort
-    def league_joined(self, league: dict, user_id: str) -> None:
-        self._send_league(league, user_id, [league['commissioner_user_id']], NotificationKind.LEAGUE_JOIN)
+    def league_joined(self, league: dict, user_id: str, is_full: bool) -> None:
+        kind = NotificationKind.LEAGUE_FULL if is_full else NotificationKind.LEAGUE_JOIN
+        self._send_league(league, user_id, [league['commissioner_user_id']], kind)
+
+    @_best_effort
+    def league_join_requested(self, league: dict, user_id: str) -> None:
+        self._send_league(league, user_id, [league['commissioner_user_id']], NotificationKind.LEAGUE_REQUEST)
+
+    @_best_effort
+    def league_request_answered(self, league: dict, user_id: str, is_approved: bool) -> None:
+        kind = NotificationKind.LEAGUE_REQUEST_APPROVED if is_approved else NotificationKind.LEAGUE_REQUEST_DECLINED
+        self._send_league(league, league['commissioner_user_id'], [user_id], kind)
 
     @_best_effort
     def league_member_removed(self, league: dict, removed_user_id: Optional[str], actor_id: str) -> None:

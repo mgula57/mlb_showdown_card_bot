@@ -47,18 +47,27 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
 };
 
 export type LeagueStatus = 'open' | 'active' | 'archived';
+/** Who can find a league: `invite` needs its code or link, `public` is listed while it has seats and
+ *  viewable by anyone signed in. */
+export type LeagueVisibility = 'invite' | 'public';
+/** Who can join, as the commissioner sets it. Approval holds every join, by code or not. */
+export type LeagueAccess = { visibility: LeagueVisibility; requires_approval: boolean };
+export type LeagueRequestStatus = 'pending' | 'declined';
 export type LeagueSeasonStatus = 'drafting' | 'setup' | 'regular' | 'postseason' | 'complete';
 export type LeagueJobStatus = 'idle' | 'running' | 'failed';
 
-export type League = {
+export type League = LeagueAccess & {
     league_id: string;
     name: string;
     commissioner_user_id: string;
-    join_code: string;
+    /** Null when looking in on a public league you aren't in. */
+    join_code: string | null;
     showdown_set: string;
     edition_ids: string[];
     settings: LeagueSettings;
     status: LeagueStatus;
+    /** False when a release in the card pool is private or unpublished, which keeps the league from being public. */
+    is_pool_shared: boolean;
     created_at: string;
     updated_at: string;
 };
@@ -80,7 +89,10 @@ export type LeagueListTeam = {
     is_on_the_clock: boolean;
 };
 
-export type LeagueListItem = Omit<League, 'join_code'> & {
+export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared'> & {
+    commissioner_name: string | null;
+    /** Your request to join, for a league you aren't in. */
+    my_request_status: LeagueRequestStatus | null;
     member_count: number;
     current_season_number: number | null;
     current_season_status: LeagueSeasonStatus | null;
@@ -101,6 +113,15 @@ export type LeagueMember = {
     display_name: string;
     draft_slot: number | null;
     joined_at: string;
+    username: string | null;
+    avatar_url: string | null;
+};
+
+export type LeagueJoinRequest = {
+    user_id: string;
+    display_name: string;
+    status: LeagueRequestStatus;
+    requested_at: string;
     username: string | null;
     avatar_url: string | null;
 };
@@ -159,22 +180,33 @@ export type LeagueTeam = {
 export type LeagueState = {
     league: League;
     members: LeagueMember[];
+    /** Commissioner only, until the first draft. Pending first. */
+    join_requests: LeagueJoinRequest[];
     season: LeagueSeason | null;
     teams: LeagueTeam[];
     my_member_id: string | null;
     is_commissioner: boolean;
 };
 
-export type LeaguePreview = {
+/** What someone sees of a league before joining. */
+export type LeaguePreview = LeagueAccess & {
     league_id: string;
     name: string;
     status: LeagueStatus;
     showdown_set: string;
-    team_count: number;
-    member_count: number;
+    settings: LeagueSettings;
     commissioner_name: string | null;
+    members: { display_name: string; avatar_url: string | null; is_bot: boolean; is_commissioner: boolean }[];
+    editions: { edition_id: string; name: string; release_name: string; card_count: number }[];
     is_member: boolean;
+    my_request_status: LeagueRequestStatus | null;
 };
+
+/** The league you're looking to join: by its code, or a public one by id. */
+export type LeagueJoinTarget = { code: string } | { leagueId: string };
+
+/** You're in (`state`), or waiting on the commissioner (`preview`, with your request on it). */
+export type JoinLeagueResult = { state: LeagueState; preview?: undefined } | { preview: LeaguePreview; state?: undefined };
 
 export type DraftPick = {
     overall_pick: number;
@@ -295,20 +327,33 @@ const seasonPath = (leagueId: string, seasonNumber: number) => `${leaguePath(lea
 export const fetchMyLeagues = (token: string) =>
     request<LeagueListItem[]>('/leagues/mine', token);
 
-export const createLeague = (token: string, payload: { name: string; edition_ids: string[]; settings: Partial<LeagueSettings>; display_name?: string }) =>
+/** Public leagues with a seat left that you aren't in, closest to full first. */
+export const fetchOpenLeagues = (token: string) =>
+    request<LeagueListItem[]>('/leagues/open', token);
+
+export const createLeague = (token: string, payload: { name: string; edition_ids: string[]; settings: Partial<LeagueSettings>; display_name?: string } & LeagueAccess) =>
     request<LeagueState>('/leagues', token, { method: 'POST', body: payload });
 
 export const fetchLeague = (token: string, leagueId: string) =>
     request<LeagueState>(leaguePath(leagueId), token);
 
-export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings> }) =>
+export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings> } & Partial<LeagueAccess>) =>
     request<LeagueState>(leaguePath(leagueId), token, { method: 'PATCH', body: payload });
 
-export const previewLeague = (token: string, code: string) =>
-    request<LeaguePreview>(`/leagues/code/${encodeURIComponent(code.trim())}`, token);
+export const previewLeague = (token: string, target: LeagueJoinTarget) =>
+    request<LeaguePreview>('code' in target ? `/leagues/code/${encodeURIComponent(target.code.trim())}` : `${leaguePath(target.leagueId)}/preview`, token);
 
-export const joinLeague = (token: string, code: string, displayName?: string) =>
-    request<LeagueState>(`/leagues/join/${encodeURIComponent(code.trim())}`, token, { method: 'POST', body: { display_name: displayName } });
+export const joinLeague = (token: string, target: LeagueJoinTarget, displayName?: string) =>
+    request<JoinLeagueResult>(
+        'code' in target ? `/leagues/join/${encodeURIComponent(target.code.trim())}` : `${leaguePath(target.leagueId)}/join`,
+        token, { method: 'POST', body: { display_name: displayName } },
+    );
+
+export const withdrawLeagueRequest = (token: string, leagueId: string) =>
+    request<{ withdrawn: boolean }>(`${leaguePath(leagueId)}/join`, token, { method: 'DELETE' });
+
+export const answerLeagueRequest = (token: string, leagueId: string, userId: string, approve: boolean) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/requests/${encodeURIComponent(userId)}`, token, { method: 'POST', body: { approve } });
 
 export const addLeagueBots = (token: string, leagueId: string, count?: number) =>
     request<LeagueState>(`${leaguePath(leagueId)}/bots`, token, { method: 'POST', body: { count } });
