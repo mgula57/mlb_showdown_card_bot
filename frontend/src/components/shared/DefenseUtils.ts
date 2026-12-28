@@ -10,6 +10,19 @@ export const OF_POSITIONS = ['LF', 'CF', 'RF'] as const;
 export const IF_POSITIONS = ['1B', '2B', '3B', 'SS'] as const;
 
 /**
+ * Card-search `positions` values for every card that can play a field position: the position itself
+ * (corner outfield is stored as 'LF/RF') plus the group listing that covers it (IF, OF).
+ */
+export function searchPositionsFor(position: string): string[] {
+    const isIn = (group: readonly string[]) => group.includes(position);
+    return [
+        position === 'LF' || position === 'RF' ? 'LF/RF' : position,
+        ...(isIn(IF_POSITIONS) ? ['IF'] : []),
+        ...(isIn(OF_POSITIONS) ? ['OF'] : []),
+    ];
+}
+
+/**
  * Returns the defensive rating for a position from a positions_and_defense map.
  * Strips "PH-" prefixes, skips DH, and falls back to combined keys (e.g. "2B/SS", "LF/RF")
  * and group keys (IF, OF).

@@ -26,6 +26,7 @@ import { DepthChartPanel } from './DepthChartPanel';
 import { LineupPanel } from './LineupPanel';
 import { ProgressRing } from './ProgressRing';
 import { TeamSettingsForm } from './TeamSettingsForm';
+import { searchPositionsFor } from '../shared/DefenseUtils';
 import { SlideOver } from '../shared/SlideOver';
 import { SearchFrame } from '../shared/SearchFrame';
 import { tabButtonClass, radixTabTriggerClass } from '../shared/tabStyles';
@@ -216,12 +217,7 @@ function getSearchFiltersForSlot(slot: PendingSlot | null): Partial<FilterSelect
     if (!slot) return {};
     if (slot.kind === 'field') {
         if (slot.position === 'SP') return { positions: ['STARTER'] };
-        const posMap: Record<string, string[]> = {
-            C: ['C'], '1B': ['1B'], '2B': ['2B'], '3B': ['3B'],
-            SS: ['SS'], LF: ['LF/RF'], RF: ['LF/RF'], CF: ['CF'], DH: ['DH'],
-        };
-        const positions = posMap[slot.position];
-        return { ...(positions ? { positions } : {}), player_type: ['HITTER'] };
+        return { positions: searchPositionsFor(slot.position), player_type: ['HITTER'] };
     }
     if (slot.kind === 'rotation') {
         if (slot.role.startsWith('SP')) return { positions: ['STARTER'] };
@@ -1126,8 +1122,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             ? FIELD_POSITIONS.filter(pos => !filledFieldPositions.has(pos))
             : [];
         const hitterPositions: readonly string[] = remaining(bench) > 0 ? FIELD_POSITIONS : openFieldPositions;
-        // The search filter combines LF/RF into one value; other positions pass through as-is.
-        const hitterFilterValues = [...new Set(hitterPositions.map(pos => pos === 'LF' || pos === 'RF' ? 'LF/RF' : pos))];
+        const hitterFilterValues = [...new Set(hitterPositions.flatMap(searchPositionsFor))];
 
         const pitcherFilterValues: string[] = [];
         if (remaining(bullpen) > 0) pitcherFilterValues.push('RELIEVER', 'CLOSER');
