@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Heading } from './Heading';
+import { useBackgroundPointerLock } from '../../hooks/useBackgroundPointerLock';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { UnderToolbarFill } from './UnderToolbarFill';
 
@@ -126,23 +127,12 @@ export function BottomSheet({ isOpen, onClose, title, children, dismissible = tr
     // scrollable/tappable wherever the touch isn't actually on the sheet
     // (that part is handled by the sheet's own non-passive touch listeners
     // below). Once expanded the sheet is meant to be fully modal, so on top
-    // of locking body scroll, also cut pointer-events to everything except the sheet
+    // of locking body scroll, also cut pointer-events to the page except the sheet
     // and backdrop themselves — this is the one guarantee that no tap can
     // ever reach whatever's behind it, regardless of z-index/layout quirks
     // in whatever page happens to be rendered underneath.
     useBodyScrollLock(snapState === 'expanded');
-    useEffect(() => {
-        if (snapState !== 'expanded') return;
-        const sheet = sheetRef.current;
-        const body = document.body;
-        const prev = body.style.pointerEvents;
-        body.style.pointerEvents = 'none';
-        if (sheet) sheet.style.pointerEvents = 'auto';
-        return () => {
-            body.style.pointerEvents = prev;
-            if (sheet) sheet.style.pointerEvents = '';
-        };
-    }, [snapState]);
+    useBackgroundPointerLock(snapState === 'expanded');
 
     // ----------------------------------------------------------------
     // Shared drag logic (used by both touch and mouse handlers)
@@ -306,7 +296,7 @@ export function BottomSheet({ isOpen, onClose, title, children, dismissible = tr
                 instead of leaving a gap. */}
             <div
                 ref={sheetRef}
-                className="lg:hidden fixed bottom-0 left-0 right-0 z-49 bg-(--background-primary) rounded-t-card flex flex-col shadow-sheet border-t border-(--divider)"
+                className="lg:hidden fixed bottom-0 left-0 right-0 z-49 pointer-events-auto bg-(--background-primary) rounded-t-card flex flex-col shadow-sheet border-t border-(--divider)"
                 style={{ height: '90lvh', transform: 'translateY(100%)', willChange: 'transform' }}
             >
                 {/* Drag handle */}
