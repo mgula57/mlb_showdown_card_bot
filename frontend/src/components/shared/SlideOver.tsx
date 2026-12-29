@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
 import { FaCaretDown, FaCaretRight } from 'react-icons/fa6';
 import { FloatingActionButton, type FloatingSide } from './FloatingActionButton';
 import { Heading } from './Heading';
+import { useBackgroundPointerLock } from '../../hooks/useBackgroundPointerLock';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { UnderToolbarFill } from './UnderToolbarFill';
 
@@ -32,15 +32,9 @@ type SlideOverProps = {
 export function SlideOver({ isOpen, onClose, title, children, handleContent, dismissSide = 'right', side = 'bottom' }: SlideOverProps) {
     const fromRight = side === 'right';
     // Lock the background while open: overflow lock for scrolling, plus cutting pointer-events to
-    // everything except the panel/backdrop themselves.
+    // the page except the panel/backdrop themselves.
     useBodyScrollLock(isOpen);
-    useEffect(() => {
-        if (!isOpen) return;
-        const body = document.body;
-        const prev = body.style.pointerEvents;
-        body.style.pointerEvents = 'none';
-        return () => { body.style.pointerEvents = prev; };
-    }, [isOpen]);
+    useBackgroundPointerLock(isOpen);
 
     return (
         <>
