@@ -62,7 +62,7 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     draft_order_mode: 'random',
     cpu_fill: true,
     roster_mode: 'draft',
-    pool_source: 'RELEASE',
+    pool_source: 'BOT',
     player_filters: {},
     one_card_per_player: false,
 };

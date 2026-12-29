@@ -100,12 +100,16 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
     );
 }
 
+/** Past this many teams, pennants are too narrow for an abbreviation. */
+const MAX_LABELED_PENNANTS = 14;
+
 /** The rail and a pennant per seat. Before the first draft there are no teams yet, so taken seats
  *  hang plain navy pennants. */
 function PennantRow({ league, myTeamId }: { league: LeagueListItem; myTeamId: string | null }) {
     const { teams, settings, member_count } = league;
     const takenSeats = teams.length > 0 ? 0 : member_count;
     const openSeats = Math.max(0, settings.team_count - teams.length - takenSeats);
+    const isCrowded = settings.team_count > MAX_LABELED_PENNANTS;
     const swayStyle = (index: number) => ({
         '--sway': `${index % 2 === 0 ? PENNANT_SWAY.degrees : -PENNANT_SWAY.degrees}deg`,
         transitionDelay: `${index * PENNANT_SWAY.staggerMs}ms`,
@@ -114,10 +118,10 @@ function PennantRow({ league, myTeamId }: { league: LeagueListItem; myTeamId: st
     return (
         <div aria-hidden className="absolute top-8 bottom-2 inset-x-0">
             <div className="absolute top-0 inset-x-0 h-0.5 bg-(--rule-strong)" />
-            <div className="absolute inset-x-3 top-0.5 bottom-0 flex justify-center gap-1">
+            <div className={`absolute inset-x-3 top-0.5 bottom-0 flex justify-center ${isCrowded ? 'gap-px' : 'gap-1'}`}>
                 {teams.map((team, i) => (
                     <PennantHanger key={team.team_id} style={swayStyle(i)} pulse={team.is_on_the_clock}>
-                        <TeamPennant team={team} drop={pennantDrop(team, teams)} isMine={team.team_id === myTeamId} />
+                        <TeamPennant team={team} drop={pennantDrop(team, teams)} isMine={team.team_id === myTeamId} showsLabel={!isCrowded} />
                     </PennantHanger>
                 ))}
                 {Array.from({ length: takenSeats }, (_, i) => (
@@ -153,7 +157,7 @@ function PennantHanger({ children, style, pulse = false }: { children: ReactNode
 }
 
 /** A team's pennant, trimmed in the white card edge so dark team colors hold up on the dark field. */
-function TeamPennant({ team, drop, isMine }: { team: LeagueListTeam; drop: number; isMine: boolean }) {
+function TeamPennant({ team, drop, isMine, showsLabel }: { team: LeagueListTeam; drop: number; isMine: boolean; showsLabel: boolean }) {
     const primary = team.primary_color || NEUTRAL_TEAM_COLOR;
     return (
         <div className="w-full bg-(--card-edge) p-px" style={{ height: `${drop}%`, clipPath: PENNANT_SHAPE }}>
@@ -162,9 +166,11 @@ function TeamPennant({ team, drop, isMine }: { team: LeagueListTeam; drop: numbe
                 style={{ backgroundColor: primary, color: getContrastTextColor(primary), clipPath: PENNANT_SHAPE }}
             >
                 <span className="h-1 w-full shrink-0" style={{ backgroundColor: team.secondary_color || NEUTRAL_TEAM_COLOR_SECONDARY }} />
-                <span className="font-display-upright uppercase text-[12px] leading-none tracking-wide [writing-mode:vertical-rl]">
-                    {team.abbreviation}
-                </span>
+                {showsLabel && (
+                    <span className="font-display-upright uppercase text-[12px] leading-none tracking-wide [writing-mode:vertical-rl]">
+                        {team.abbreviation}
+                    </span>
+                )}
                 <span className="flex-1 min-h-0" />
                 {team.is_champion ? (
                     <span className="flex items-center justify-center size-3.5 mb-3 rounded-plate bg-(--field-ink) text-(--gold)">

@@ -301,12 +301,13 @@ class _BotPickRun:
     """Makes the bot picks that follow something already saved (a manager's pick, the draft starting, a
     seat handed to the CPU).
 
-    With at least one manager still picking, the bots between two of their turns fit in the request. When
-    every seat left is a CPU's the whole rest of the draft would run, so past that the picks move to
-    a background thread with its own DB connection, which pings the draft rooms once a round.
+    The bots between two managers' turns usually fit in the request. A longer run (a big league, or every
+    seat left being a CPU's) carries on in a background thread with its own DB connection, which pings the draft rooms once a round.
 
     A failure is logged rather than raised, since what came before it is saved. Either way the draft
     rooms restart a run that stops early (`resume_draft`)."""
+
+    MAX_PICKS_IN_REQUEST = 24
 
     def __init__(self, context: _LeagueContext, draft: LeagueDraft) -> None:
         self.league = context.league
@@ -316,13 +317,15 @@ class _BotPickRun:
 
     def start(self) -> bool:
         """Make the picks. Returns whether any were made."""
-        limit = self.round_size * 2  # THE LONGEST GAP BETWEEN ONE MANAGER'S PICKS IN A SNAKE DRAFT
+        # TWO ROUNDS IS THE LONGEST GAP BETWEEN ONE MANAGER'S PICKS IN A SNAKE DRAFT
+        limit = min(self.round_size * 2, self.MAX_PICKS_IN_REQUEST)
         try:
             made = self.draft.run_bot_picks(limit=limit)
+            up_next = self.draft.board().on_the_clock if len(made) == limit else None
         except Exception:
             traceback.print_exc()
             return False
-        if len(made) == limit:
+        if up_next and LeagueDraft.is_cpu_seat(up_next):
             threading.Thread(target=self._finish, name=f"league-draft-{self.league['league_id'][:8]}", daemon=True).start()
         return bool(made)
 

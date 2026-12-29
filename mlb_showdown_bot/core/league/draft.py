@@ -8,6 +8,8 @@ card fits: clients just poll the board and submit a card id.
 
 import random
 from dataclasses import dataclass, field
+from functools import cached_property
+from itertools import islice
 from typing import Callable, ClassVar, Optional
 
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
@@ -128,6 +130,27 @@ class DraftCard:
         """Whether a drafter may put this hitter in a lineup spot: one his card covers, or first
         base, which any hitter may play out of position (fielding -1, or -2 with no position)."""
         return self.can_play(field_position) or (field_position == '1B' and not self.is_pitcher)
+
+
+class PricedPool:
+    """Pool cards sorted cheapest first. Sorting is most of the work of estimating a roster's cost, so a
+    caller making many estimates off one pool builds this once and passes it to each."""
+
+    def __init__(self, cards: list[DraftCard]) -> None:
+        self.cards = cards
+
+    @cached_property
+    def by_points(self) -> list[DraftCard]:
+        return sorted(self.cards, key=lambda c: c.points)
+
+    @cached_property
+    def by_depth_cost(self) -> list[DraftCard]:
+        """With hitters at the bench discount."""
+        return sorted(self.cards, key=self.depth_cost)
+
+    @staticmethod
+    def depth_cost(card: DraftCard) -> float:
+        return card.points if card.is_pitcher else DraftRoster.card_points(card, 'BE')
 
 
 @dataclass
@@ -263,7 +286,7 @@ class DraftRoster:
         self.positions.append(slot)
         self.cards.append(card)
 
-    def cheapest_fill(self, pool: list['DraftCard'], exclude: Optional[DraftCard] = None, competitors: int = 0) -> tuple[float, set[str]]:
+    def cheapest_fill(self, pool: list['DraftCard'] | PricedPool, exclude: Optional[DraftCard] = None, competitors: int = 0) -> tuple[float, set[str]]:
         """Lowest points it would take to fill out the roster from `pool` - every remaining hard
         need (greedy, scarcest lineup spot first) plus the depth picks after them - and what that
         fill uses up (`DraftCard.claim`). A need nothing left in
@@ -274,11 +297,10 @@ class DraftRoster:
         # Each need draws from the pool cheapest first, priced in the spot it fills: a hitter
         # on the bench counts at the bench discount
         by_player = self.settings.one_card_per_player
-        available = [c for c in pool if exclude is None or c.claim(by_player) != exclude.claim(by_player)]
-        full_price = (sorted(available, key=lambda c: c.points), lambda c: c.points)
-        bench_cost = lambda c: c.points if c.is_pitcher else self.card_points(c, 'BE')
-        bench_price = (sorted(available, key=bench_cost), bench_cost)
-        needs: list[tuple[Callable[[DraftCard], bool], tuple[list[DraftCard], Callable[[DraftCard], float]]]] = [
+        priced = pool if isinstance(pool, PricedPool) else PricedPool(pool)
+        full_price = (lambda: priced.by_points, lambda c: c.points)
+        bench_price = (lambda: priced.by_depth_cost, priced.depth_cost)
+        needs: list[tuple[Callable[[DraftCard], bool], tuple[Callable[[], list[DraftCard]], Callable[[DraftCard], float]]]] = [
             ((lambda c, pos=pos: c.can_play(pos)), full_price) for pos in _FIELD_FILL_ORDER + ['DH'] if pos in self.open_field_positions
         ]
         needs += [(lambda c: c.is_starter, full_price)] * len(self.open_rotation_roles)
@@ -289,7 +311,7 @@ class DraftRoster:
         needs += [(lambda c: not c.is_starter, bench_price)] * max(0, self.slack)
 
         used: set[str] = set()
-        taken_by_others: set[str] = set()
+        taken_by_others = {exclude.claim(by_player)} if exclude else set()
 
         def fitting_cards(matches: Callable[[DraftCard], bool], ordered: list[DraftCard]):
             return (c for c in ordered if matches(c) and c.claim(by_player) not in used and c.claim(by_player) not in taken_by_others)
@@ -297,10 +319,10 @@ class DraftRoster:
         cost = 0.0
         previous_need, fitting = None, iter(())
         for need in needs:
-            matches, (ordered, cost_of) = need
+            matches, (ordered_cards, cost_of) = need
             # The next need of the same kind carries on where the last stopped: whatever it passed is still gone
             if need is not previous_need:
-                previous_need, fitting = need, fitting_cards(matches, ordered)
+                previous_need, fitting = need, fitting_cards(matches, ordered_cards())
             for _ in range(competitors):
                 rival_pick = next(fitting, None)
                 if rival_pick is not None:
@@ -347,14 +369,34 @@ class LeagueDraftBot:
         # Lineup spots so few remaining cards can play that every team can't get one
         scarce = {pos for pos in roster.open_field_positions if pos != 'DH' and sum(1 for c in pool if c.can_play(pos)) <= team_count}
         reserve_cache: dict[str, tuple[float, set[str]]] = {}
+        # Where a card goes depends only on its positions, so it's worked out once per kind of card
+        slots: dict[tuple[bool, frozenset[Position]], tuple[Optional[str], bool]] = {}
         scored: list[tuple[float, DraftCard, str]] = []
         for card in pool:
-            slot = roster.slot_for(card)
-            if slot is None or not LeagueDraft.fits_points_cap(roster, card, slot, pool, pts_cap, reserve_cache, competitors=team_count - 1):
-                continue
-            scored.append((self._score(roster, card, slot, scarce), card, slot))
+            kind = (card.is_pitcher, frozenset(card.positions))
+            if kind not in slots:
+                slots[kind] = (roster.slot_for(card), roster.fills_need(card))
+            slot, fills_need = slots[kind]
+            if slot is not None:
+                scored.append((self._score(card, slot, fills_need, scarce), card, slot))
+        scored.sort(key=lambda entry: entry[0], reverse=True)
 
-        if not scored:
+        # Best first, so the cap (the slow check) is only worked out until enough cards fit under it
+        priced_pool = PricedPool(pool)
+        spent, player_ids = roster.points, {card.player_id for card in roster.cards}
+
+        def fits_cap(card: DraftCard, slot: str) -> bool:
+            if pts_cap and slot in reserve_cache and card.player_id not in player_ids:
+                # Clearly over: skip the full check, which adds up the whole roster again
+                reserve, used = reserve_cache[slot]
+                if (card.claim(roster.settings.one_card_per_player) not in used
+                        and spent + roster.card_points(card, slot) + reserve > pts_cap + 0.01):
+                    return False
+            return LeagueDraft.fits_points_cap(roster, card, slot, priced_pool, pts_cap, reserve_cache, competitors=team_count - 1)
+
+        top = list(islice((entry for entry in scored if fits_cap(entry[1], entry[2])), len(self.TOP_CHOICE_WEIGHTS)))
+
+        if not top:
             # Nothing fits (a thin pool, or nothing affordable under the cap): take a card out of
             # position - the best one, or the cheapest when a cap is what's in the way.
             fallbacks = [(card, roster.slot_for(card) or roster.fallback_slot(card)) for card in pool]
@@ -363,14 +405,12 @@ class LeagueDraftBot:
                 return None
             return min(fallbacks, key=lambda entry: entry[0].points) if pts_cap else max(fallbacks, key=lambda entry: entry[0].points)
 
-        scored.sort(key=lambda entry: entry[0], reverse=True)
-        top = scored[:len(self.TOP_CHOICE_WEIGHTS)]
         _, card, slot = self.rng.choices(top, weights=self.TOP_CHOICE_WEIGHTS[:len(top)])[0]
         return card, slot
 
-    def _score(self, roster: DraftRoster, card: DraftCard, slot: str, scarce: set[str]) -> float:
+    def _score(self, card: DraftCard, slot: str, fills_need: bool, scarce: set[str]) -> float:
         score = card.points
-        if not roster.fills_need(card):
+        if not fills_need:
             score *= self.DEPTH_DISCOUNT
         if slot == 'BE':
             score *= self.BENCH_DISCOUNT
@@ -651,7 +691,7 @@ class LeagueDraft:
         return [DraftCard.from_row(row) for row in rows]
 
     @staticmethod
-    def fits_points_cap(roster: DraftRoster, card: DraftCard, slot: str, pool: list[DraftCard], pts_cap: Optional[int],
+    def fits_points_cap(roster: DraftRoster, card: DraftCard, slot: str, pool: list[DraftCard] | PricedPool, pts_cap: Optional[int],
                         reserve_cache: Optional[dict[str, tuple[float, set[str]]]] = None, competitors: int = 0) -> bool:
         """Whether drafting `card` into `slot` still leaves room under `pts_cap` to fill every
         remaining hard need with the cheapest cards left that can fill them.

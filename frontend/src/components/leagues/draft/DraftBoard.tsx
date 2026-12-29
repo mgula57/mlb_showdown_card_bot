@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { FaRobot } from 'react-icons/fa6';
 import { TeamChip } from '../../shared/TeamChip';
 import { CardItemCompactFromCardDatabaseRecord } from '../../cards/CardItemCompact';
@@ -33,6 +34,12 @@ export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, c
     const roundNumbers = Array.from({ length: lastRound - firstRound + 1 }, (_, i) => firstRound + i);
     const gridTemplateColumns = `${sizing.roundColumn} repeat(${view.teams.length}, ${sizing.column})`;
 
+    // Nobody can scroll a TV, so in a league too wide for it the board follows the pick on the clock
+    const liveCellRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (size === 'big') liveCellRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }, [size, draft.next_pick]);
+
     return (
         // A normal board scrolls inside a bounded box so the team row stays pinned while scrolling rounds
         <div className={`overflow-auto rounded-card border border-(--divider) bg-(--background-primary) ${size === 'normal' ? 'max-h-[75vh]' : ''}`}>
@@ -63,6 +70,7 @@ export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, c
                             return (
                                 <div
                                     key={team.member_id}
+                                    ref={isLive ? liveCellRef : undefined}
                                     className={`border-b border-l border-(--divider) ${sizing.cell} ${isLive ? 'bg-(--showdown-blue)/10 ring-2 ring-inset ring-(--showdown-blue)' : pick ? 'bg-(--background-secondary)' : ''}`}
                                 >
                                     {pick ? (

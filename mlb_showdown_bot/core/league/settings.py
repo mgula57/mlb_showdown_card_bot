@@ -45,7 +45,7 @@ class LeaguePlayerFilters(BaseModel):
 class LeagueSettings(BaseModel):
     """Rules a league's commissioner sets before the first draft. Stored as `league.settings`."""
 
-    team_count: int = Field(default=8, ge=2, le=12)
+    team_count: int = Field(default=8, ge=2, le=30)
     roster_size: int = Field(default=20, ge=len(OFFENSE_POSITIONS) + 1, le=40)
     min_bench: int = Field(default=2, ge=0)
     min_bullpen: int = Field(default=5, ge=0)

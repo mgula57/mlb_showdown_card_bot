@@ -30,7 +30,7 @@ def check(label: str, condition: bool, detail: str = "") -> None:
 
 # ----------------------------------------------------------
 print("SCHEDULE")
-for teams, games_per_team in ((2, 10), (4, 20), (5, 30), (7, 162), (8, 162), (12, 162)):
+for teams, games_per_team in ((2, 10), (4, 20), (5, 30), (7, 162), (8, 162), (12, 162), (30, 162)):
     keys = [f"T{i}" for i in range(teams)]
     games = LeagueSchedule(keys, games_per_team).games()
     played, home, by_day = Counter(), Counter(), {}

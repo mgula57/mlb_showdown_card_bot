@@ -486,7 +486,7 @@ check("a pool too small for every seat fails without taking the seats", raises(l
 check("a seat taken mid-start is a conflict", raises(lambda: start(FakeStartDB(build_pool(), is_full=True), solo, cpu_fill=True), DraftConflict))
 
 check("club names and abbreviations are unique and there are enough",
-      len({c.name for c in CpuClubs.ALL}) == len({c.abbreviation for c in CpuClubs.ALL}) == len(CpuClubs.ALL) >= 12)
+      len({c.name for c in CpuClubs.ALL}) == len({c.abbreviation for c in CpuClubs.ALL}) == len(CpuClubs.ALL) >= 30)
 rest = CpuClubs.pick(len(CpuClubs.ALL) - 1, ['harbor city gulls'], Random(1))
 check("a club whose name a manager took isn't handed out", 'Harbor City Gulls' not in [c.name for c in rest])
 
