@@ -26,6 +26,9 @@ export type TrackedEvents = {
     open_in_builder: { set?: string; is_wotc?: boolean };
     builder_client_error: { message: string; status?: number; generation_source?: string };
     release_zip_download: { card_count: number };
+    recap_view: { audience: 'full' | 'short' | 'no_cards' | 'signed_out'; from_home: boolean };
+    recap_complete: Record<string, never>;
+    recap_share: { method: 'share' | 'copy' | 'download' };
 };
 
 type QueuedEvent = { event: keyof TrackedEvents; route: string; properties?: Record<string, Scalar> };
