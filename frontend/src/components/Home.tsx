@@ -46,6 +46,7 @@ import { fetchTotalCardCount, fetchTrendingPlayers, fetchPopularCards, fetchSpot
 import type { PopularCardRecord, TrendingCardRecord, SpotlightCardRecord, CardOfTheDayRecord } from '../api/card_db/cardDatabase';
 import { fetchUserGallery, type GalleryImageRecord } from '../api/gallery';
 
+import { HomeRecapPromo } from './recap/HomeRecapPromo';
 import { Heading } from './shared/Heading';
 import { CAPS_LABEL_CLASS } from './shared/fieldStyles';
 import { GameStatePlate } from './games/GameStatePlate';
@@ -552,6 +553,9 @@ export default function Home() {
 
             {/* The update's one-time What's New modal */}
             <HomeWhatsNewModal />
+
+            {/* Temporary: the yearly recap, while it's running */}
+            <HomeRecapPromo />
 
             {/* Hero Section */}
             <div className="max-w-7xl mx-auto py-2 grid lg:grid-cols-2 gap-6 lg:gap-8 items-center">

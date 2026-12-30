@@ -34,6 +34,10 @@ class ClientEventSchema:
         'builder_client_error': frozenset({'message', 'status', 'generation_source'}),
         # A Release Builder edition downloaded as a zip of card images
         'release_zip_download': frozenset({'card_count'}),
+        # Yearly recap: opened (and by whom), reached the last slide, shared, copied or downloaded the graphic
+        'recap_view': frozenset({'audience', 'from_home'}),
+        'recap_complete': frozenset(),
+        'recap_share': frozenset({'method'}),
     }
     MAX_EVENTS: ClassVar[int] = 25
     MAX_STRING_LENGTH: ClassVar[int] = 300

@@ -361,6 +361,7 @@ export function BrowseTeams({ onOpenTeam, horizontalPadding, currentUserId, myTe
                         <BrowseSection meta={SECTION_META.community} horizontalPadding={px}>
                             <CommunityTeams
                                 onOpen={onOpenTeam}
+                                onOpenCollection={slug => navigate(`/teams/collections/${slug}`)}
                                 horizontalPadding={px}
                                 hideSearch
                                 externalQuery={type === 'community' ? q : ''}

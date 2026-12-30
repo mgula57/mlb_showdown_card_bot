@@ -31,7 +31,7 @@
  */
 
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import AppLayout from "./components/AppLayout";
 import CustomCardBuilder from "./components/customs/CustomCardBuilder";
 import { SiteSettingsProvider } from "./components/shared/SiteSettingsContext";
@@ -46,6 +46,11 @@ import TeamBuilder from "./components/team_builder/TeamBuilder";
 import SeasonSimulator from "./components/simulate/SeasonSimulator";
 import AdminPage from "./components/admin/AdminPage";
 import { track } from "./analytics/track";
+import { RecapSkeleton } from "./components/recap/RecapSkeleton";
+import { LoadErrorBoundary } from "./components/shared/LoadErrorBoundary";
+
+// Temporary yearly recap, loaded only when visited (see RECAP_UNTIL in components/recap/recapContent.ts)
+const RecapPage = lazy(() => import("./components/recap/RecapPage"));
 
 // MLB seasons selectable on the Seasons page: newest first, then prior years. An upcoming season
 // (2027 here) is listed once the prior World Series is over; the page opens on the newest season
@@ -221,6 +226,17 @@ const AppContent = () => {
             {mountedRoutes.has('/simulate') && (
                 <div className={isActive('/simulate') ? 'block' : 'hidden'}>
                     <SeasonSimulator />
+                </div>
+            )}
+
+            {/* Yearly recap - Mount when first visited (not in nav) */}
+            {mountedRoutes.has('/recap') && (
+                <div className={isActive('/recap') ? 'block' : 'hidden'}>
+                    <LoadErrorBoundary message="Couldn't load the recap. Try again.">
+                        <Suspense fallback={<RecapSkeleton />}>
+                            <RecapPage isActive={isActive('/recap')} />
+                        </Suspense>
+                    </LoadErrorBoundary>
                 </div>
             )}
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { fetchPublicTeams, type TeamSummary } from '../../api/userTeams';
 import { TeamPreviewCard } from './TeamPreviewCard';
 import { TeamShelf, TeamShelfSkeleton } from './TeamShelf';
+import { FeaturedCollections } from './FeaturedCollections';
 import CustomSelect, { type SelectOption } from '../shared/CustomSelect';
 import { TeamSearchInput } from './TeamSearchInput';
 import { matchesTeamQuery } from './teamSearch';
@@ -35,6 +36,8 @@ function sortTeams(list: TeamSummary[], sortBy: SortKey): TeamSummary[] {
 
 type CommunityTeamsProps = {
     onOpen: (team: TeamSummary) => void;
+    /** Opens a tagged section's "See all" page. */
+    onOpenCollection?: (slug: string) => void;
     /** Horizontal page padding — applied to headers/search, while shelves bleed to the screen edge. */
     horizontalPadding?: string;
     /** When embedded in the Browse tab, the parent owns the search box — hide the local one. */
@@ -47,7 +50,7 @@ type CommunityTeamsProps = {
 
 /** Browse everyone's public teams music-app style: shelves of preview tiles, with search-as-a-mode.
  *  The viewer's own public teams are included here (tagged "Your team" on the tile), not hidden. */
-export function CommunityTeams({ onOpen, horizontalPadding, hideSearch = false, externalQuery, showdownSet }: CommunityTeamsProps) {
+export function CommunityTeams({ onOpen, onOpenCollection, horizontalPadding, hideSearch = false, externalQuery, showdownSet }: CommunityTeamsProps) {
     const [internalQuery, setInternalQuery] = useState('');
     const query = hideSearch ? (externalQuery ?? '') : internalQuery;
     const setQuery = setInternalQuery;
@@ -114,6 +117,17 @@ export function CommunityTeams({ onOpen, horizontalPadding, hideSearch = false, 
                 <div className={px}>
                     <InlineError size="md">{error}</InlineError>
                 </div>
+            )}
+
+            {/* Admin-made sections of tagged teams, above the standing shelves */}
+            {!query.trim() && (
+                <FeaturedCollections
+                    placement="community"
+                    onOpen={onOpen}
+                    onOpenCollection={onOpenCollection}
+                    horizontalPadding={horizontalPadding}
+                    showdownSet={showdownSet}
+                />
             )}
 
             {/* Initial payload still loading — skeleton shelves regardless of search mode */}
