@@ -8,7 +8,7 @@ _Released 2026-12-29 · [GitHub release](https://github.com/mgula57/mlb_showdown
 This release focuses on the 2026 Showdown Recap, a first fictional player, and Team Builder improvements.
 
 ### 2026 Showdown Recap
-Look back at your year on Showdown Bot, one slide at a time. Find it on the home page from December 31 through January 7.
+Look back at your year on Showdown Bot, one slide at a time. Find it on the home page through January 7.
 - See your top player, favorite set, top clubs and decades, and your highest-point card
 - Find out which of 8 builder types you are, like `Superfan`, `Time Traveler`, or `Perfectionist`
 - Relive your year as a GM: teams built, seasons simulated, and your best season

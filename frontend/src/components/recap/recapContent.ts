@@ -5,7 +5,7 @@ export const RECAP_YEAR = 2026;
 export const RECAP_TITLE = `${RECAP_YEAR} Showdown Recap`;
 
 /** Home links to the recap from this moment. Build the prod recap before then (`build_yearly_recap`). */
-const RECAP_PROMO_FROM = new Date('2026-12-31T00:00:00');
+const RECAP_PROMO_FROM = new Date('2026-12-29T00:00:00');
 
 /** The page and its Home promo close at this moment, so January 7 is the last full day. After that, delete `components/recap/`, `api/recap.ts`, `public/images/recap/`,
  *  the route in App.tsx and the promo in Home.tsx. */
