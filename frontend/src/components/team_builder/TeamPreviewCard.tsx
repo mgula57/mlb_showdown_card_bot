@@ -34,6 +34,8 @@ export type TeamPreviewData = {
     top_players?: CardDatabaseRecord[];
     /** Small ribbon in the top-left, e.g. a year or "ALL-STAR". */
     badge?: string;
+    /** Admin-applied tags. The first takes the ribbon spot when there's no `badge`. */
+    tags?: string[];
     /** Small line under the name (e.g. set name, roster count) shown when there are no points. */
     subtitle?: string | null;
     /** Uploaded team logo image, shown next to the abbreviation. Historical/ASG tiles have none. */
@@ -75,6 +77,9 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
         team.top_players?.[2] ?? null,
     ];
     const hasCards = slots.some(Boolean);
+
+    const tags = team.tags ?? [];
+    const ribbon = team.badge || (tags.length > 1 ? `${tags[0]} +${tags.length - 1}` : tags[0]);
 
     const allowedSets = team.allowed_sets ?? [];
     const showSetGrid = allowedSets.length > 0;
@@ -124,7 +129,11 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
             {/* design-ok-end */}
 
             <div className="absolute top-1.5 left-1.5 z-20 flex flex-col items-start gap-0.5 max-w-32">
-                {team.badge && <Plate variant="onField" size="sm">{team.badge}</Plate>}
+                {ribbon && (
+                    <Plate variant="onField" size="sm" className="max-w-full" title={team.badge ? undefined : tags.join(', ')}>
+                        <span className="truncate">{ribbon}</span>
+                    </Plate>
+                )}
             </div>
             <div className="absolute top-1.5 right-1.5 z-20 flex flex-col items-end gap-0.5">
                 {team.is_drafting && (
@@ -144,7 +153,7 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
 
             {/* Content */}
             <div className="relative z-10 flex flex-col h-full p-2 gap-1">
-                <div className={`flex-1 flex flex-col justify-start min-h-0 ${team.badge || team.is_drafting ? 'pt-6' : 'pt-1'}`}>
+                <div className={`flex-1 flex flex-col justify-start min-h-0 ${ribbon || team.is_drafting ? 'pt-6' : 'pt-1'}`}>
 
                     {/* Team logo and abbreviation */}
                     <div className="flex items-end gap-1.5 min-w-0">

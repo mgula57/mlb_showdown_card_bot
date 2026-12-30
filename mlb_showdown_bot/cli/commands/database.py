@@ -781,6 +781,20 @@ def rollup_admin_metrics(
         AdminRollup(db).refresh(from_day=from_day, to_day=to_day)
     print("✅ Admin metrics rolled up.")
 
+@app.command("build_yearly_recap")
+def build_yearly_recap(
+    year: int = typer.Option(..., "--year", "-y", help="Calendar year (UTC) to summarize"),
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+):
+    """Build the yearly recap (internal.recap_user / recap_community) from the custom card logs. Safe to re-run."""
+    from ...core.database.postgres_db import PostgresDB
+    from ...core.database.recap import YearlyRecap
+
+    print(f"Building the {year} recap ({env})...")
+    with PostgresDB(is_archive=env.lower() == "prod") as db:
+        community = YearlyRecap(db, year).build()
+    print(f"✅ {year} recap built: {community['builders']:,} users, {community['builds']:,} builds through {community['through']}.")
+
 @app.command("build_user_settings_table")
 def build_user_settings_table(
     env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in")

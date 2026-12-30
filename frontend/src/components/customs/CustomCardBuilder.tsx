@@ -39,6 +39,7 @@ import { useSiteSettings, showdownSets } from '../shared/SiteSettingsContext';
 import { hasTeamColorChartSet, hasVariableSpeedSet } from '../../functions/showdownSets';
 import { setSelectOption } from '../shared/SetBadge';
 import { InfoTooltip } from '../shared/InfoTooltip';
+import { ERA_OPTIONS } from './eraOptions';
 import { WhatsNewBanner } from '../shared/WhatsNewBanner';
 
 // Popovers
@@ -418,19 +419,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         { 'value': 'UPLOAD', 'label': 'Upload', 'symbol': '📤' },
     ].filter(option => !isTwoWayBuild || TWO_WAY_IMAGE_SOURCES.has(option.value))
 
-    const eraOptions: SelectOption[] = [
-        { "value": "DYNAMIC", "label": "Dynamic" },
-        { "value": "PRE 1900 ERA", "label": "Pre-1900 (1800-1899)" },
-        { "value": "DEAD BALL ERA", "label": "Dead Ball (1900-1919)" },
-        { "value": "LIVE BALL ERA", "label": "Live Ball (1920-1941)" },
-        { "value": "INTEGRATION ERA", "label": "Integration (1942-1960)" },
-        { "value": "EXPANSION ERA", "label": "Expansion (1961-1976)" },
-        { "value": "FREE AGENCY ERA", "label": "Free Agency (1977-1993)" },
-        { "value": "STEROID ERA", "label": "Steroid (1994-2009)" },
-        { "value": "POST STEROID ERA", "label": "Post-Steroid (2010-2014)" },
-        { "value": "STATCAST ERA", "label": "Statcast (2015-2022)" },
-        { "value": "PITCH CLOCK ERA", "label": "Pitch Clock (2023+)" },
-    ]
+    const eraOptions: SelectOption[] = [{ value: 'DYNAMIC', label: 'Dynamic' }, ...ERA_OPTIONS];
 
     // ----------------------------------
     // MARK: - Sections

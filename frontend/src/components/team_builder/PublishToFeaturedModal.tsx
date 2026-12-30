@@ -36,7 +36,9 @@ export function PublishToFeaturedModal({ token, team, onClose, onPublished }: Pu
 
     useEffect(() => {
         fetchAdminCollections(token)
-            .then(list => {
+            .then(all => {
+                // Tagged collections are Community sections: they fill themselves, so nothing is published into them.
+                const list = all.filter(c => !c.tag);
                 setCollections(list);
                 setCollectionSlug(list[0]?.slug ?? NEW);
             })
@@ -68,11 +70,14 @@ export function PublishToFeaturedModal({ token, team, onClose, onPublished }: Pu
             if (creatingNew) {
                 const cleanSlug = newSlug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
                 if (!cleanSlug || !newTitle.trim()) throw new Error('New collection needs a slug and title.');
-                await upsertAdminCollection(token, {
+                const created = await upsertAdminCollection(token, {
                     slug: cleanSlug, title: newTitle.trim(), cover_emoji: newEmoji.trim() || undefined,
-                    description: collectionDescription.trim() || undefined,
+                    description: collectionDescription.trim() || undefined, create_only: true,
                 });
-                slug = cleanSlug;
+                slug = created.slug;
+                // It exists now, so if publishing fails, a retry should publish into it, not create it again
+                setCollections(previous => [...(previous ?? []), created]);
+                setCollectionSlug(slug);
             } else if (selectedCollection && collectionDescription.trim() !== (selectedCollection.description ?? '')) {
                 await upsertAdminCollection(token, {
                     slug: selectedCollection.slug, title: selectedCollection.title,
