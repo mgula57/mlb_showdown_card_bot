@@ -26,7 +26,7 @@ export function HomeRecapPromo() {
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <Heading level="section">{RECAP_TITLE}</Heading>
                     <p className="text-sm text-(--text-secondary)">
-                        {user ? 'Your top player, your set and your best card, ready to share.' : 'See what the community built this year, or sign in for your own.'}
+                        {user ? 'Your top player, set and cards, ready to share.' : 'See what the community built this year, or sign in for your own.'}
                     </p>
                 </div>
             </div>
