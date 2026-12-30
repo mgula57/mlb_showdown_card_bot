@@ -2,6 +2,38 @@
 
 What's new in each Showdown Bot release, newest first.
 
+## 4.5.5 Release — 2026 Showdown Recap
+_Released 2026-12-29 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.5)_
+
+This release focuses on the 2026 Showdown Recap, a first fictional player, and Team Builder improvements.
+
+### 2026 Showdown Recap
+Look back at your year on Showdown Bot, one slide at a time. Find it on the home page from December 31 through January 7.
+- See your top player, favorite set, top clubs and decades, and your highest-point card
+- Find out which of 8 builder types you are, like `Superfan`, `Time Traveler`, or `Perfectionist`
+- Relive your year as a GM: teams built, seasons simulated, and your best season
+- See what the whole community built, including the top players, sets, clubs, and eras
+- Share your recap as an image, with your choice of featured card
+- Your own recap covers cards built while signed in; everyone can see the community recap
+
+### Fictional Players
+- Pablo Sanchez from Backyard Baseball has arrived! Search for him in the Custom Card Builder and build his card in any set
+- Build him as a `Hitter`, `Pitcher`, or `Two-Way` card
+
+### Team Builder
+- `Browse` can now feature sections of community teams built around a shared theme, like "30 for 30"
+- Teams in a themed section show its tag, and tapping the tag on a team's page opens the rest of the section
+- Drafting an infield or outfield spot now includes cards listed as `IF` or `OF`
+- Challenge rules are clearer, like "No lefties" instead of "R/S bats"
+
+### Bug Fixes
+- Fixed filter menus closing without selecting anything when opened inside a slide-out panel
+- Fixed headlines showing in the wrong font in Firefox
+- Season simulations from the 1920s through 1940s no longer mix Negro Leagues games into the AL/NL schedule
+- Fixed challenges limited to Negro Leagues players not recognizing eligible cards on your roster
+
+---
+
 ## 4.5.3 Release — Card Overrides
 _Released 2026-12-03 · [GitHub release](https://github.com/mgula57/mlb_showdown_card_bot/releases/tag/v4.5.3)_
 
