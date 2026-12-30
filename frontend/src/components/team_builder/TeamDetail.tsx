@@ -1623,6 +1623,24 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             </button>
                         )}
                         <Eyebrow className="truncate">{headerEyebrow}</Eyebrow>
+                        {!!team.tags?.length && (
+                            <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto scrollbar-hide">
+                                {team.tags.map(tag => {
+                                    const section = team.tag_sections?.find(s => s.tag === tag);
+                                    return section ? (
+                                        <button
+                                            key={tag}
+                                            type="button"
+                                            onClick={() => navigate(`/teams/collections/${section.slug}`)}
+                                            title={`See all ${section.title} teams`}
+                                            className="flex shrink-0 hover:brightness-110 cursor-pointer"
+                                        >
+                                            <Plate size="sm">{tag}</Plate>
+                                        </button>
+                                    ) : <Plate key={tag} size="sm">{tag}</Plate>;
+                                })}
+                            </div>
+                        )}
                         {!readOnly && (
                             <div className="ml-auto flex items-center gap-2 text-[12px] font-semibold shrink-0">
                                 {saveStatus === 'saving' && (

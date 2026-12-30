@@ -12,7 +12,7 @@ import { choiceClass } from '../shared/choiceStyles';
 export const FOIL_TAG = 'FOIL';
 /** Always offered in the editor, even before any card in the edition uses them. */
 const DEFAULT_TAG_SUGGESTIONS = [FOIL_TAG];
-/** Mirrors the backend's `_RELEASE_CARD_TAG_MAX_LENGTH`. */
+/** Mirrors the backend's `_TAG_MAX_LENGTH`. */
 const TAG_MAX_LENGTH = 24;
 
 /** Tags are stored uppercase and trimmed so "foil" and "FOIL " are the same tag. */

@@ -674,6 +674,7 @@ def collections(
     emoji: Optional[str] = typer.Option(None, "--emoji", help="Cover emoji (set)"),
     sort_index: Optional[int] = typer.Option(None, "--sort-index", help="Ordering (set)"),
     hidden: bool = typer.Option(False, "--hidden", help="Mark not visible (set)"),
+    tag: Optional[str] = typer.Option(None, "--tag", help="Make it a Community section of teams with this tag (set)"),
     env: str = typer.Option("dev", "--env", "-e", help="Database environment: dev | prod"),
 ):
     """Manage the curated team collections."""
@@ -681,10 +682,10 @@ def collections(
     try:
         if action == "list":
             rows = db.get_team_collections(include_hidden=True)
-            table = PrettyTable(["slug", "title", "sort", "visible", "teams"])
+            table = PrettyTable(["slug", "title", "tag", "sort", "visible", "teams"])
             table.align = "l"
             for r in rows:
-                table.add_row([r["slug"], r["title"][:40], r["sort_index"],
+                table.add_row([r["slug"], r["title"][:40], r["tag"] or "", r["sort_index"],
                                "yes" if r["is_visible"] else "no", r["team_count"]])
             typer.echo(table)
         elif action == "set":
@@ -693,7 +694,7 @@ def collections(
                 raise typer.Exit(1)
             row = db.upsert_team_collection(
                 slug.lower(), title=title, description=description, cover_emoji=emoji,
-                sort_index=sort_index, is_visible=not hidden,
+                sort_index=sort_index, is_visible=not hidden, tag=tag,
             )
             typer.echo(f"Upserted collection '{row['slug']}'.")
         elif action == "delete":
@@ -706,6 +707,40 @@ def collections(
         else:
             typer.echo(f"Unknown action '{action}'. Use list | set | delete.", err=True)
             raise typer.Exit(1)
+    finally:
+        db.close_connection()
+
+
+@app.command("tag")
+def tag_teams(
+    tag: str = typer.Argument(..., help="Tag to apply, e.g. '30 for 30' (stored uppercase, max 24 characters)"),
+    prefix: Optional[list[str]] = typer.Option(None, "--prefix", "-p", help="Match names starting with this, ignoring case, spaces and punctuation (repeatable)"),
+    team_id: Optional[list[str]] = typer.Option(None, "--team-id", help="Match one team id (repeatable)"),
+    exclude: Optional[list[str]] = typer.Option(None, "--exclude", "-x", help="Skip names containing this (repeatable)"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the tag from the matches instead of adding it"),
+    apply: bool = typer.Option(False, "--apply", help="Write the change (without it, only previews)"),
+    env: str = typer.Option("dev", "--env", "-e", help="Database environment: dev | prod"),
+):
+    """Tag users' teams. With no --prefix or --team-id, matches the teams already carrying the tag."""
+    db = PostgresDB(is_archive=env.lower() == "prod")
+    typer.echo(f"Using --env {env} ({db.env_var_name})")
+    try:
+        matches = db.find_teams_for_tagging(
+            prefixes=prefix, team_ids=team_id, exclude=exclude,
+            tag=None if prefix or team_id else tag,
+        )
+        table = PrettyTable(["team_id", "name", "owner", "listed", "tags"])
+        table.align = "l"
+        for t in matches:
+            listed = t["is_public"] and not t["is_archived"] and t["creation_source"] != "challenge"
+            table.add_row([t["team_id"], t["name"], t["creator_username"] or "", "yes" if listed else "no", ", ".join(t["tags"])])
+        typer.echo(table)
+        typer.echo(f"{len(matches)} team(s) matched.")
+        if not apply:
+            typer.echo("Preview only. Add --apply to write.")
+            return
+        changed = db.set_team_tag([t["team_id"] for t in matches], tag, remove=remove)
+        typer.echo(f"{'Untagged' if remove else 'Tagged'} {changed} team(s).")
     finally:
         db.close_connection()
 

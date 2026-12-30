@@ -36,7 +36,9 @@ export function PublishToFeaturedModal({ token, team, onClose, onPublished }: Pu
 
     useEffect(() => {
         fetchAdminCollections(token)
-            .then(list => {
+            .then(all => {
+                // Tagged collections are Community sections: they fill themselves, so nothing is published into them.
+                const list = all.filter(c => !c.tag);
                 setCollections(list);
                 setCollectionSlug(list[0]?.slug ?? NEW);
             })

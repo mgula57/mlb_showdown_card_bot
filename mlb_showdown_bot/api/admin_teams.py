@@ -33,7 +33,7 @@ def list_collections():
 @require_admin
 def upsert_collection():
     """Create or update a collection. Body: {slug, title, description?, cover_emoji?,
-    sort_index?, is_visible?}."""
+    sort_index?, is_visible?, tag?}. A `tag` makes it a Community section of teams with that tag."""
     try:
         payload = request.get_json(silent=True) or {}
         slug = (payload.get('slug') or '').strip().lower()
@@ -49,6 +49,7 @@ def upsert_collection():
                 cover_emoji=payload.get('cover_emoji'),
                 sort_index=payload.get('sort_index'),
                 is_visible=payload.get('is_visible'),
+                tag=payload.get('tag'),
             )
         _bust_collections_cache()
         return jsonify(collection), 200
@@ -155,7 +156,7 @@ def publish_team():
             # than spawning a duplicate.
             existing_id = db.find_published_team_id(source_team_id)
             if collection_slug and not any(
-                c['slug'] == collection_slug for c in db.get_team_collections(include_hidden=True)
+                c['slug'] == collection_slug and not c['tag'] for c in db.get_team_collections(include_hidden=True)
             ):
                 return jsonify({'error': f"Unknown collection '{collection_slug}'"}), 400
 

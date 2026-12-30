@@ -104,6 +104,10 @@ export type Team = {
     credit?: string | null;
     collection_sort_index?: number | null;
     strategy_deck?: Record<string, number> | null;
+    /** Admin-applied tags, uppercase (e.g. "30 FOR 30"). Read-only here. */
+    tags?: string[];
+    /** The visible Community section for each tag that has one. Single-team fetches only. */
+    tag_sections?: { tag: string; slug: string; title: string }[];
     player_filters: Record<string, unknown> | null;
     roster: TeamRosterSlot[];
     lineups: Lineup[];
@@ -150,6 +154,7 @@ export type TeamSummary = {
     fork_count: number;
     liked_by_me: boolean;
     collection_slug?: string | null;
+    tags?: string[];
     subtitle?: string | null;
     credit?: string | null;
     collection_sort_index?: number | null;
@@ -174,6 +179,8 @@ export type TeamCollection = {
     cover_emoji: string | null;
     sort_index: number;
     is_visible: boolean;
+    /** Set on a Community section: it lists users' public teams carrying this tag, rather than published ones. */
+    tag: string | null;
     team_count: number;
     /** Present on the public /teams/collections payload, absent on the admin list. */
     teams?: TeamSummary[];
@@ -288,11 +295,17 @@ export async function fetchPublicTeams(
     return res.json();
 }
 
-/** Public: visible curated collections, each with its published teams. */
-export async function fetchTeamCollections(): Promise<TeamCollection[]> {
-    const res = await fetch(`${API_BASE}/teams/collections`);
-    if (!res.ok) throw new Error(`Failed to fetch collections: ${res.status}`);
-    return res.json();
+let collectionsRequest: Promise<TeamCollection[]> | null = null;
+
+/** Public: visible collections, each with its teams. Simultaneous callers (the Featured and
+ *  Community bands) share one request. */
+export function fetchTeamCollections(): Promise<TeamCollection[]> {
+    collectionsRequest ??= (async () => {
+        const res = await fetch(`${API_BASE}/teams/collections`);
+        if (!res.ok) throw new Error(`Failed to fetch collections: ${res.status}`);
+        return res.json();
+    })().finally(() => { collectionsRequest = null; });
+    return collectionsRequest;
 }
 
 // ---------------------------------------------------------------------------

@@ -558,7 +558,8 @@ _COLLECTIONS_TTL = timedelta(minutes=5)
 
 @user_teams_bp.route('/teams/collections', methods=['GET'])
 def get_team_collections():
-    """Visible curated collections, each with its published teams as lightweight summaries."""
+    """Visible collections, each with its teams as lightweight summaries: published teams for a
+    Featured collection, finished user teams carrying the tag for a Community section (`tag` set)."""
     try:
         cached = _collections_cache.get('all')
         if cached and datetime.now(timezone.utc) - cached[1] < _COLLECTIONS_TTL:
@@ -566,7 +567,11 @@ def get_team_collections():
         with PostgresDB() as db:
             collections = db.get_team_collections(include_hidden=False)
             for c in collections:
-                c['teams'] = db.get_public_teams(source='official', collection=c['slug'], limit=100)
+                if c['tag']:
+                    tagged = db.get_public_teams(source='user', tag=c['tag'], limit=100)
+                    c['teams'] = [t for t in tagged if not t['is_drafting']]
+                else:
+                    c['teams'] = db.get_public_teams(source='official', collection=c['slug'], limit=100)
         _collections_cache['all'] = (collections, datetime.now(timezone.utc))
         return jsonify(collections), 200
     except Exception as exc:
