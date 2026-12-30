@@ -6738,6 +6738,32 @@ class PostgresDB:
             rows = [dict(r) for r in cur.fetchall()]
         return self._serialize_team_summaries(rows, user_id=user_id)
 
+    # Challenge-created teams are public by default (so their sim results show on the
+    # Community feed), but they're purpose-built for one challenge attempt, not something
+    # to browse or fork - so they're never listed.
+    _LISTED_TEAM_SQL = "t.is_public = TRUE AND t.is_archived = FALSE AND t.creation_source IS DISTINCT FROM 'challenge'"
+
+    # `_compute_is_drafting` as a HAVING clause for `_TEAM_SUMMARY_SELECT`; keep the two in step.
+    _FINISHED_TEAM_SQL = """(
+                t.source IN ('mlb', 'official')
+                OR (
+                    COUNT(*) FILTER (WHERE r.roster_position IN ('C','1B','2B','3B','SS','LF','CF','RF','DH')) >= 9
+                    AND COUNT(*) FILTER (WHERE r.roster_position ~ '^SP[0-9]') >= COALESCE(t.num_starters, 0)
+                    AND COUNT(*) FILTER (WHERE r.roster_position = 'BE') >= COALESCE(t.min_bench, 0)
+                    AND COUNT(*) FILTER (WHERE r.roster_position IN ('RP','CL')) >= COALESCE(t.min_bullpen, 0)
+                    AND COUNT(r.card_id) >= COALESCE(t.roster_size, 0)
+                )
+            )"""
+
+    def get_listed_team_ids(self, team_ids: list[str]) -> set[str]:
+        """Which of these teams are still publicly listed."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                f"SELECT t.team_id::text FROM internal.user_teams t WHERE t.team_id = ANY(%s::uuid[]) AND {self._LISTED_TEAM_SQL}",
+                (team_ids,),
+            )
+            return {row[0] for row in cur.fetchall()}
+
     def get_public_teams(
         self,
         source: str | None = None,
@@ -6747,20 +6773,18 @@ class PostgresDB:
         collection: str | None = None,
         user_id: str | None = None,
         tag: str | None = None,
+        finished_only: bool = False,
     ) -> list[dict]:
         """Return public teams, optionally filtered by source and a name search.
 
         `source` accepts a single value ('official', 'asg', 'user') or a comma-separated list
         ('official,user') for the unified Browse view. `collection` narrows to one curated
         collection's teams (implies the official source). `tag` narrows to teams carrying it,
-        newest first.
+        newest first. `finished_only` leaves out teams still being drafted, before `limit` applies.
         """
         if not self.connection:
             return []
-        # Challenge-created teams are public by default (so their sim results show on the
-        # Community feed), but they're purpose-built for one challenge attempt, not something
-        # to browse or fork - so they're excluded from this listing regardless of source filter.
-        conditions = ["t.is_public = TRUE", "t.is_archived = FALSE", "t.creation_source IS DISTINCT FROM 'challenge'"]
+        conditions = [self._LISTED_TEAM_SQL]
         params: list = []
         sources = [s.strip() for s in source.split(',')] if source else []
         sources = [s for s in sources if s]
@@ -6782,6 +6806,7 @@ class PostgresDB:
         query = self._TEAM_SUMMARY_SELECT + f"""
             WHERE {where}
             GROUP BY t.team_id, tp.refs, p.username
+            {f"HAVING {self._FINISHED_TEAM_SQL}" if finished_only else ""}
             ORDER BY {order}
             LIMIT %s OFFSET %s
         """
@@ -7250,7 +7275,8 @@ class PostgresDB:
 
     @staticmethod
     def _compute_is_drafting(row: dict) -> bool:
-        """Mirror the frontend isTeamDrafting thresholds using roster position counts."""
+        """Mirror the frontend isTeamDrafting thresholds using roster position counts.
+        `_FINISHED_TEAM_SQL` is the same rule in SQL."""
         # Synthesized (mlb) and admin-curated (official) rosters are presented as finished
         # regardless of shape — they're never drafted in the builder.
         if row.get('source') in ('mlb', 'official'):

@@ -324,7 +324,10 @@ export async function fetchAdminCollections(token: string): Promise<TeamCollecti
 
 export async function upsertAdminCollection(
     token: string,
-    collection: Pick<TeamCollection, 'slug' | 'title'> & Partial<Pick<TeamCollection, 'description' | 'cover_emoji' | 'sort_index' | 'is_visible'>>,
+    collection: Pick<TeamCollection, 'slug' | 'title'> & Partial<Pick<TeamCollection, 'description' | 'cover_emoji' | 'sort_index' | 'is_visible'>> & {
+        /** Fail if the slug is taken, instead of updating that collection */
+        create_only?: boolean;
+    },
 ): Promise<TeamCollection> {
     const res = await fetch(`${API_BASE}/admin/collections`, {
         method: 'POST', headers: adminHeaders(token), body: JSON.stringify(collection),

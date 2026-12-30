@@ -47,6 +47,7 @@ import SeasonSimulator from "./components/simulate/SeasonSimulator";
 import AdminPage from "./components/admin/AdminPage";
 import { track } from "./analytics/track";
 import { RecapSkeleton } from "./components/recap/RecapSkeleton";
+import { LoadErrorBoundary } from "./components/shared/LoadErrorBoundary";
 
 // Temporary yearly recap, loaded only when visited (see RECAP_UNTIL in components/recap/recapContent.ts)
 const RecapPage = lazy(() => import("./components/recap/RecapPage"));
@@ -231,9 +232,11 @@ const AppContent = () => {
             {/* Yearly recap - Mount when first visited (not in nav) */}
             {mountedRoutes.has('/recap') && (
                 <div className={isActive('/recap') ? 'block' : 'hidden'}>
-                    <Suspense fallback={<RecapSkeleton />}>
-                        <RecapPage isActive={isActive('/recap')} />
-                    </Suspense>
+                    <LoadErrorBoundary message="Couldn't load the recap. Try again.">
+                        <Suspense fallback={<RecapSkeleton />}>
+                            <RecapPage isActive={isActive('/recap')} />
+                        </Suspense>
+                    </LoadErrorBoundary>
                 </div>
             )}
 

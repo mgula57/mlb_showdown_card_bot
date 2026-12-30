@@ -33,7 +33,8 @@ def list_collections():
 @require_admin
 def upsert_collection():
     """Create or update a collection. Body: {slug, title, description?, cover_emoji?,
-    sort_index?, is_visible?, tag?}. A `tag` makes it a Community section of teams with that tag."""
+    sort_index?, is_visible?, tag?, create_only?}. A `tag` makes it a Community section of teams with that tag.
+    `create_only` refuses a slug that's already taken instead of updating that collection."""
     try:
         payload = request.get_json(silent=True) or {}
         slug = (payload.get('slug') or '').strip().lower()
@@ -42,6 +43,10 @@ def upsert_collection():
         if not slug.replace('-', '').replace('_', '').isalnum():
             return jsonify({'error': 'slug must be alphanumeric with dashes/underscores'}), 400
         with PostgresDB() as db:
+            if payload.get('create_only') and any(
+                c['slug'] == slug for c in db.get_team_collections(include_hidden=True)
+            ):
+                return jsonify({'error': f"The slug '{slug}' is already taken. Choose another."}), 409
             collection = db.upsert_team_collection(
                 slug,
                 title=payload.get('title'),

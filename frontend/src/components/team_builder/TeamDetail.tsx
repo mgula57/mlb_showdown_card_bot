@@ -577,12 +577,13 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     // Flush before navigating away, so a change made in the last 1.5s isn't lost — and, for a
     // just-created team, so the abandon-cleanup on the parent sees the real roster rather than
     // deleting a team that does have picks.
-    async function handleBack() {
+    async function saveThenLeave(leave: () => void) {
         try {
             await flushPendingSave();
         } catch { /* leaving anyway */ }
-        onBack?.();
+        leave();
     }
+    const handleBack = () => saveThenLeave(() => onBack?.());
 
 
     // Set restrictions are per card source, so the draft panel's filters follow the active tab.
@@ -1631,7 +1632,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                                         <button
                                             key={tag}
                                             type="button"
-                                            onClick={() => navigate(`/teams/collections/${section.slug}`)}
+                                            onClick={() => saveThenLeave(() => navigate(`/teams/collections/${section.slug}`))}
                                             title={`See all ${section.title} teams`}
                                             className="flex shrink-0 hover:brightness-110 cursor-pointer"
                                         >

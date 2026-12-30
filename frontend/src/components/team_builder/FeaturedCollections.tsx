@@ -4,6 +4,9 @@ import { matchesTeamQuery } from './teamSearch';
 import { TeamPreviewCard } from './TeamPreviewCard';
 import { TeamShelf, TeamShelfSkeleton } from './TeamShelf';
 
+/** Most tiles in one shelf; "See all" has the rest. */
+const SHELF_LIMIT = 100;
+
 type FeaturedCollectionsProps = {
     /** `featured`: teams published by an admin. `community`: users' own teams, grouped by tag. */
     placement?: 'featured' | 'community';
@@ -61,7 +64,7 @@ export function FeaturedCollections({ placement = 'featured', onOpen, onOpenColl
                     bleed
                     onSeeAll={onOpenCollection ? () => onOpenCollection(c.slug) : undefined}
                 >
-                    {c.teams.map(team => (
+                    {c.teams.slice(0, SHELF_LIMIT).map(team => (
                         <TeamPreviewCard
                             key={team.team_id}
                             team={{ ...team, badge: team.subtitle ?? undefined }}

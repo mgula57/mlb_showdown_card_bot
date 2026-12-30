@@ -554,6 +554,20 @@ def get_public_teams():
 # In-memory cache for the public collections list — small, changes rarely.
 _collections_cache: dict[str, tuple] = {}
 _COLLECTIONS_TTL = timedelta(minutes=5)
+_COLLECTION_TEAM_LIMIT = 500
+
+
+def _without_unlisted_teams(db: PostgresDB, collections: list[dict]) -> list[dict]:
+    """Cached collections minus users' teams that have since been made private, archived or deleted.
+    Checked on each request because every web worker has its own cache, so clearing one isn't enough."""
+    team_ids = [t['team_id'] for c in collections if c['tag'] for t in c['teams']]
+    if not team_ids:
+        return collections
+    listed = db.get_listed_team_ids(team_ids)
+    return [
+        {**c, 'teams': [t for t in c['teams'] if t['team_id'] in listed]} if c['tag'] else c
+        for c in collections
+    ]
 
 
 @user_teams_bp.route('/teams/collections', methods=['GET'])
@@ -563,15 +577,17 @@ def get_team_collections():
     try:
         cached = _collections_cache.get('all')
         if cached and datetime.now(timezone.utc) - cached[1] < _COLLECTIONS_TTL:
-            return jsonify(cached[0]), 200
+            with PostgresDB() as db:
+                return jsonify(_without_unlisted_teams(db, cached[0])), 200
         with PostgresDB() as db:
             collections = db.get_team_collections(include_hidden=False)
             for c in collections:
                 if c['tag']:
-                    tagged = db.get_public_teams(source='user', tag=c['tag'], limit=100)
-                    c['teams'] = [t for t in tagged if not t['is_drafting']]
+                    c['teams'] = db.get_public_teams(
+                        source='user', tag=c['tag'], finished_only=True, limit=_COLLECTION_TEAM_LIMIT,
+                    )
                 else:
-                    c['teams'] = db.get_public_teams(source='official', collection=c['slug'], limit=100)
+                    c['teams'] = db.get_public_teams(source='official', collection=c['slug'], limit=_COLLECTION_TEAM_LIMIT)
         _collections_cache['all'] = (collections, datetime.now(timezone.utc))
         return jsonify(collections), 200
     except Exception as exc:
