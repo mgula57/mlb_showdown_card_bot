@@ -101,16 +101,16 @@ const ChartPlayerPointsTrend = ({ title, trendData }: ChartPlayerPointsTrendProp
      * @param payload - Chart data payload for the hovered point
      * @param label - X-axis label (year or timestamp)
      */
-    const CustomTooltip = ({ active, payload, label }: any) => {
+    const CustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: readonly { payload?: unknown }[]; label?: string | number }) => {
         const isVisible = active && payload && payload.length;
-        const card = payload[0]?.payload as TrendDatapoint;
+        const card = payload?.[0]?.payload as TrendDatapoint;
         return (
             <div className="bg-primary p-2 rounded-card" style={{ visibility: isVisible ? 'visible' : 'hidden' }}>
             {isVisible && (
                 <div className="flex flex-col text-xs">
 
                     {/* POINTS */}
-                    <p className="font-bold border-b border-(--divider)">{`${formatXAxisLabel(label)} ${card.team}: ${card.points} PTS`}</p>
+                    <p className="font-bold border-b border-(--divider)">{`${formatXAxisLabel(String(label))} ${card.team}: ${card.points} PTS`}</p>
 
                     {/* COMMAND/OUTS */}
                     <p className="label pt-1">{`${card.command} ${card.command_type?.toUpperCase() === 'ONBASE' ? 'OB' : 'CO'} | ${card.outs} OUTS`}</p>
@@ -153,7 +153,7 @@ const ChartPlayerPointsTrend = ({ title, trendData }: ChartPlayerPointsTrendProp
                     day: 'numeric' 
                 };
                 return date.toLocaleDateString('en-US', options);
-            } catch (error) {
+            } catch {
                 // Graceful fallback if date parsing fails
                 return value;
             }

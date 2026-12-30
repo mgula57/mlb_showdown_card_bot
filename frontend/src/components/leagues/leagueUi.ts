@@ -1,5 +1,5 @@
 import type { TeamIdentity } from '../../domain/team';
-import { showdownSets } from '../shared/SiteSettingsContext';
+import { showdownSets } from '../../functions/showdownSets';
 import type { LeaguePoolSource, LeagueSeasonStatus, LeagueSettings, LeagueTeam } from '../../api/leagues';
 
 /** Whether teams are drafted, rather than brought from the Team Builder. */

@@ -1,4 +1,4 @@
-import { FORM_DEFAULTS } from '../customs/CustomCardBuilder';
+import { FORM_DEFAULTS } from '../customs/customCardDefaults';
 import type { ReleaseCard, ReleaseCardOverrides } from '../../api/releases';
 import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { cardStyleFromCard } from '../cards/cardStyleOverrides';

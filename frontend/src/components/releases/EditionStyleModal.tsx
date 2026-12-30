@@ -43,8 +43,8 @@ export function EditionStyleModal({ releaseId, edition, cards, showdownSets, tok
             const updated = await updateEdition(releaseId, edition.id, { attributes: { style, style_rules: rules } }, token);
             onEditionUpdated(updated);
             onClose();
-        } catch (err: any) {
-            setError(err.message ?? 'Failed to save card style.');
+        } catch (err) {
+            setError((err as Error).message ?? 'Failed to save card style.');
         } finally {
             setSaving(false);
         }

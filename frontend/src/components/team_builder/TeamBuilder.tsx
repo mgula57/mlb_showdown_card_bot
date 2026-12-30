@@ -29,7 +29,8 @@ import { TeamDetail, TeamDetailSkeleton } from './TeamDetail';
 import { TeamBuilderWelcome } from './TeamBuilderWelcome';
 import { BrowseTeams } from './BrowseTeams';
 import { CollectionDetail } from './CollectionDetail';
-import { asgIdentity, HistoricalTeamsAllPage, type HistoricalNavState } from './HistoricalTeams';
+import { HistoricalTeamsAllPage } from './HistoricalTeams';
+import { asgIdentity, type HistoricalNavState } from './historicalIdentity';
 import { EraTeamsAllPage } from './EraTeams';
 import { SimSeasonView } from './sim/SimSeasonView';
 import { SimulationsTab } from './sim/SimulationsTab';
@@ -156,12 +157,12 @@ function isAdminChallengesPath(pathname: string): boolean {
 const RECENTLY_VIEWED_KEY = 'showdown_recent_teams';
 const MAX_RECENT = 10;
 
-export function trackRecentTeam(teamId: string) {
+function trackRecentTeam(teamId: string) {
     try {
         const ids: string[] = JSON.parse(localStorage.getItem(RECENTLY_VIEWED_KEY) ?? '[]');
         const next = [teamId, ...ids.filter(id => id !== teamId)].slice(0, MAX_RECENT);
         localStorage.setItem(RECENTLY_VIEWED_KEY, JSON.stringify(next));
-    } catch {}
+    } catch { /* localStorage unavailable */ }
 }
 
 function untrackRecentTeam(teamId: string) {
@@ -391,8 +392,8 @@ export default function TeamBuilder() {
             // League teams are managed from their league, not the Team Builder.
             setUserTeams(myTeams.filter(t => t.source !== 'league'));
             setListLoaded(true);
-        } catch (err: any) {
-            setError(err.message ?? 'Failed to load teams.');
+        } catch (err) {
+            setError((err as Error).message ?? 'Failed to load teams.');
         } finally {
             setLoading(false);
         }

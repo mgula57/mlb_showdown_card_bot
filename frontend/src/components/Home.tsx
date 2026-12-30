@@ -55,7 +55,7 @@ import { FrameCorners } from './shared/FrameCorners';
 import { SetBadge } from './shared/SetBadge';
 import { CarouselRow } from './shared/CarouselRow';
 import { choiceClass } from './shared/choiceStyles';
-import { showdownSets } from './shared/SiteSettingsContext';
+import { showdownSets } from '../functions/showdownSets';
 import { useCustomizeCard } from './customs/customizeCard';
 import { WHATS_NEW_HOME, WHATS_NEW_VERSION } from './shared/whatsNew';
 import { useWhatsNew } from '../hooks/useWhatsNew';

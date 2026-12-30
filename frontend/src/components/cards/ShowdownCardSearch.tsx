@@ -25,8 +25,10 @@ import { Modal } from "../shared/Modal";
 import PinnedFooterScrollArea from "../shared/PinnedFooterScrollArea";
 import { PanelCloseContext, type PanelClose } from "../shared/panelClose";
 import { CARD_STYLE_DEFAULTS } from "../releases/editionStyle";
-import { useSiteSettings, showdownSets } from "../shared/SiteSettingsContext";
-import { SetBadge, setSelectOption } from "../shared/SetBadge";
+import { useSiteSettings } from "../shared/SiteSettingsContext";
+import { showdownSets } from '../../functions/showdownSets';
+import { SetBadge } from '../shared/SetBadge';
+import { setSelectOption } from '../shared/setSelectOptions';
 import {
     FaFilter, FaBaseballBall, FaArrowUp, FaArrowDown, FaHashtag,
     FaDollarSign, FaMitten, FaCalendarAlt,
@@ -767,15 +769,18 @@ const loadFilterSectionStates = (): Partial<Record<FilterSectionId, boolean>> =>
 /** localStorage key for persisting filter selections across sessions */
 const FILTERS_STORAGE_KEY = 'exploreFilters:v1.02';
 
+/** A set filter value, as the filter chips describe it */
+type FilterValue = string | number | boolean | string[];
+
 /**
  * Removes empty/null/undefined values from filter objects
  * @param obj - Filter object to clean
  * @returns Cleaned object with only meaningful values
  */
-const stripEmpty = (obj: any) =>
+const stripEmpty = (obj: object | null | undefined) =>
     Object.fromEntries(
         Object.entries(obj || {}).filter(
-            ([_, v]) => !(v === undefined || v === null || (Array.isArray(v) && v.length === 0))
+            ([, v]) => !(v === undefined || v === null || (Array.isArray(v) && v.length === 0))
         )
     );
 
@@ -1039,7 +1044,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
             } else if (key === 'sort_direction') {
                 text = { label: 'Direction', value: value === 'asc' ? 'Ascending' : 'Descending' };
             } else {
-                text = filterDisplayText(key, value, filtersForEditing as Record<string, unknown>);
+                text = filterDisplayText(key, value as FilterValue, filtersForEditing as Record<string, unknown>);
             }
             if (!text) continue;
             // Ranges read as "PTS >= 300"; everything else as "Hand: L"
@@ -1375,7 +1380,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
 
             // Remove filters with empty arrays or undefined values
             const cleanedFilters = Object.fromEntries(
-                Object.entries(combinedFilters).filter(([_, v]) => v !== undefined && v !== null && !((typeof v === 'string' || Array.isArray(v)) && v.length === 0))
+                Object.entries(combinedFilters).filter(([, v]) => v !== undefined && v !== null && !((typeof v === 'string' || Array.isArray(v)) && v.length === 0))
             );
             const data = await fetchCardData(source, cleanedFilters, authToken, abortController.signal);
 
@@ -1539,7 +1544,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         setShowFiltersModal(false);
     }
 
-    const resetFilters = (targets: String[]) => {
+    const resetFilters = (targets: string[]) => {
         if (targets.includes('filters')) {
             setFilters(defaultFiltersForSource);
         }
@@ -1580,7 +1585,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
     const removeFilter = makeRemoveFilter(filters, setFilters);
     const removeFilterForEditing = makeRemoveFilter(filtersForEditing, setFiltersForEditing);
 
-    const filterDisplayText = (key: string, value: any, overallList: Record<string, unknown>): FilterChipText | undefined => {
+    const filterDisplayText = (key: string, value: FilterValue, overallList: Record<string, unknown>): FilterChipText | undefined => {
         if (key.startsWith('min_chart_') || key.startsWith('max_chart_')) {
             const comparisonOperator = key.startsWith('min_') ? '>=' : '<=';
             const category = key.replace('min_chart_', '').replace('max_chart_', '').toUpperCase();
@@ -1596,7 +1601,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         if (key.startsWith('min_') || key.startsWith('max_')) {
 
             const comparisonOperator = key.startsWith('min_') ? '>=' : '<=';
-            var shortKey = key.replace('min_', '').replace('max_', '');
+            let shortKey = key.replace('min_', '').replace('max_', '');
 
             // Check if there's a max with the same value. If so just display the min and show as `= value` instead of `>= value`
             const correspondingKey = key.startsWith('min_') ? `max_${shortKey}` : `min_${shortKey}`;
@@ -1622,7 +1627,8 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         }
 
         if (key === 'include_small_sample_size') {
-            const finalValues = value.length === 2 ? ['Yes', 'No'] : value[0] === 'true' ? ['Yes'] : ['No'];
+            const selected = value as string[];
+            const finalValues = selected.length === 2 ? ['Yes', 'No'] : selected[0] === 'true' ? ['Yes'] : ['No'];
             const finalValue = finalValues.join(',');
             return { label: 'Small Samples?', value: finalValue };
         }
@@ -1631,7 +1637,8 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         if (key === 'variable_speed') return undefined;
 
         if (key === 'is_hof' || key === 'is_two_way_card') {
-            const finalValues = value.length === 2 ? ['Yes', 'No'] : value[0] === 'true' ? ['Yes'] : ['No'];
+            const selected = value as string[];
+            const finalValues = selected.length === 2 ? ['Yes', 'No'] : selected[0] === 'true' ? ['Yes'] : ['No'];
             const finalValue = finalValues.join(',');
             return { label: key === 'is_hof' ? 'HOF?' : 'Two-Way?', value: finalValue };
         }
@@ -1639,16 +1646,16 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         // Shown by the edition picker in the search bar instead of as a chip
         if (key === 'release_edition_id') return undefined;
 
-        if (key === 'year') return { label: 'Years', value: value.join(', ') };
+        if (key === 'year') return { label: 'Years', value: (value as string[]).join(', ') };
 
         if (key === 'showdown_set') {
-            const finalValue = Array.isArray(value) ? value.map(s => s.toUpperCase()).join(', ') : value.toUpperCase();
+            const finalValue = Array.isArray(value) ? value.map(s => s.toUpperCase()).join(', ') : String(value).toUpperCase();
             return { label: 'Set', value: finalValue };
         }
 
         const keysWithValuesToTitleCase = ['image_match_type']
         if (keysWithValuesToTitleCase.includes(key)) {
-            const finalValue = Array.isArray(value) ? value.map(snakeToTitleCase).join(', ') : snakeToTitleCase(value);
+            const finalValue = Array.isArray(value) ? value.map(snakeToTitleCase).join(', ') : snakeToTitleCase(String(value));
             return { label: snakeToTitleCase(key), value: finalValue };
         }
 
@@ -1670,7 +1677,7 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
         );
     };
 
-    const renderResetButton = (targets: String[]) => {
+    const renderResetButton = (targets: string[]) => {
         return (
             <button type="button" onClick={() => resetFilters(targets)} className={buttonClass('secondary', 'sm', 'mx-1')}>
                 <FaArrowRotateRight />
@@ -1921,10 +1928,10 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                         {Object.entries(filtersWithoutSorting)
                             // Positions has its own always-visible dropdown in this row
                             .filter(([key]) => key !== 'positions')
-                            .filter(([_, value]) => !(value === undefined || value === null || (Array.isArray(value) && value.length === 0)))
+                            .filter(([, value]) => !(value === undefined || value === null || (Array.isArray(value) && value.length === 0)))
                             .sort(([a], [b]) => Number(isFilterLocked(a as keyof FilterSelections)) - Number(isFilterLocked(b as keyof FilterSelections)))
                             .map(([key, value]) => {
-                                const chipText = filterDisplayText(key, value, filtersWithoutSorting);
+                                const chipText = filterDisplayText(key, value as FilterValue, filtersWithoutSorting);
                                 if (!chipText) return null;
                                 return <FilterChip key={key} text={chipText} locked={isFilterLocked(key as keyof FilterSelections)} onRemove={() => removeFilter(key)} />;
                             }
@@ -2216,10 +2223,10 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
                                 )}
 
                                 {Object.entries(filtersWithoutSortingForEditing)
-                                    .filter(([_, value]) => !(value === undefined || value === null || (Array.isArray(value) && value.length === 0)))
+                                    .filter(([, value]) => !(value === undefined || value === null || (Array.isArray(value) && value.length === 0)))
                                     .sort(([a], [b]) => Number(isFilterLocked(a as keyof FilterSelections)) - Number(isFilterLocked(b as keyof FilterSelections)))
                                     .map(([key, value]) => {
-                                        const chipText = filterDisplayText(key, value, filtersWithoutSortingForEditing);
+                                        const chipText = filterDisplayText(key, value as FilterValue, filtersWithoutSortingForEditing);
                                         if (!chipText) return null;
                                         return <FilterChip key={key} text={chipText} locked={isFilterLocked(key as keyof FilterSelections)} onRemove={() => removeFilterForEditing(key)} />;
                                     }

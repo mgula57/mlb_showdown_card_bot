@@ -32,6 +32,9 @@ function seriesKey(series: SimSeriesLine): string {
     return `${series.round}|${series.league ?? ''}|${series.home_team}|${series.away_team}`;
 }
 
+/** A series still waiting on an earlier round's winner - nothing to open yet. */
+const isUndetermined = (series: SimSeriesLine) => series.home_team === 'TBD' || series.away_team === 'TBD';
+
 type IdentityLookup = (abbr: string | null) => SimTeamIdentity | null;
 
 function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
@@ -57,11 +60,11 @@ function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
                 ${isSelected ? 'border-(--showdown-blue) ring-1 ring-(--showdown-blue)' : isHighlighted ? 'border-(--showdown-blue)' : 'border-(--divider)'}
             `}
         >
-            {rows.map(row => {
+            {rows.map((row, i) => {
                 const identity = identityFor(row.abbr);
                 const isWinner = series.winner === row.abbr;
                 return (
-                    <div key={row.abbr} className={`flex items-center justify-between gap-3 ${isWinner ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}`}>
+                    <div key={i} className={`flex items-center justify-between gap-3 ${isWinner ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}`}>
                         <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(row.abbr)} size="sm" />
                         <span className={`text-[12px] tabular-nums ${isWinner ? 'font-bold' : ''}`}>{row.wins}</span>
                     </div>
@@ -72,7 +75,8 @@ function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
 }
 
 function LeagueColumns({ league, rounds, identityFor, highlightAbbr, selectedKey, onSelectSeries }: {
-    league: string;
+    /** Null for a single bracket with no leagues. */
+    league: string | null;
     rounds: [string, SimSeriesLine[]][];
     identityFor: IdentityLookup;
     highlightAbbr?: string | null;
@@ -91,7 +95,7 @@ function LeagueColumns({ league, rounds, identityFor, highlightAbbr, selectedKey
                             <Matchup
                                 key={i} series={series} identityFor={identityFor} highlightAbbr={highlightAbbr}
                                 isSelected={selectedKey === seriesKey(series)}
-                                onSelect={onSelectSeries ? () => onSelectSeries(series) : undefined}
+                                onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
                             />
                         ))}
                     </div>
@@ -116,7 +120,7 @@ function WorldSeriesPanel({ series, champion, identityFor, highlightAbbr, select
             <Matchup
                 series={series} identityFor={identityFor} highlightAbbr={highlightAbbr}
                 isSelected={selectedKey === seriesKey(series)}
-                onSelect={onSelectSeries ? () => onSelectSeries(series) : undefined}
+                onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
             />
             {champion && (
                 <p className="flex items-center gap-1.5 text-[12px] font-bold text-(--text-primary) whitespace-nowrap">
@@ -172,7 +176,7 @@ function PostseasonGameResults({ seriesList, seriesMvps, identityFor, selectedKe
     const openStarter = (starter: SimGameStarter) => open(starter.id, starter.card_source ?? 'BOT');
     const abbr = (team: string | null) => (team ? identityFor(team)?.abbreviation ?? team : '—');
     const mvpFor = (series: SimSeriesLine) =>
-        seriesMvps.find(m => m.round === series.round && (m.league ?? null) === (series.league ?? null));
+        seriesMvps.find(m => m.round === series.round && (m.league ?? null) === (series.league ?? null) && m.team === series.winner);
 
     const shown = (selectedKey ? seriesList.filter(s => seriesKey(s) === selectedKey) : seriesList)
         .filter(s => (s.games ?? []).length > 0);
@@ -300,7 +304,8 @@ type Props = {
  * on a World Series panel in the middle — the classic postseason-picture layout. The round list
  * per league is derived from whatever series the sim actually produced, so it adapts on its own
  * to every format the engine supports (WC3's wild-card-plus-byes, WC1's no-wild-card-round,
- * pre-1969's LCS-less single World Series, etc.) without hardcoding a team count.
+ * pre-1969's LCS-less single World Series, etc.) without hardcoding a team count. A bracket with
+ * no leagues (a user-run league's postseason) reads left to right into the World Series instead.
  */
 export function SimBracket({ summary, highlightAbbr, showGameResults = false }: Props) {
     const identityFor: IdentityLookup = abbr => (abbr ? summary.identities[abbr] ?? null : null);
@@ -322,12 +327,29 @@ export function SimBracket({ summary, highlightAbbr, showGameResults = false }: 
         />
     );
 
-    // Anything that isn't a clean 2-league bracket (custom tournaments/round robins, or a format
+    const columnProps = { identityFor, highlightAbbr, selectedKey, onSelectSeries };
+    const worldSeriesPanel = <WorldSeriesPanel series={worldSeries} champion={summary.champion} {...columnProps} />;
+
+    if (leagues.length === 0 && leagueSeries.length > 0 && leagueSeries.every(series => ROUND_ORDER.includes(series.round))) {
+        return (
+            <div className="flex flex-col gap-4">
+                <div className="overflow-x-auto py-2 scrollbar-hide">
+                    <div className="flex items-stretch justify-center gap-6 min-w-max px-2">
+                        <LeagueColumns league={null} rounds={groupByRound(leagueSeries)} {...columnProps} />
+                        {worldSeriesPanel}
+                    </div>
+                </div>
+                {gameResults}
+            </div>
+        );
+    }
+
+    // Anything else that isn't a clean 2-league bracket (custom tournaments/round robins, or a format
     // with no league-scoped rounds at all) falls back to a flat list instead of a forced mirror.
     if (leagues.length !== 2) {
         return (
             <div className="flex flex-col gap-4">
-                <WorldSeriesPanel series={worldSeries} champion={summary.champion} identityFor={identityFor} highlightAbbr={highlightAbbr} selectedKey={selectedKey} onSelectSeries={onSelectSeries} />
+                {worldSeriesPanel}
                 {leagueSeries.length > 0 && (
                     <div className="flex flex-col gap-1.5">
                         {leagueSeries.map((series, i) => (
@@ -369,9 +391,9 @@ export function SimBracket({ summary, highlightAbbr, showGameResults = false }: 
         <div className="flex flex-col gap-4">
             <div className="overflow-x-auto py-2 scrollbar-hide">
                 <div className="flex items-stretch justify-center gap-6 min-w-max px-2">
-                    <LeagueColumns league={leagueA} rounds={roundsA} identityFor={identityFor} highlightAbbr={highlightAbbr} selectedKey={selectedKey} onSelectSeries={onSelectSeries} />
-                    <WorldSeriesPanel series={worldSeries} champion={summary.champion} identityFor={identityFor} highlightAbbr={highlightAbbr} selectedKey={selectedKey} onSelectSeries={onSelectSeries} />
-                    <LeagueColumns league={leagueB} rounds={roundsB} identityFor={identityFor} highlightAbbr={highlightAbbr} selectedKey={selectedKey} onSelectSeries={onSelectSeries} />
+                    <LeagueColumns league={leagueA} rounds={roundsA} {...columnProps} />
+                    {worldSeriesPanel}
+                    <LeagueColumns league={leagueB} rounds={roundsB} {...columnProps} />
                 </div>
             </div>
             {gameResults}

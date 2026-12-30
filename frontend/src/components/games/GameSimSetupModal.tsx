@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { FaSpinner, FaTriangleExclamation, FaTerminal } from 'react-icons/fa6';
 import { Modal } from '../shared/Modal';
 import ManagerStyleFields from '../simulate/ManagerStyleFields';
@@ -7,7 +7,7 @@ import { ordinal } from '../../functions/formatters';
 import {
     fetchGameSimSetup,
     type SimGameLineupSlot,
-    type SimGameSetup,
+   
     type SimGameStartState,
     type SimGameTeamSetup,
     type StartGameSimPayload,
@@ -16,6 +16,7 @@ import { buttonClass } from '../shared/buttonStyles';
 import { choiceClass } from '../shared/choiceStyles';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { Heading } from '../shared/Heading';
+import { useAsyncData } from '../../hooks/useAsyncData';
 
 function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
@@ -130,10 +131,8 @@ type Props = {
  * lets the user opt a live game back into a full nine-inning replay with the original starters.
  */
 export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onStart }: Props) {
-    const [setup, setSetup] = useState<SimGameSetup | null>(null);
-    const [loading, setLoading] = useState(true);
     const [starting, setStarting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [startError, setError] = useState<string | null>(null);
     const [managers, setManagers] = useState<{ away: ManagerPreference; home: ManagerPreference }>({
         away: NEUTRAL_MANAGER, home: NEUTRAL_MANAGER,
     });
@@ -141,16 +140,12 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
     // preview game has nothing to take over from, so this stays false and unused for it.
     const [fromBeginning, setFromBeginning] = useState(false);
 
-    useEffect(() => {
-        const controller = new AbortController();
-        setLoading(true);
-        setError(null);
-        fetchGameSimSetup(gamePk, showdownSet, { fromBeginning, signal: controller.signal })
-            .then(setSetup)
-            .catch((err) => { if (!controller.signal.aborted) setError(errorMessage(err)); })
-            .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-        return () => controller.abort();
-    }, [gamePk, showdownSet, fromBeginning]);
+    const loadSetup = useCallback(
+        (signal: AbortSignal) => fetchGameSimSetup(gamePk, showdownSet, { fromBeginning, signal }),
+        [gamePk, showdownSet, fromBeginning],
+    );
+    const { data: setup, error: loadError, isLoading: loading } = useAsyncData(loadSetup);
+    const error = startError ?? (loadError ? errorMessage(loadError) : null);
 
     async function handleStart() {
         if (!setup) return;
@@ -223,7 +218,7 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
                         <div className="inline-flex gap-1.5">
                             <button
                                 type="button"
-                                onClick={() => setFromBeginning(false)}
+                                onClick={() => { setFromBeginning(false); setError(null); }}
                                 disabled={loading}
                                 className={choiceClass(!fromBeginning, 'sm')}
                             >
@@ -231,7 +226,7 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setFromBeginning(true)}
+                                onClick={() => { setFromBeginning(true); setError(null); }}
                                 disabled={loading}
                                 className={choiceClass(fromBeginning, 'sm')}
                             >

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { FaMedal } from "react-icons/fa6";
 import { fetchSeasonAwards, type AwardRecipient, type SeasonAwards } from "../../api/mlbAPI";
 import { fetchCardById, type ShowdownBotCardAPIResponse } from "../../api/showdownBotCard";
@@ -14,6 +14,7 @@ import { FieldView } from "../team_builder/FieldView";
 import { CAPS_LABEL_CLASS } from "../shared/fieldStyles";
 import { Heading } from "../shared/Heading";
 import { Eyebrow } from "../shared/Eyebrow";
+import { useAsyncData } from '../../hooks/useAsyncData';
 
 // =============================================================================
 // MARK: - Award Definitions
@@ -58,45 +59,25 @@ type AwardWinnersProps = {
 
 export default function AwardWinners({ seasonId, season, showdownSet, isActive }: AwardWinnersProps) {
 
-    const [awards, setAwards] = useState<SeasonAwards | null>(null);
-    const [cardMap, setCardMap] = useState<Record<string, CardDatabaseRecord>>({});
-    const [isLoadingAwards, setIsLoadingAwards] = useState(false);
-    const [isLoadingCards, setIsLoadingCards] = useState(false);
     const [selectedModalCard, setSelectedModalCard] = useState<ShowdownBotCardAPIResponse | null>(null);
     const [isLoadingModalCard, setIsLoadingModalCard] = useState(false);
 
-    const hasLoadedRef = useRef(false);
-    const lastSeasonIdRef = useRef<string | null>(null);
+    // Fetch awards when the tab first becomes active, and again when the season changes
+    const [requestedSeasonId, setRequestedSeasonId] = useState<string | null>(null);
+    if (isActive && requestedSeasonId !== seasonId) setRequestedSeasonId(seasonId);
 
-    // Fetch awards when tab first becomes active or season changes
-    useEffect(() => {
-        if (!isActive) return;
-
-        const seasonChanged = lastSeasonIdRef.current !== seasonId;
-        if (hasLoadedRef.current && !seasonChanged) return;
-
-        lastSeasonIdRef.current = seasonId;
-        hasLoadedRef.current = false;
-
-        setAwards(null);
-        setCardMap({});
-        setIsLoadingAwards(true);
-
-        fetchSeasonAwards(seasonId)
-            .then(data => {
-                setAwards(data);
-                hasLoadedRef.current = true;
-            })
-            .catch(err => {
-                console.error('Failed to fetch season awards:', err);
-                hasLoadedRef.current = true;
-            })
-            .finally(() => setIsLoadingAwards(false));
-    }, [isActive, seasonId]);
+    const loadAwards = useMemo(() => requestedSeasonId === null ? null : () =>
+        fetchSeasonAwards(requestedSeasonId).catch(err => {
+            console.error('Failed to fetch season awards:', err);
+            throw err;
+        }), [requestedSeasonId]);
+    const awardsRequest = useAsyncData(loadAwards);
+    const isLoadingAwards = awardsRequest.isLoading;
+    const awards: SeasonAwards | null = isLoadingAwards || awardsRequest.error ? null : awardsRequest.data ?? null;
 
     // Build card map once awards are loaded
-    useEffect(() => {
-        if (!awards) return;
+    const loadCards = useMemo(() => {
+        if (!awards) return null;
 
         const allRecipients: AwardRecipient[] = [
             ...LEAGUES.map(l => awards.MVP[l]).filter((r): r is AwardRecipient => !!r),
@@ -105,12 +86,11 @@ export default function AwardWinners({ seasonId, season, showdownSet, isActive }
             ...LEAGUES.flatMap(l => awards.GG[l] ?? []),
             ...LEAGUES.flatMap(l => awards.SS[l] ?? []),
         ];
-        if (allRecipients.length === 0) return;
+        if (allRecipients.length === 0) return null;
 
         const uniqueIds = Array.from(new Set(allRecipients.map(r => String(r.player.id))));
 
-        setIsLoadingCards(true);
-        fetchCardData(CardSource.BOT, {
+        return () => fetchCardData(CardSource.BOT, {
             mlb_id: uniqueIds,
             year: season,
             showdown_set: showdownSet,
@@ -129,11 +109,15 @@ export default function AwardWinners({ seasonId, season, showdownSet, isActive }
                     const fallbackKey = `${recipient.player.id}-${key.endsWith('-P') ? 'H' : 'P'}`;
                     if (map[fallbackKey]) map[key] = map[fallbackKey];
                 });
-                setCardMap(map);
+                return map;
             })
-            .catch(err => console.error('Failed to fetch award winner cards:', err))
-            .finally(() => setIsLoadingCards(false));
+            .catch(err => {
+                console.error('Failed to fetch award winner cards:', err);
+                throw err;
+            });
     }, [awards, season, showdownSet]);
+    const { data: cardData, isLoading: isLoadingCards } = useAsyncData(loadCards);
+    const cardMap: Record<string, CardDatabaseRecord> = (awards && cardData) || {};
 
     // Gold Glove / Silver Slugger recipients feed FieldView's position slots, keyed the same way
     // (cardKey) — used to surface who's missing on that card's "not found" overlay.

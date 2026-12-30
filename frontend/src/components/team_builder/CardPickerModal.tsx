@@ -54,7 +54,7 @@ export function CardPickerModal({
                 if (isPitcherOnly) payload.player_type = 'Pitcher';
                 if (isHitterOnly) payload.player_type = 'Hitter';
 
-                const cards = await fetchCardData(source as any, payload);
+                const cards = await fetchCardData(source, payload);
                 setResults(cards);
             } catch {
                 setResults([]);

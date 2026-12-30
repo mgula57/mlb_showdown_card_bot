@@ -383,8 +383,8 @@ export function AlgorithmBuilder({ releaseId, edition, token, defaultShowdownSet
             const updated = await updateEdition(releaseId, edition.id, { attributes: { algorithm: toSave, scope } }, token);
             setSavedConfig(toSave);
             onEditionUpdated(updated);
-        } catch (err: any) {
-            setError(err.message ?? 'Failed to save algorithm settings.');
+        } catch (err) {
+            setError((err as Error).message ?? 'Failed to save algorithm settings.');
         } finally {
             setSaving(false);
         }
@@ -404,9 +404,9 @@ export function AlgorithmBuilder({ releaseId, edition, token, defaultShowdownSet
             });
             onPreviewResult(result);
             setStatus('idle');
-        } catch (err: any) {
+        } catch (err) {
             setStatus('error');
-            setError(err.message ?? 'Failed to run algorithm.');
+            setError((err as Error).message ?? 'Failed to run algorithm.');
         } finally {
             onRunningChange?.(false);
         }

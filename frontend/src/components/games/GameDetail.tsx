@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { bannerTokens, NEUTRAL_TEAM_COLOR } from "../../functions/colors";
 import { ordinal } from "../../functions/formatters";
@@ -89,18 +89,17 @@ function GameDetailContent({ gamePk, sportId, season, showdownSet, isActive = tr
     } = useGameDetailData({ gamePk, sportId, season, showdownSet: cardShowdownSet, isActive, simResult });
 
     // Deep-linked from a "Sim this" badge — open the setup modal as soon as we know the game is
-    // still simulatable. Guarded by a ref (not just the prop) since the caller clears the
-    // triggering query param right after navigating, which would otherwise re-run this on every
-    // boxscore refresh.
-    const hasAutoOpenedSimSetupRef = useRef(false);
-    useEffect(() => {
-        if (!openSimSetupOnMount || hasAutoOpenedSimSetupRef.current || !boxscore) return;
-        hasAutoOpenedSimSetupRef.current = true;
+    // still simulatable. Only once (not just on the prop) since the caller clears the triggering
+    // query param right after navigating, which would otherwise re-run this on every boxscore
+    // refresh.
+    const [hasAutoOpenedSimSetup, setHasAutoOpenedSimSetup] = useState(false);
+    if (openSimSetupOnMount && !hasAutoOpenedSimSetup && boxscore) {
+        setHasAutoOpenedSimSetup(true);
         const state = fromBoxscoreDetail(boxscore, sportId).state;
         if (state === "PREVIEW" || state === "LIVE") {
             setShowSimSetup(true);
         }
-    }, [openSimSetupOnMount, boxscore, sportId]);
+    }
 
     // The new panels all render from the canonical GameView; the raw boxscore stays the source
     // for the batting/pitching tables and game info, which carry MLB-only detail. The actual

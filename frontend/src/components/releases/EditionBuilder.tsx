@@ -675,8 +675,8 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
         if (!token || toSave.set_size <= 0 || toSave.years.trim() === '') return;
         try {
             onEditionUpdated(await updateEdition(releaseId, edition.id, { attributes: { scope: toSave } }, token));
-        } catch (err: any) {
-            setError(err.message ?? 'Failed to save the edition scope.');
+        } catch (err) {
+            setError((err as Error).message ?? 'Failed to save the edition scope.');
         }
     });
     // Leaving the edition inside the save delay still saves
@@ -951,9 +951,9 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
             const updated = await updateEdition(releaseId, edition.id, { attributes: { manual_picks: next } }, token);
             confirmedRef.current = { ...confirmedRef.current, manualPicks: next };
             onEditionUpdated(updated);
-        } catch (err: any) {
+        } catch (err) {
             setManualPicks(previous);
-            setError(err.message ?? 'Failed to save manual picks.');
+            setError((err as Error).message ?? 'Failed to save manual picks.');
         }
     }
 
@@ -1189,8 +1189,8 @@ export function EditionBuilder({ releaseId, releaseName, isWip, edition, readOnl
                 attributes: { numbering: next },
             }, token);
             onEditionUpdated(updated);
-        } catch (err: any) {
-            setError(err.message ?? 'Failed to save numbering settings.');
+        } catch (err) {
+            setError((err as Error).message ?? 'Failed to save numbering settings.');
         }
     }
 

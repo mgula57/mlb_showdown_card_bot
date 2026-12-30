@@ -11,6 +11,7 @@ import GameItem from "./GameItem";
 import { Heading } from '../shared/Heading';
 import { buttonClass } from '../shared/buttonStyles';
 import { EmptyState } from '../shared/EmptyState';
+import { useAsyncData } from '../../hooks/useAsyncData';
 type CardMap = Record<string, CardDatabaseRecord>;
 
 type GameScheduleProps = {
@@ -26,6 +27,8 @@ type GameScheduleProps = {
     onGameSimSelect?: (gamePk: number) => void;
     onRefresh?: () => void;
 };
+
+const NO_CARDS: CardMap = {};
 
 const STATE_SORT_ORDER: Record<GameState, number> = { LIVE: 0, PREVIEW: 1, FINAL: 2, POSTPONED: 3 };
 
@@ -84,9 +87,6 @@ function GameScheduleHeader({ dateLabel, description, onRefresh }: GameScheduleH
 }
 
 export default function GameSchedule({ games, dateLabel, description, sportId, season, showdownSet, starredTeamIds, isLoading, onGameSelect, onGameSimSelect, onRefresh }: GameScheduleProps) {
-    const [cardMap, setCardMap] = useState<CardMap>({});
-    const [isLoadingCards, setIsLoadingCards] = useState(false);
-
     // Only show the "no games" message once a fetch has actually completed — the
     // parent starts with isLoading=false before its first request, so an empty
     // `games` on mount doesn't mean the day has no games. Tracked as a
@@ -125,9 +125,8 @@ export default function GameSchedule({ games, dateLabel, description, sportId, s
         return [...ids].sort().join(',');
     }, [gameViews]);
 
-    useEffect(() => {
-        if (!season || !showdownSet || !idsKey) return;
-        let cancelled = false;
+    const loadCards = useMemo(() => {
+        if (!season || !showdownSet || !idsKey) return null;
 
         // Strip role suffixes (e.g. "660271-H" → "660271") to get plain IDs for the API call.
         const allIds = [...new Set(idsKey.split(',').map(k => k.split('-')[0]))];
@@ -137,15 +136,13 @@ export default function GameSchedule({ games, dateLabel, description, sportId, s
         const useLastYear = new Date().getMonth() < 3;
         const adjustedSeason = (sportId === 1 && isCurrentSeason && useLastYear) ? season - 1 : season;
 
-        setIsLoadingCards(true);
-        fetchCardData(CardSource.BOT, {
+        return () => fetchCardData(CardSource.BOT, {
             mlb_id: allIds,
             year: String(adjustedSeason),
             showdown_set: showdownSet,
             limit: allIds.length * 2, // Two-way players return both a hitter and pitcher record
         })
             .then((records) => {
-                if (cancelled) return;
                 const map: CardMap = {};
                 for (const record of records) {
                     const id = record.mlb_id;
@@ -155,15 +152,11 @@ export default function GameSchedule({ games, dateLabel, description, sportId, s
                     }
                     map[String(id)] = record;
                 }
-                setCardMap(map);
-            })
-            .catch(() => {})
-            .finally(() => { if (!cancelled) {
-                setIsLoadingCards(false);
-            }});
-
-        return () => { cancelled = true; };
+                return map;
+            });
     }, [idsKey, season, showdownSet, sportId]);
+    const { data: cardData, isLoading: isLoadingCards } = useAsyncData(loadCards);
+    const cardMap = cardData ?? NO_CARDS;
 
     // Refresh the schedule whenever this component actually becomes visible again:
     // returning to the browser tab, switching back to the Games tab, or navigating

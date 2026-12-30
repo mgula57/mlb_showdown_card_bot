@@ -229,7 +229,7 @@ export async function fetchArchivedCardMap(
     return map;
 }
 
-export async function buildCards(requestedCards: Record<string, any>[]): Promise<ShowdownBotMultiCardAPIResponse> {
+export async function buildCards(requestedCards: Record<string, unknown>[]): Promise<ShowdownBotMultiCardAPIResponse> {
     const res = await fetch(`${API_BASE}/build_cards`, {
         method: "POST",
         headers: {
@@ -245,7 +245,7 @@ export async function buildCards(requestedCards: Record<string, any>[]): Promise
     return res.json();
 }
 
-export async function buildCardsFromIds(cardIds: string[], season: number | string, cardSettings: Record<string, any> = {}, useCache: boolean = false, explicit_types_mapping?: Record<string, string>): Promise<ShowdownBotMultiCardAPIResponse> {
+export async function buildCardsFromIds(cardIds: string[], season: number | string, cardSettings: Record<string, unknown> = {}, useCache: boolean = false, explicit_types_mapping?: Record<string, string>): Promise<ShowdownBotMultiCardAPIResponse> {
     const res = await fetch(`${API_BASE}/build_cards_from_ids`, {
         method: "POST",
         headers: {
@@ -262,7 +262,7 @@ export async function buildCardsFromIds(cardIds: string[], season: number | stri
     return res.json();
 }
 
-export async function fetchSeasonStatRanges(years: number | number[], playerType: 'HITTER' | 'PITCHER', pitcherRole?: 'SP' | 'RP'): Promise<any> {
+export async function fetchSeasonStatRanges(years: number | number[], playerType: 'HITTER' | 'PITCHER', pitcherRole?: 'SP' | 'RP'): Promise<{ ranges?: Record<string, { min: number; max: number }> | null }> {
     const yearList = Array.isArray(years) ? years : [years];
     const yearsParam = `season=${yearList.join(',')}`;
     const roleParam = pitcherRole ? `&pitcher_role=${pitcherRole}` : '';
@@ -310,7 +310,7 @@ export type ShowdownBotCardAPIResponse = {
     error_for_user: string | null;
 
     /** Generic extra stat attribute. Used to display things like badges, icons, or other visual indicators */
-    extra_stat?: Record<string, any> | null;
+    extra_stat?: Record<string, unknown> | null;
 
     /** The built card's id in the user's custom card history (`CardSource.CUSTOM`), when it was logged */
     custom_card_id?: string | null;
@@ -373,9 +373,9 @@ export type GameBoxscore = {
 
     /** Base runners (if any) */
     offense: {
-        first?: Record<string, any> | null;
-        second?: Record<string, any> | null;
-        third?: Record<string, any> | null;
+        first?: Record<string, unknown> | null;
+        second?: Record<string, unknown> | null;
+        third?: Record<string, unknown> | null;
     };
 
     /** Player-specific game summary */
@@ -526,7 +526,7 @@ export type ShowdownBotCard = {
     points_diff_estimated_vs_actual?: number | null;
 
     /** Stats Object */
-    stats: Record<string, any>;
+    stats: Record<string, unknown>;
     stats_period?: StatsPeriod;
     is_stats_estimate?: boolean;
 

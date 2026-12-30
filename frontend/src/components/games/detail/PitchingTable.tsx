@@ -91,7 +91,7 @@ function PitcherRow({ pitcher, cardResponse, onCardSelect, isShowingModal, isLoa
 
     const [isOpen, setIsOpen] = useState(false);
     const isSmallScreen = useIsSmallScreen();
-    const { refs, floatingStyles, context } = useFloating({
+    const { refs: { setReference, setFloating }, floatingStyles, context } = useFloating({
         open: isOpen,
         onOpenChange: setIsOpen,
         placement: "right",           // start right, auto-flips if near edge
@@ -107,7 +107,7 @@ function PitcherRow({ pitcher, cardResponse, onCardSelect, isShowingModal, isLoa
             className={`border-b border-(--divider)/50 hover:bg-(--background-tertiary) ${cardResponse ? 'cursor-pointer' : ''}`}
             onClick={cardResponse ? () => onCardSelect?.(cardResponse) : undefined}
         >
-            <td ref={refs.setReference} {...getReferenceProps()} className="pl-3 pr-2 py-1.5 text-left" >
+            <td ref={setReference} {...getReferenceProps()} className="pl-3 pr-2 py-1.5 text-left" >
                 <CardIdentityCell
                     name={pitcher.name} position={'P'} hasCard={!!card}
                     isPitcher={card?.chart.is_pitcher} primaryColor={card?.image.color_primary} secondaryColor={card?.image.color_secondary}
@@ -131,7 +131,7 @@ function PitcherRow({ pitcher, cardResponse, onCardSelect, isShowingModal, isLoa
             {isOpen && card && !isShowingModal && !isSmallScreen && (
                 <FloatingPortal>
                     <div
-                        ref={refs.setFloating}
+                        ref={setFloating}
                         style={floatingStyles}
                         className="z-50 w-48"
                         {...getFloatingProps()}

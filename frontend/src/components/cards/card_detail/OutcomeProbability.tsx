@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { type ShowdownBotCardChart, type ShowdownBotCard, fetchCardById } from '../../../api/showdownBotCard';
 import { PlayerSearchInput, type PlayerSearchSelection } from '../../customs/PlayerSearchInput';
 import { CardItemFromCard } from '../CardItem';
-import { buildChartRangesFromValues } from '../card_elements/CardChart';
+import { buildChartRangesFromValues } from '../../../functions/chartRanges';
 import { FaMinus } from 'react-icons/fa';
 import { FaMagnifyingGlass } from 'react-icons/fa6';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';

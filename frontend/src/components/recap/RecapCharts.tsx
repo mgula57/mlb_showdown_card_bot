@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { CommunityRecap, RecapMonth } from '../../api/recap';
 import { SetBadge } from '../shared/SetBadge';
-import { showdownSets } from '../shared/SiteSettingsContext';
+import { showdownSets } from '../../functions/showdownSets';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { count, monthName, percentLabel } from './recapContent';
 

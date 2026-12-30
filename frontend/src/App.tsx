@@ -124,10 +124,10 @@ const AppContent = () => {
     });
 
     // Track which routes have been visited to enable lazy mounting
-    useEffect(() => {
-        const currentPath = normalizePath(location.pathname);
-        setMountedRoutes(prev => new Set([...prev, currentPath]));
-    }, [location.pathname]);
+    const currentRoute = normalizePath(location.pathname);
+    if (!mountedRoutes.has(currentRoute)) {
+        setMountedRoutes(prev => new Set([...prev, currentRoute]));
+    }
 
     // One page view per route change (paths only: query strings and hashes aren't recorded)
     useEffect(() => {

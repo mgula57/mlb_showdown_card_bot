@@ -35,9 +35,11 @@ import { PlayerSearchInput } from './PlayerSearchInput';
 import { fetchIsTwoWayPlayer } from './playerSearch';
 import CustomSelect from '../shared/CustomSelect';
 import type { SelectOption } from '../shared/CustomSelect';
-import { useSiteSettings, showdownSets } from '../shared/SiteSettingsContext';
+import { useSiteSettings } from '../shared/SiteSettingsContext';
+import { showdownSets } from '../../functions/showdownSets';
 import { hasTeamColorChartSet, hasVariableSpeedSet } from '../../functions/showdownSets';
-import { setSelectOption } from '../shared/SetBadge';
+import { FORM_DEFAULTS } from './customCardDefaults';
+import { setSelectOption } from '../shared/setSelectOptions';
 import { InfoTooltip } from '../shared/InfoTooltip';
 import { ERA_OPTIONS } from './eraOptions';
 import { WhatsNewBanner } from '../shared/WhatsNewBanner';
@@ -139,50 +141,6 @@ export interface CustomCardFormState {
     randomize?: boolean; // Tags if user randomly generated the card
     name_original?: string; // Original name inputted by user
 }
-
-/** Default values for the custom card form */
-export const FORM_DEFAULTS: CustomCardFormState = {
-    name: "", 
-    player_id: null,
-    player_type_override: undefined,
-    team_override: null,
-    year: "", 
-    stats_period_type: "REGULAR", 
-    start_date: null, 
-    end_date: null, 
-    split: null,
-    league: 'MLB',
-    team_selection: 'GAMES_PLAYED',
-    two_way: false,
-
-    expansion: "BS", 
-    set_number: null, 
-    edition: "NONE",
-    add_one_to_set_year: false,
-    set_year: null,
-    show_year_text: false,
-    disable_display_text_on_card: false,
-
-    image_source: "AUTO", 
-    image_parallel: "NONE", 
-    image_parallel_coloring: "DEFAULT",
-    image_coloring: "PRIMARY", 
-    image_glow_multiplier: "1",
-    image_url: null, 
-    image_upload: null,
-
-    is_bordered: false, 
-    is_dark_mode: false, 
-    hide_team_logo: false,
-    is_team_colored_chart: false,
-    stat_highlights_type: "NONE", 
-    nickname_index: "NONE", 
-    
-    chart_version: "1",
-    era: "DYNAMIC",
-    is_variable_speed_00_01: false,
-    stat_normalizer: "NONE"
-};
 
 /** Form sections in the Card Settings panel */
 type FormSectionName = 'Player' | 'Set' | 'Image' | 'Chart';
@@ -291,7 +249,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
     const [showdownBotCardData, setShowdownBotCardData] = useState<ShowdownBotCardAPIResponse | null>(null);
     const [isProcessingCard, setIsProcessingCard] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
-    const [query, _] = useState("");
+    const [query] = useState("");
     const [isFormCollapsed, setIsFormCollapsed] = useState(false);
     // True once the expand transition finishes; panel content is clipped until then
     const [isFormSettled, setIsFormSettled] = useState(true);
@@ -535,7 +493,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
     /** Logged with each build so the Release Builder's embedded builds are told apart from this tab's. */
     const generationSource = embed ? 'web_release_builder' : 'web_customs_tab';
 
-    const submitCard = async (card_payload: any) => {
+    const submitCard = async (card_payload: CustomCardFormState) => {
         // Implement your submit logic here
 
         try {
@@ -550,7 +508,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
             console.log("Building card with form data:", card_payload);
 
             // Prepare payload based on image source
-            let finalPayload = { ...card_payload };
+            const finalPayload: CustomCardFormState & { datasource?: string; situation_code?: string } = { ...card_payload };
             finalPayload.two_way = !!card_payload.two_way && isTwoWaySetSupported;
             // Two-way builds each side with its own type; a team override only fits a single-season period
             if (finalPayload.two_way || !finalPayload.player_type_override) delete finalPayload.player_type_override;
@@ -690,7 +648,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
         if (isProcessingCard) return; 
 
         // Define language shown to user 
-        var elements: string[] = [];
+        const elements: string[] = [];
         if (form.year.length > 0) {
             elements.push(`${form.year}`);
         }

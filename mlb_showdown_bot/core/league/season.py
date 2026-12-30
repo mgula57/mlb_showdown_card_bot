@@ -136,6 +136,12 @@ class LeagueSeasonRunner:
         repeated = [abbr for abbr, count in abbreviations.items() if count > 1]
         if repeated:
             raise LeagueSeasonError(f"Every team needs its own abbreviation - {', '.join(repeated)} is used more than once.")
+        if not (self.season.get('config') or {}).get('postseason') and len(teams) < self.config.postseason.teams:
+            # NEVER SAVED: PLAY WHAT THE SETTINGS FORM SHOWS A LEAGUE TOO SMALL FOR THE DEFAULT BRACKET
+            self.config.postseason = BracketConfig(teams=2, series_lengths=[7])
+            self.db.update_league_season_config(self.season_id, self.config.model_dump())
+        if self.config.postseason.teams > len(teams):  # E.G. A REDRAFT WITH FEWER TEAMS KEPT LAST SEASON'S BRACKET
+            raise LeagueSeasonError(f"The postseason is set to {self.config.postseason.teams} teams, but this league has {len(teams)}. Pick a smaller postseason first.")
         self.validate_rosters()
 
         keys = [team['abbreviation'] for team in teams]
@@ -183,7 +189,7 @@ class LeagueSeasonRunner:
             case SimTarget.WEEK:
                 return sum(1 for g in scheduled if g['day'] in days[:7]) or len(self.db.get_league_teams(self.season_id))
             case _:
-                return len(scheduled) + sum(self.config.postseason.series_lengths) * max(1, self.config.postseason.teams // 2)
+                return len(scheduled) + self.config.postseason.max_games
 
     def run(self, target: SimTarget, progress_callback: Optional[Callable[[int], None]] = None) -> None:
         """Play one chunk and save everything it produced in one write."""

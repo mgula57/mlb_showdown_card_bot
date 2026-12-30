@@ -10,7 +10,8 @@ import CustomSelect from '../shared/CustomSelect';
 import { expansionOptions, editionOptions } from '../customs/cardStyle';
 import { buttonClass } from '../shared/buttonStyles';
 import { choiceClass } from '../shared/choiceStyles';
-import { SetBadge, SET_SELECT_OPTIONS } from '../shared/SetBadge';
+import { SetBadge } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 
 /** Editions offered as gallery filters (the rest of `editionOptions` rarely appear in a gallery). */
 const GALLERY_EDITION_FILTERS = new Set(['CC', 'SS', 'RS', 'ASG', 'WBC', 'POST']);
@@ -509,7 +510,7 @@ export const GalleryTabContent: React.FC<GalleryTabContentProps> = ({ user, toke
             )}
 
             {/* Modal for selected card */}
-            <div className={!!selectedCard ? '' : 'hidden pointer-events-none'}>
+            <div className={selectedCard ? '' : 'hidden pointer-events-none'}>
                 <Modal isVisible={!!selectedCard} onClose={() => setSelectedCard(null)} size="lg">
                     <CardDetail
                         showdownBotCardData={selectedCard ? { card: selectedCard } as ShowdownBotCardAPIResponse : undefined}

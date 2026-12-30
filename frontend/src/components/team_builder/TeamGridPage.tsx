@@ -34,7 +34,6 @@ export function TeamGridPage<T>({
     const [error, setError] = useState<string | null>(null);
 
     const load = useCallback((pageOffset: number, append: boolean) => {
-        (append ? setIsLoadingMore : setIsLoading)(true);
         fetchPage(pageOffset, PAGE_SIZE)
             .then(page => {
                 setItems(prev => append ? [...prev, ...page] : page);
@@ -47,6 +46,11 @@ export function TeamGridPage<T>({
     }, [fetchPage]);
 
     // Re-run from the top whenever the fetcher identity changes (e.g. its era/set changed).
+    const [loadedFetchPage, setLoadedFetchPage] = useState(() => fetchPage);
+    if (loadedFetchPage !== fetchPage) {
+        setLoadedFetchPage(() => fetchPage);
+        setIsLoading(true);
+    }
     useEffect(() => { load(0, false); }, [load]);
 
     const observerRef = useRef<IntersectionObserver | null>(null);
@@ -55,6 +59,7 @@ export function TeamGridPage<T>({
         if (!node) return;
         observerRef.current = new IntersectionObserver(entries => {
             if (entries[0]?.isIntersecting && hasMore && !isLoading && !isLoadingMore) {
+                setIsLoadingMore(true);
                 load(offset + PAGE_SIZE, true);
             }
         }, { rootMargin: '600px' });

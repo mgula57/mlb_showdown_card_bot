@@ -123,7 +123,7 @@ export type CardDatabaseRecord = {
     color_secondary?: string | null;
 
     // Metadata
-    positions_and_defense: Record<string, any>; // JSON object
+    positions_and_defense: Record<string, number>; // JSON object
     positions_and_defense_string: string;
     positions_list: string[];
     ip?: number | null;
@@ -155,7 +155,7 @@ export type CardDatabaseRecord = {
     awards_list: string[];
     is_hof: boolean;
     is_small_sample_size: boolean;
-    stat_highlights_list: any; // JSON array
+    stat_highlights_list: string[]; // JSON array
     stat_source?: string | null;
 
     // Chart
@@ -163,8 +163,8 @@ export type CardDatabaseRecord = {
     outs: number;
     is_pitcher: boolean;
     is_chart_outlier: boolean;
-    chart_ranges: any; // JSON object
-    chart_values: any; // JSON object
+    chart_ranges: Record<string, string>; // JSON object
+    chart_values: Record<string, number>; // JSON object
 
     // Card Misc
     is_errata: boolean;
@@ -254,7 +254,7 @@ export interface TeamHierarchyRecord {
  * });
  * ```
  */
-export async function fetchCardData(source: CardSource, payload: Record<string, any>, token?: string | null, signal?: AbortSignal) : Promise<CardDatabaseRecord[]> {
+export async function fetchCardData(source: CardSource, payload: Record<string, unknown>, token?: string | null, signal?: AbortSignal) : Promise<CardDatabaseRecord[]> {
 
     const res = await fetch(`${API_BASE}/cards/search`, {
         method: "POST",

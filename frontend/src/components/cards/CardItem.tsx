@@ -6,7 +6,7 @@ import { CardChart } from "./card_elements/CardChart";
 import { ChartDieOverlay } from "./card_elements/ChartDieOverlay";
 import CardCommand from "./card_elements/CardCommand";
 import { cardSecondaryStyle, getContrastTextColor } from "../../functions/colors";
-import { showdownSets } from "../shared/SiteSettingsContext";
+import { showdownSets } from '../../functions/showdownSets';
 import { SetBadge } from "../shared/SetBadge";
 import { CardSource } from "../../types/cardSource";
 import { FaStar, FaBook, FaScrewdriverWrench, FaHatWizard, FaWandMagicSparkles } from 'react-icons/fa6';

@@ -20,21 +20,6 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { useAuth } from "../auth/AuthContext";
 
-/**
- * Available MLB Showdown sets, in site order. `name` and `abbr` are what `SetBadge` prints;
- * `tone` is the set's color (red for 2000, 2001 and Classic, navy for the rest).
- */
-export const showdownSets: Array<{ value: string; name: string; abbr: string; tone: 'red' | 'blue'; }> = [
-    { value: "2000", name: "2000", abbr: "'00", tone: "red" },
-    { value: "2001", name: "2001", abbr: "'01", tone: "red" },
-    { value: "CLASSIC", name: "Classic", abbr: "CLS", tone: "red" },
-    { value: "2002", name: "2002", abbr: "'02", tone: "blue" },
-    { value: "2003", name: "2003", abbr: "'03", tone: "blue" },
-    { value: "2004", name: "2004", abbr: "'04", tone: "blue" },
-    { value: "2005", name: "2005", abbr: "'05", tone: "blue" },
-    { value: "EXPANDED", name: "Expanded", abbr: "EXP", tone: "blue" },
-];
-
 /** Available theme options for the application */
 type Theme = 'light' | 'dark' | 'system';
 

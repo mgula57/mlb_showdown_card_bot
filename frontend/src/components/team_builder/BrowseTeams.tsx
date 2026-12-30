@@ -3,19 +3,21 @@ import { useNavigate } from 'react-router-dom';
 import { FaLayerGroup, FaStar, FaUsers, FaClockRotateLeft, FaTrophy } from 'react-icons/fa6';
 import { fetchPublicTeams, type TeamSummary } from '../../api/userTeams';
 import { fetchHistoricalTeams, type HistoricalTeam, fetchEraTeams, type EraTeam, ALL_TIME_ERA_KEY } from '../../api/mlbAPI';
-import { SET_SELECT_OPTIONS } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 import { TeamPreviewCard, TeamPreviewCardSkeleton } from './TeamPreviewCard';
 import { TeamSearchInput } from './TeamSearchInput';
 import { matchesTeamQuery } from './teamSearch';
 import { CommunityTeams } from './CommunityTeams';
 import { FeaturedCollections } from './FeaturedCollections';
-import { HistoricalTeams, type HistoricalNavState } from './HistoricalTeams';
+import { HistoricalTeams } from './HistoricalTeams';
+import type { HistoricalNavState } from './historicalIdentity';
 import { EraTeams } from './EraTeams';
 import CustomSelect, { type SelectOption } from '../shared/CustomSelect';
 
 import { SectionBand } from '../shared/SectionBand';
 import { headingClass } from '../shared/headingStyles';
 import { EmptyState } from '../shared/EmptyState';
+import { useAsyncData } from '../../hooks/useAsyncData';
 type BrowseType = 'all' | 'featured' | 'community' | 'historical' | 'era';
 
 const TYPE_OPTIONS: SelectOption[] = [
@@ -126,7 +128,9 @@ type BrowseTeamsProps = {
     myTeams?: TeamSummary[];
 };
 
-export function BrowseTeams({ onOpenTeam, horizontalPadding, currentUserId, myTeams = [] }: BrowseTeamsProps) {
+const NO_TEAMS: TeamSummary[] = [];
+
+export function BrowseTeams({ onOpenTeam, horizontalPadding, currentUserId, myTeams = NO_TEAMS }: BrowseTeamsProps) {
     const navigate = useNavigate();
     const [type, setType] = useState<BrowseType>(loadStoredBrowseType);
     const [setFilter, setSetFilter] = useState<string>(loadStoredSetFilter);
@@ -137,13 +141,6 @@ export function BrowseTeams({ onOpenTeam, horizontalPadding, currentUserId, myTe
     // "All Sets" (empty) means no set filter at all; picking a specific set here filters
     // everywhere — Historical, Era, Featured, and Community.
     const effectiveSet = setFilter;
-
-    // Re-apply the remembered filters after mount too, in case they changed in
-    // another tab between the lazy-init read and this component mounting.
-    useEffect(() => {
-        setType(loadStoredBrowseType());
-        setSetFilter(loadStoredSetFilter());
-    }, []);
 
     // Remember scroll position while this tab is the one actually on screen. It stays mounted
     // (but `hidden`) behind the other tabs, so `offsetParent` guards against a background tab's
@@ -188,55 +185,48 @@ export function BrowseTeams({ onOpenTeam, horizontalPadding, currentUserId, myTe
     }, []);
 
     const q = query.trim();
-    const [hits, setHits] = useState<Hit[] | null>(null);
-    const [searching, setSearching] = useState(false);
 
     // Unified search across public + historical teams. Only runs for the "all" type — the
     // scoped types delegate to their own components' search paths.
-    useEffect(() => {
-        if (type !== 'all' || !q) { setHits(null); setSearching(false); return; }
-        let cancelled = false;
-        setSearching(true);
-        const timer = setTimeout(async () => {
-            const [publicTeams, historical, eraTeams] = await Promise.all([
-                fetchPublicTeams(['official', 'user'], 60, 0, q).catch(() => [] as TeamSummary[]),
-                fetchHistoricalTeams({ q, showdownSet: effectiveSet, limit: 40 })
-                    .then(r => r.teams).catch(() => [] as HistoricalTeam[]),
-                fetchEraTeams({ era: ALL_TIME_ERA_KEY, q, showdownSet: effectiveSet, limit: 40 })
-                    .then(r => r.teams).catch(() => [] as EraTeam[]),
-            ]);
-            if (cancelled) return;
-            const isOwn = (t: TeamSummary) => !!currentUserId && t.user_id === currentUserId;
-            // A team with no explicit `allowed_sets` restriction still matches every set.
-            const matchesSet = (t: TeamSummary) =>
-                !effectiveSet || !t.allowed_sets || t.allowed_sets.length === 0 || t.allowed_sets.includes(effectiveSet);
-            // In-progress drafts don't belong in Browse — the viewer's own included.
-            const merged: Hit[] = [
-                // The user's own teams (including private ones) aren't in the public payload.
-                ...myTeams.filter(t => !t.is_drafting && matchesTeamQuery(t, q))
-                    .map(team => ({ kind: 'public' as const, team })),
-                ...publicTeams.filter(t => !isOwn(t) && !t.is_drafting && matchesSet(t))
-                    .map(team => ({ kind: 'public' as const, team })),
-                ...historical.map(team => ({ kind: 'historical' as const, team })),
-                ...eraTeams.map(team => ({ kind: 'era' as const, team })),
-            ];
-            merged.sort((a, b) => {
-                const an = a.team.name.toLowerCase() === q.toLowerCase() ? 0 : 1;
-                const bn = b.team.name.toLowerCase() === q.toLowerCase() ? 0 : 1;
-                if (an !== bn) return an - bn;
-                const ao = a.kind === 'public' && isOwn(a.team) ? 0 : 1;
-                const bo = b.kind === 'public' && isOwn(b.team) ? 0 : 1;
-                if (ao !== bo) return ao - bo;
-                const at = a.kind === 'public' ? (a.team.source ?? 'user') : a.kind;
-                const bt = b.kind === 'public' ? (b.team.source ?? 'user') : b.kind;
-                if (TYPE_RANK[at] !== TYPE_RANK[bt]) return TYPE_RANK[at] - TYPE_RANK[bt];
-                return (b.team.total_points ?? 0) - (a.team.total_points ?? 0);
-            });
-            setHits(merged);
-            setSearching(false);
-        }, 300);
-        return () => { cancelled = true; clearTimeout(timer); };
+    const loadHits = useMemo(() => type !== 'all' || !q ? null : async () => {
+        const [publicTeams, historical, eraTeams] = await Promise.all([
+            fetchPublicTeams(['official', 'user'], 60, 0, q).catch(() => [] as TeamSummary[]),
+            fetchHistoricalTeams({ q, showdownSet: effectiveSet, limit: 40 })
+                .then(r => r.teams).catch(() => [] as HistoricalTeam[]),
+            fetchEraTeams({ era: ALL_TIME_ERA_KEY, q, showdownSet: effectiveSet, limit: 40 })
+                .then(r => r.teams).catch(() => [] as EraTeam[]),
+        ]);
+        const isOwn = (t: TeamSummary) => !!currentUserId && t.user_id === currentUserId;
+        // A team with no explicit `allowed_sets` restriction still matches every set.
+        const matchesSet = (t: TeamSummary) =>
+            !effectiveSet || !t.allowed_sets || t.allowed_sets.length === 0 || t.allowed_sets.includes(effectiveSet);
+        // In-progress drafts don't belong in Browse — the viewer's own included.
+        const merged: Hit[] = [
+            // The user's own teams (including private ones) aren't in the public payload.
+            ...myTeams.filter(t => !t.is_drafting && matchesTeamQuery(t, q))
+                .map(team => ({ kind: 'public' as const, team })),
+            ...publicTeams.filter(t => !isOwn(t) && !t.is_drafting && matchesSet(t))
+                .map(team => ({ kind: 'public' as const, team })),
+            ...historical.map(team => ({ kind: 'historical' as const, team })),
+            ...eraTeams.map(team => ({ kind: 'era' as const, team })),
+        ];
+        merged.sort((a, b) => {
+            const an = a.team.name.toLowerCase() === q.toLowerCase() ? 0 : 1;
+            const bn = b.team.name.toLowerCase() === q.toLowerCase() ? 0 : 1;
+            if (an !== bn) return an - bn;
+            const ao = a.kind === 'public' && isOwn(a.team) ? 0 : 1;
+            const bo = b.kind === 'public' && isOwn(b.team) ? 0 : 1;
+            if (ao !== bo) return ao - bo;
+            const at = a.kind === 'public' ? (a.team.source ?? 'user') : a.kind;
+            const bt = b.kind === 'public' ? (b.team.source ?? 'user') : b.kind;
+            if (TYPE_RANK[at] !== TYPE_RANK[bt]) return TYPE_RANK[at] - TYPE_RANK[bt];
+            return (b.team.total_points ?? 0) - (a.team.total_points ?? 0);
+        });
+        return merged;
     }, [type, q, effectiveSet, currentUserId, myTeams]);
+    const search = useAsyncData(loadHits, { delayMs: 300 });
+    const hits = (loadHits && search.data) || null;
+    const searching = search.isLoading;
 
     function openHistorical(team: HistoricalTeam) {
         const state: HistoricalNavState = {

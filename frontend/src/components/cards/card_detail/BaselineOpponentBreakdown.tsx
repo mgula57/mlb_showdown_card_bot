@@ -1,6 +1,7 @@
 import { type ShowdownBotCardChart } from '../../../api/showdownBotCard';
 import { darkenIfLowContrastOnWhite } from '../../../functions/colors';
-import { CardChart, buildChartRangesFromValues } from '../card_elements/CardChart';
+import { CardChart } from '../card_elements/CardChart';
+import { buildChartRangesFromValues } from '../../../functions/chartRanges';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 import { StatTile } from '../../shared/StatTile';
 import { useTheme } from '../../shared/SiteSettingsContext';

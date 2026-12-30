@@ -48,8 +48,8 @@ for teams, games_per_team in ((2, 10), (4, 20), (5, 30), (7, 162), (8, 162), (12
 
 # ----------------------------------------------------------
 print("\nBRACKET CONFIG")
-for teams, lengths, ok in ((4, [5, 7], True), (6, [3, 5, 7], True), (8, [1, 5, 7], True), (0, [], True),
-                           (4, [5], False), (4, [4, 7], False), (5, [5, 7], False)):
+for teams, lengths, ok in ((4, [5, 7], True), (6, [3, 5, 7], True), (8, [1, 5, 7], True), (12, [3, 5, 7, 7], True), (16, [3, 5, 7, 7], True), (0, [], True),
+                           (4, [5], False), (4, [4, 7], False), (5, [5, 7], False), (12, [3, 5, 7], False), (10, [3, 5, 7, 7], False)):
     try:
         BracketConfig(teams=teams, series_lengths=lengths)
         valid = True
@@ -57,6 +57,10 @@ for teams, lengths, ok in ((4, [5, 7], True), (6, [3, 5, 7], True), (8, [1, 5, 7
         valid = False
     check(f"{teams} teams {lengths} {'accepted' if ok else 'rejected'}", valid == ok)
 check("round labels end with CS and WS", [r.value for r in BracketConfig.round_labels(3)] == ['DIV', 'CS', 'WS'])
+check("four rounds start with the Wild Card", [r.value for r in BracketConfig.round_labels(4)] == ['WC', 'DIV', 'CS', 'WS'])
+for teams, lengths, most in ((0, [], 0), (2, [7], 7), (6, [3, 5, 7], 23), (12, [3, 5, 7, 7], 53), (16, [3, 5, 7, 7], 65)):
+    config = BracketConfig(teams=teams, series_lengths=lengths)
+    check(f"{teams} teams: at most {most} games", config.max_games == most, config.max_games)
 
 
 def play_out(bracket: LeagueBracket, seed: int = 1) -> LeagueBracket:
@@ -72,7 +76,7 @@ def play_out(bracket: LeagueBracket, seed: int = 1) -> LeagueBracket:
 
 
 print("\nBRACKET PLAY")
-seeds = [f"S{i}" for i in range(1, 9)]
+seeds = [f"S{i}" for i in range(1, 17)]
 six = LeagueBracket.create(BracketConfig(teams=6, series_lengths=[3, 5, 7]), seeds)
 first_round = [(six.seeds[s.high_seed], six.seeds[s.low_seed]) for s in six.series if s.round_index == 0 and not s.is_bye]
 check("6 teams: 3v6 and 4v5 play the first round", sorted(first_round) == [('S3', 'S6'), ('S4', 'S5')], first_round)
@@ -80,7 +84,17 @@ round_two = [(s.high_seed, s.low_seed) for s in six.series if s.round_index == 1
 check("6 teams: seeds 1 and 2 wait in round 2", sorted(r[0] for r in round_two) == [1, 2] and all(r[1] is None for r in round_two), round_two)
 check("6 teams: only the first round plays day 1", {s.round_index for s, *_ in six.todays_games()} == {0})
 
-for teams, lengths in ((2, [7]), (4, [5, 7]), (6, [3, 5, 7]), (8, [1, 5, 7])):
+twelve = LeagueBracket.create(BracketConfig(teams=12, series_lengths=[3, 5, 7, 7]), seeds)
+check("12 teams: seeds 1-4 wait in round 2", sorted(s.high_seed for s in twelve.series if s.round_index == 1) == [1, 2, 3, 4])
+for teams in (12, 16):  # BETTER SEED ALWAYS WINS: EVERY ROUND SHOULD PAIR BEST WITH WORST OF WHO'S LEFT
+    chalk = LeagueBracket.create(BracketConfig(teams=teams, series_lengths=[1, 1, 1, 1]), seeds)
+    while not chalk.is_complete:
+        for series, *_ in chalk.todays_games():
+            chalk.record_game(series.series_id, chalk.seeds[series.high_seed], 1)
+    pairs = [sorted((s.high_seed, s.low_seed) for s in chalk.series if s.round_index == r) for r in (1, 2, 3)]
+    check(f"{teams} teams: favorites meet in seed order", pairs == [[(1, 8), (2, 7), (3, 6), (4, 5)], [(1, 4), (2, 3)], [(1, 2)]], pairs)
+
+for teams, lengths in ((2, [7]), (4, [5, 7]), (6, [3, 5, 7]), (8, [1, 5, 7]), (12, [3, 5, 7, 7]), (16, [3, 5, 7, 7])):
     bracket = play_out(LeagueBracket.create(BracketConfig(teams=teams, series_lengths=lengths), seeds))
     check(f"{teams} teams: reaches a champion", bracket.is_complete and bracket.champion_key in seeds[:teams], bracket.champion_key)
     result = bracket.as_result({}, {})

@@ -41,7 +41,7 @@ import { UnderToolbarFill } from "./shared/UnderToolbarFill";
 import ShowdownBotLogo from "./shared/ShowdownBotLogo";
 import { useLocation } from "react-router-dom";
 import { useSiteSettings } from "./shared/SiteSettingsContext";
-import { SET_SELECT_OPTIONS_LG } from "./shared/SetBadge";
+import { SET_SELECT_OPTIONS_LG } from './shared/setSelectOptions';
 import CustomSelect from "./shared/CustomSelect";
 import { FiMenu } from "react-icons/fi";
 import { sideMenuItems } from "./side_menu/sideMenuConfig";
@@ -151,7 +151,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     };
 
     const hasCheckedFeatures = useRef(false);
-    const featureStatuses = useRef<Record<string, FeatureStatus>>({});
+    const [featureStatuses, setFeatureStatuses] = useState<Record<string, FeatureStatus>>({});
 
     // When loaded, check feature statuses
     useEffect(() => {
@@ -160,7 +160,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
         const checkFeatures = async () => {
             hasCheckedFeatures.current = true;
             const statuses = await fetchFeatureStatuses();
-            featureStatuses.current = statuses;
+            setFeatureStatuses(statuses);
             console.log('Feature Statuses:', statuses);
         };
         checkFeatures();
@@ -189,7 +189,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
     // Find the corresponding menu item for the current route
     const selectedMenuItem = sideMenuItems.find(item => item.path.includes(locationName));
-    const selectedMenuItemStatus = selectedMenuItem ? featureStatuses.current[selectedMenuItem.text.toLowerCase()] : null;
+    const selectedMenuItemStatus = selectedMenuItem ? featureStatuses[selectedMenuItem.text.toLowerCase()] : null;
 
     /**
      * Effect: Persist desktop sidebar state to localStorage

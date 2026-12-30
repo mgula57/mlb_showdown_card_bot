@@ -39,6 +39,8 @@ import {
 
 // Extend TanStack Table's ColumnMeta interface to support custom CSS classes
 declare module "@tanstack/react-table" {
+    // The type parameters must match TanStack's declaration to merge with it
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     interface ColumnMeta<TData, TValue> {
         /** Optional CSS class name to apply to column cells */
         className?: string;
@@ -53,6 +55,8 @@ export type BasicDataTableProps<TData> = {
     /** Array of data objects to display in the table */
     data: TData[];
     /** Column definitions including headers, accessors, and rendering */
+    // A table mixes value types across its columns, which TanStack only types with `any`
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     columns: ColumnDef<TData, any>[];
     /** Optional CSS class name for additional table styling */
     className?: string;

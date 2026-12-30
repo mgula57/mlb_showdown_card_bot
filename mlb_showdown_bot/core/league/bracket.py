@@ -28,16 +28,27 @@ class BracketConfig(BaseModel):
         4: [(1, 4), (2, 3)],
         6: [(1, None), (4, 5), (2, None), (3, 6)],
         8: [(1, 8), (4, 5), (2, 7), (3, 6)],
+        12: [(1, None), (8, 9), (4, None), (5, 12), (2, None), (7, 10), (3, None), (6, 11)],
+        16: [(1, 16), (8, 9), (4, 13), (5, 12), (2, 15), (7, 10), (3, 14), (6, 11)],
     }
 
     @property
     def round_count(self) -> int:
-        return {0: 0, 2: 1, 4: 2, 6: 3, 8: 3}[self.teams]
+        return len(self.FIRST_ROUNDS.get(self.teams, [])).bit_length()  # EACH ROUND HALVES THE SERIES
+
+    @property
+    def max_games(self) -> int:
+        """Games the bracket takes if every series goes the distance."""
+        first_round = self.FIRST_ROUNDS.get(self.teams, [])
+        series_counts = [len(first_round) >> round_index for round_index in range(self.round_count)]
+        if series_counts:
+            series_counts[0] = sum(1 for _, low_seed in first_round if low_seed is not None)  # BYES AREN'T PLAYED
+        return sum(count * length for count, length in zip(series_counts, self.series_lengths))
 
     @model_validator(mode='after')
     def _valid_shape(self) -> 'BracketConfig':
-        if self.teams not in (0, 2, 4, 6, 8):
-            raise ValueError("Postseason teams must be 0, 2, 4, 6 or 8")
+        if self.teams != 0 and self.teams not in self.FIRST_ROUNDS:
+            raise ValueError(f"Postseason teams must be 0, {', '.join(str(size) for size in self.FIRST_ROUNDS)}")
         if len(self.series_lengths) != self.round_count:
             raise ValueError(f"A {self.teams}-team postseason has {self.round_count} round(s) - give one series length per round")
         if any(length < 1 or length % 2 == 0 or length > 9 for length in self.series_lengths):

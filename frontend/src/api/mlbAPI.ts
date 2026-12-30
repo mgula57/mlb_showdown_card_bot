@@ -421,7 +421,7 @@ const getDateInTimeZone = (timeZone: string): string => {
 };
 
 export const fetchSchedule = async (sportId: number, season: Season, date?: string, leagues?: League[], showdownSet?: string, signal?: AbortSignal): Promise<Schedule> => {
-    var url = `${API_BASE}/schedule?season=${season.season_id}&sport_id=${sportId}`;
+    let url = `${API_BASE}/schedule?season=${season.season_id}&sport_id=${sportId}`;
     const userTimeZone = getUserTimeZone();
     url += `&tz_name=${encodeURIComponent(userTimeZone)}`;
     if (date) {

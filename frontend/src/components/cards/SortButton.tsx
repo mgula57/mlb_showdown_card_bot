@@ -65,7 +65,9 @@ const SortButton: React.FC<SortButtonProps> = ({
     useEffect(() => {
         if (!isOpen) return;
 
-        measureAndSetDirection();
+        // Fires as soon as the menu has a size, correcting the estimate made on open
+        const observer = new ResizeObserver(() => measureAndSetDirection());
+        if (dropdownRef.current) observer.observe(dropdownRef.current);
 
         const handleUpdate = () => measureAndSetDirection();
         const handleClickOutside = (e: MouseEvent) => {
@@ -85,6 +87,7 @@ const SortButton: React.FC<SortButtonProps> = ({
         document.addEventListener('mousedown', handleClickOutside);
 
         return () => {
+            observer.disconnect();
             window.removeEventListener('resize', handleUpdate);
             window.removeEventListener('scroll', handleUpdate, true);
             document.removeEventListener('mousedown', handleClickOutside);
@@ -100,7 +103,11 @@ const SortButton: React.FC<SortButtonProps> = ({
                     type="button"
                     className="flex flex-row gap-1 items-center px-2.5 cursor-pointer hover:bg-(--background-tertiary) disabled:opacity-40 disabled:cursor-not-allowed"
                     disabled={disableSortBy}
-                    onClick={() => !disableSortBy && setIsOpen(prev => !prev)}
+                    onClick={() => {
+                        if (disableSortBy) return;
+                        if (!isOpen) measureAndSetDirection();
+                        setIsOpen(!isOpen);
+                    }}
                 >
                     <span className={INLINE_FIELD_LABEL_CLASS}>Sort</span>
                     {selectedOption.icon && <span className="text-primary">{selectedOption.icon}</span>}

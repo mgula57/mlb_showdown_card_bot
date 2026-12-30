@@ -20,7 +20,16 @@ export default tseslint.config([
     plugins: {
       'react-hooks': reactHooks,
     },
-    rules: reactHooks.configs['recommended-latest'].rules,
+    rules: {
+      ...reactHooks.configs['recommended-latest'].rules,
+      // Context hooks live beside their providers
+      'react-refresh/only-export-components': ['error', {
+        allowConstantExport: true,
+        allowExportNames: ['useAuth', 'useSiteSettings', 'useTheme'],
+      }],
+      // `const { omitted, ...rest } = obj` is how a key gets left out
+      '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
+    },
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,

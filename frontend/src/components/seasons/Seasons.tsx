@@ -502,7 +502,7 @@ export default function Seasons({ type, title, subtitle, staticSports, staticSea
             return;
         }
 
-        var standingsData: { [leagueAbbreviation: string]: Standings[] } = {};
+        let standingsData: { [leagueAbbreviation: string]: Standings[] } = {};
         let standingsFailed = false;
         setIsLoadingStandings(true);
         try {
@@ -722,7 +722,6 @@ export default function Seasons({ type, title, subtitle, staticSports, staticSea
         } catch (error) {
             console.error(`Error fetching showdown team for ${team.name} in season ${selectedSeason.season_id}:`, error);
             return null;
-        } finally {
         }
     };
 

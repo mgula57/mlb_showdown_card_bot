@@ -124,7 +124,7 @@ export default function BattingTable({ team, sportId, cardMap, onCardSelect, isS
 function BatterRow({ batter, mark, cardResponse, onCardSelect, isShowingModal, isLoadingCards }: { batter: BoxscoreTableBatter; mark?: LineupMark; cardResponse?: ShowdownBotCardAPIResponse; onCardSelect?: (card: ShowdownBotCardAPIResponse) => void; isShowingModal?: boolean; isLoadingCards?: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
     const isSmallScreen = useIsSmallScreen();
-    const { refs, floatingStyles, context } = useFloating({
+    const { refs: { setReference, setFloating }, floatingStyles, context } = useFloating({
         open: isOpen,
         onOpenChange: setIsOpen,
         placement: "right",           // start right, auto-flips if near edge
@@ -148,7 +148,7 @@ function BatterRow({ batter, mark, cardResponse, onCardSelect, isShowingModal, i
             onClick={cardResponse ? () => onCardSelect?.(cardResponse) : undefined}
         >
             <td
-                ref={refs.setReference} {...getReferenceProps()}
+                ref={setReference} {...getReferenceProps()}
                 className={`
                     pl-3 pr-2 py-1.5 text-left
                     ${indent ? 'pl-8' : ''}
@@ -173,7 +173,7 @@ function BatterRow({ batter, mark, cardResponse, onCardSelect, isShowingModal, i
             {isOpen && card && !isShowingModal && !isSmallScreen && (
                 <FloatingPortal>
                     <div
-                        ref={refs.setFloating}
+                        ref={setFloating}
                         style={floatingStyles}
                         className="z-50 w-48"
                         {...getFloatingProps()}

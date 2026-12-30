@@ -6,10 +6,11 @@ import { TeamPreviewCard, TeamPreviewCardSkeleton, type TeamPreviewData } from '
 import { TeamShelf } from './TeamShelf';
 import { TeamGridPage } from './TeamGridPage';
 import CustomSelect, { type SelectOption } from '../shared/CustomSelect';
-import type { HistoricalNavState } from './HistoricalTeams';
+import type { HistoricalNavState } from './historicalIdentity';
 
 import { InlineError } from '../shared/InlineError';
 import { EmptyState } from '../shared/EmptyState';
+import { useAsyncData } from '../../hooks/useAsyncData';
 // Label lookup falls back to the same formatting the backend uses (RosterEra.label) so a tile
 // still reads correctly before /api/seasons/eras has loaded.
 const eraLabel = (eraKey: string, eras: RosterEra[]): string =>
@@ -62,9 +63,6 @@ export function EraTeams({ horizontalPadding, hideSearch = false, externalQuery,
 
     const [eras, setEras] = useState<RosterEra[]>([]);
     const [era, setEra] = useState<string>(ALL_TIME_ERA_KEY);
-    const [teams, setTeams] = useState<EraTeam[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
 
     const query = hideSearch ? (externalQuery ?? '') : '';
     const searchQuery = query.trim();
@@ -73,15 +71,12 @@ export function EraTeams({ horizontalPadding, hideSearch = false, externalQuery,
         fetchRosterEras().then(setEras).catch(() => setEras([]));
     }, []);
 
-    useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        fetchEraTeams({ era, showdownSet: userShowdownSet, q: searchQuery || undefined, limit: 60 })
-            .then(result => { if (!cancelled) setTeams(result.teams); })
-            .catch(err => { if (!cancelled) setError(err.message ?? 'Failed to load era teams.'); })
-            .finally(() => { if (!cancelled) setLoading(false); });
-        return () => { cancelled = true; };
-    }, [era, userShowdownSet, searchQuery]);
+    const loadTeams = useCallback(
+        () => fetchEraTeams({ era, showdownSet: userShowdownSet, q: searchQuery || undefined, limit: 60 }).then(result => result.teams),
+        [era, userShowdownSet, searchQuery],
+    );
+    const { data: teams = [], error: loadError, isLoading: loading } = useAsyncData(loadTeams);
+    const error = loadError ? (loadError as Error).message ?? 'Failed to load era teams.' : null;
 
     // Navigate to the team's own shareable detail page. Identity is passed via nav state so the
     // detail view renders instantly; a cold link resolves identity server-side.

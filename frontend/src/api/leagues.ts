@@ -150,7 +150,7 @@ export type LeagueJoinRequest = {
 };
 
 export type BracketConfig = {
-    /** 0, 2, 4, 6 or 8. 6 gives the top 2 seeds a first-round bye. */
+    /** 0, 2, 4, 6, 8, 12 or 16. 6 gives the top 2 seeds a first-round bye, 12 the top 4. */
     teams: number;
     /** One odd length per round, first round first. */
     series_lengths: number[];

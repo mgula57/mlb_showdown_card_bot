@@ -8,7 +8,7 @@ import { NEUTRAL_MANAGER, managerPayload, type ManagerPreference } from '../../a
 import { useSiteSettings } from '../shared/SiteSettingsContext';
 import { useGameRulesForGame } from '../../hooks/useGameRules';
 import { GameRulesForGame } from '../games/rules/GameRulesForGame';
-import { SET_SELECT_OPTIONS } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 import { BetaBadge } from '../shared/BetaBadge';
 import { fetchUserTeams, type TeamSummary } from '../../api/userTeams';
 import {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useMemo, useState } from "react";
 import { FaTrophy } from "react-icons/fa6";
 import { fetchSeasonLeaders, type LeadersGroup, type PlayerLeader } from "../../api/mlbAPI";
 import { fetchCardById, type ShowdownBotCardAPIResponse } from "../../api/showdownBotCard";
@@ -13,6 +13,7 @@ import { Eyebrow } from "../shared/Eyebrow";
 import { CarouselRow } from "../shared/CarouselRow";
 import { Tabs, type TabItem } from "../shared/Tabs";
 import { Plate } from '../shared/Plate';
+import { useAsyncData } from '../../hooks/useAsyncData';
 
 // =============================================================================
 // MARK: - Category Definitions
@@ -79,43 +80,29 @@ type SeasonLeadersProps = {
     isActive: boolean;
 };
 
+const NO_LEADER_GROUPS: LeadersGroup[] = [];
+
 // =============================================================================
 // MARK: - Component
 // =============================================================================
 
-export default function SeasonLeaders({ seasonId, season, showdownSet, sportId, isActive }: SeasonLeadersProps) {
+export default function SeasonLeaders({ seasonId, season, showdownSet, isActive }: SeasonLeadersProps) {
 
-    const [leaderGroups, setLeaderGroups] = useState<LeadersGroup[]>([]);
-    const [cardMap, setCardMap] = useState<Record<string, CardDatabaseRecord>>({});
-    const [isLoadingLeaders, setIsLoadingLeaders] = useState(false);
-    const [isLoadingCards, setIsLoadingCards] = useState(false);
     const [filterGroup, setFilterGroup] = useState<FilterGroup>('hitting');
     const [selectedModalCard, setSelectedModalCard] = useState<ShowdownBotCardAPIResponse | null>(null);
     const [isLoadingModalCard, setIsLoadingModalCard] = useState(false);
 
-    const hasLoadedRef = useRef(false);
-    const lastSeasonIdRef = useRef<string | null>(null);
+    // Fetch leaders when the tab first becomes active, and again when the season changes
+    const [requestedSeasonId, setRequestedSeasonId] = useState<string | null>(null);
+    if (isActive && requestedSeasonId !== seasonId) setRequestedSeasonId(seasonId);
 
-    // Fetch leaders when tab first becomes active or season/sport changes
-    useEffect(() => {
-        if (!isActive) return;
-
-        const seasonChanged = lastSeasonIdRef.current !== seasonId;
-        if (hasLoadedRef.current && !seasonChanged) return;
-
-        lastSeasonIdRef.current = seasonId;
-        hasLoadedRef.current = false;
-
-        setLeaderGroups([]);
-        setCardMap({});
-        setIsLoadingLeaders(true);
-
+    const loadLeaders = useMemo(() => requestedSeasonId === null ? null : () => {
         const hittingCategoryIds = BATTING_CATEGORIES.map(c => c.id);
         const pitchingCategoryIds = PITCHING_CATEGORIES.map(c => c.id);
 
-        Promise.all([
-            fetchSeasonLeaders(seasonId, hittingCategoryIds, ['hitting'], 5),
-            fetchSeasonLeaders(seasonId, pitchingCategoryIds, ['pitching'], 5),
+        return Promise.all([
+            fetchSeasonLeaders(requestedSeasonId, hittingCategoryIds, ['hitting'], 5),
+            fetchSeasonLeaders(requestedSeasonId, pitchingCategoryIds, ['pitching'], 5),
         ])
             .then(([hittingRes, pitchingRes]) => {
                 const combined = [...hittingRes.leaders, ...pitchingRes.leaders];
@@ -127,29 +114,29 @@ export default function SeasonLeaders({ seasonId, season, showdownSet, sportId, 
                     seen.add(key);
                     return true;
                 });
-                setLeaderGroups(deduped);
                 console.log('Fetched season leaders:', deduped);
-                hasLoadedRef.current = true;
+                return deduped;
             })
             .catch(err => {
                 console.error('Failed to fetch season leaders:', err);
-                hasLoadedRef.current = true;
-            })
-            .finally(() => setIsLoadingLeaders(false));
-    }, [isActive, seasonId, sportId]);
+                throw err;
+            });
+    }, [requestedSeasonId]);
+    const leadersRequest = useAsyncData(loadLeaders);
+    const isLoadingLeaders = leadersRequest.isLoading;
+    const leaderGroups = (!isLoadingLeaders && !leadersRequest.error && leadersRequest.data) || NO_LEADER_GROUPS;
 
     // Build card map when leader groups or showdown set changes
-    useEffect(() => {
-        if (leaderGroups.length === 0) return;
+    const loadCards = useMemo(() => {
+        if (leaderGroups.length === 0) return null;
 
         const allEntries: PlayerLeader[] = leaderGroups.flatMap(g => g.leaders ?? []);
         const uniqueIds = Array.from(
             new Set(allEntries.map(e => String(e.person?.id)).filter(Boolean))
         );
-        if (uniqueIds.length === 0) return;
+        if (uniqueIds.length === 0) return null;
 
-        setIsLoadingCards(true);
-        fetchCardData(CardSource.BOT, {
+        return () => fetchCardData(CardSource.BOT, {
             mlb_id: uniqueIds,
             year: season,
             showdown_set: showdownSet,
@@ -170,11 +157,15 @@ export default function SeasonLeaders({ seasonId, season, showdownSet, sportId, 
                     }
                 });
                 console.log('Fetched leader cards from card_bot:', map);
-                setCardMap(map);
+                return map;
             })
-            .catch(err => console.error('Failed to fetch leader cards:', err))
-            .finally(() => setIsLoadingCards(false));
+            .catch(err => {
+                console.error('Failed to fetch leader cards:', err);
+                throw err;
+            });
     }, [leaderGroups, season, showdownSet]);
+    const { data: cardData, isLoading: isLoadingCards } = useAsyncData(loadCards);
+    const cardMap: Record<string, CardDatabaseRecord> = (leaderGroups.length > 0 && cardData) || {};
 
     // Lazily fetch the full nested card for the detail modal (card_bot rows are flat/summary only)
     const handleCardClick = (record: CardDatabaseRecord) => {

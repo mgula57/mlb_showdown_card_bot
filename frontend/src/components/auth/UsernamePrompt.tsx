@@ -88,7 +88,7 @@ export const UsernamePrompt: React.FC<UsernamePromptProps> = ({ userId, onComple
             }
 
             onComplete();
-        } catch (err) {
+        } catch {
             setError('An unexpected error occurred');
             setSaving(false);
         }

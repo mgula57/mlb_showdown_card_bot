@@ -57,13 +57,15 @@ function RecentSimsColumn({ title, seasons, loading, error, emptyNote, onOpenSea
  * the full history/leaderboard a scroll away.
  */
 export function RecentSims({ token, onOpenSeason }: Props) {
-    const [mine, setMine] = useState<SimSeasonListItem[] | null>(null);
+    const [fetchedMine, setMine] = useState<SimSeasonListItem[] | null>(null);
     const [mineError, setMineError] = useState<string | null>(null);
     const [community, setCommunity] = useState<SimSeasonListItem[] | null>(null);
     const [communityError, setCommunityError] = useState<string | null>(null);
 
+    const mine = token ? fetchedMine : [];
+
     useEffect(() => {
-        if (!token) { setMine([]); return; }
+        if (!token) return;
         let stale = false;
         fetchSimHistory(token, undefined, true)
             .then(data => { if (!stale) setMine(data); })

@@ -9,18 +9,20 @@ import { InlineError } from '../../shared/InlineError';
 import { buttonClass } from '../../shared/buttonStyles';
 
 /** Rounds each bracket size plays - mirrors `BracketConfig.round_count` on the server. */
-const ROUNDS_FOR_TEAMS: Record<number, number> = { 0: 0, 2: 1, 4: 2, 6: 3, 8: 3 };
+const ROUNDS_FOR_TEAMS: Record<number, number> = { 0: 0, 2: 1, 4: 2, 6: 3, 8: 3, 12: 4, 16: 4 };
+/** Seeds that skip the first round, for the sizes that have byes. */
+const BYES_FOR_TEAMS: Record<number, number> = { 6: 2, 12: 4 };
 const SERIES_LENGTH_OPTIONS = [1, 3, 5, 7, 9].map(n => ({ value: String(n), label: n === 1 ? 'One game' : `Best of ${n}` }));
 
 /** Round names counted back from the final. */
 function roundName(index: number, roundCount: number): string {
     const fromFinal = roundCount - 1 - index;
-    return ['Final', 'Semifinals', 'Quarterfinals'][fromFinal] ?? `Round ${index + 1}`;
+    return ['Final', 'Semifinals', 'Quarterfinals'][fromFinal] ?? 'First round';
 }
 
-/** Default series lengths for a bracket size: shortest first, a best-of-7 final. */
+/** Default series lengths for a bracket size: shortest first, ending in a best-of-7. */
 function defaultLengths(roundCount: number): number[] {
-    return [3, 5, 7].slice(3 - roundCount);
+    return roundCount > 3 ? [3, 5, 7, 7] : [3, 5, 7].slice(3 - roundCount);
 }
 
 type Props = {
@@ -32,6 +34,12 @@ type Props = {
     canEdit: boolean;
     onSaved: () => void;
 };
+
+function bracketLabel(teams: number): string {
+    if (teams === 0) return 'No postseason';
+    const byes = BYES_FOR_TEAMS[teams];
+    return byes ? `${teams} teams (top ${byes} get a bye)` : `${teams} teams`;
+}
 
 /** Schedule length and postseason bracket for a season. Read-only unless `canEdit`. */
 export function SeasonConfigForm({ token, leagueId, seasonNumber, initial, teamCount, canEdit, onSaved }: Props) {
@@ -85,7 +93,7 @@ export function SeasonConfigForm({ token, leagueId, seasonNumber, initial, teamC
                 <FormDropdown
                     label="Postseason teams"
                     selectedOption={String(config.postseason.teams)}
-                    options={bracketSizes.map(n => ({ value: String(n), label: n === 0 ? 'No postseason' : n === 6 ? '6 teams (top 2 get a bye)' : `${n} teams` }))}
+                    options={bracketSizes.map(n => ({ value: String(n), label: bracketLabel(n) }))}
                     onChange={v => setTeams(Number(v))}
                     disabled={!canEdit}
                 />

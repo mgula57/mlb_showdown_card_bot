@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { ReleaseCreatePayload } from '../../api/releases';
 import FormInput from '../customs/FormInput';
 import { useSiteSettings } from '../shared/SiteSettingsContext';
-import { SET_SELECT_OPTIONS } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 import { FaPlus, FaSpinner } from 'react-icons/fa6';
 import CustomSelect from '../shared/CustomSelect';
 

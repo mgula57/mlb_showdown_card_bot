@@ -5,7 +5,7 @@ import FormInput from '../customs/FormInput';
 import NumberInput from '../customs/NumberInput';
 import FormEnabler from '../customs/FormEnabler';
 import { SetBadge } from '../shared/SetBadge';
-import { showdownSets } from '../shared/SiteSettingsContext';
+import { showdownSets } from '../../functions/showdownSets';
 import FormSection from '../customs/FormSection';
 import { PlayerRestrictionFields } from './PlayerRestrictionFields';
 import { HAND_OPTIONS, type PlayerFilters } from '../../domain/playerFilters';
@@ -74,9 +74,12 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
         const timer = setTimeout(() => setSavedColorsAsDefault(false), 2500);
         return () => clearTimeout(timer);
     }, [savedColorsAsDefault]);
-    useEffect(() => {
+    const colorKey = `${team.primary_color}|${team.secondary_color}`;
+    const [confirmedColorKey, setConfirmedColorKey] = useState(colorKey);
+    if (confirmedColorKey !== colorKey) {
+        setConfirmedColorKey(colorKey);
         setSavedColorsAsDefault(false);
-    }, [team.primary_color, team.secondary_color]);
+    }
 
     const isChallengeTeam = team.creation_source === 'challenge';
     const pf = (team.player_filters ?? {}) as PlayerFilters;

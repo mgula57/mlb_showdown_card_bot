@@ -247,7 +247,7 @@ function ReelSegmentPlayer({ segment, isActive, autoplay, onDone, onCardSelect }
     });
 
     const controlsRef = useRef(controls);
-    controlsRef.current = controls;
+    useEffect(() => { controlsRef.current = controls; });
     const lastIndex = timeline.frames.length - 1;
     const isAtEnd = state.cursor === lastIndex && state.phase === "idle";
 

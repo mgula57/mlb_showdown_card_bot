@@ -5,6 +5,7 @@
  */
 import type { LineupSlot, PitcherAssignment } from '../../api/userTeams';
 import type { FilterSelections } from '../cards/ShowdownCardSearch';
+import { searchPositionsFor } from '../shared/DefenseUtils';
 
 export type PendingSlot =
     | { kind: 'field'; position: string; current: LineupSlot | null }
@@ -18,12 +19,7 @@ export function getSearchFiltersForSlot(slot: PendingSlot | null): Partial<Filte
     if (!slot) return {};
     if (slot.kind === 'field') {
         if (slot.position === 'SP') return { positions: ['STARTER'] };
-        const posMap: Record<string, string[]> = {
-            C: ['C'], '1B': ['1B'], '2B': ['2B'], '3B': ['3B'],
-            SS: ['SS'], LF: ['LF/RF'], RF: ['LF/RF'], CF: ['CF'], DH: ['DH'],
-        };
-        const positions = posMap[slot.position];
-        return { ...(positions ? { positions } : {}), player_type: ['HITTER'] };
+        return { positions: searchPositionsFor(slot.position), player_type: ['HITTER'] };
     }
     if (slot.kind === 'rotation') {
         if (slot.role.startsWith('SP')) return { positions: ['STARTER'] };

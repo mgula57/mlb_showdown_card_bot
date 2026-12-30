@@ -23,7 +23,8 @@ import { CardSource } from '../../types/cardSource';
 import CustomSelect from '../shared/CustomSelect';
 import ShowdownBotLogo from '../shared/ShowdownBotLogo';
 import { useCustomizeCard } from '../customs/customizeCard';
-import { SetBadge, SET_SELECT_OPTIONS } from "../shared/SetBadge";
+import { SetBadge } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 import FormEnabler from '../customs/FormEnabler';
 
 
@@ -490,7 +491,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
             const oneDayAgo = new Date(now.getTime() - (24 * 60 * 60 * 1000)); // 24 hours ago
 
             return gameDate >= oneDayAgo;
-        } catch (error) {
+        } catch {
             console.error('Invalid date format:', activeCardData.latest_game_box_score.datetime.official_date);
             return false;
         }
@@ -549,7 +550,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
         parallel: activeCardData.card.image.parallel == "NONE" || activeCardData.card.image.parallel == undefined ? null : `PARALLEL: ${activeCardData.card.image.parallel}`,
         is_errata: activeCardData.card.is_errata ? 'ERRATA' : null,
     } : {};
-    var weeklyChangePoints = activeCardData?.in_season_trends?.pts_change?.week || null;
+    let weeklyChangePoints = activeCardData?.in_season_trends?.pts_change?.week || null;
     const isThisYearBeforeOct8th = activeCardData?.card?.year === String(new Date().getFullYear()) && (new Date().getMonth() < 9 || (new Date().getMonth() === 9 && new Date().getDate() < 8));
     const isValidStatsPeriodType = activeCardData?.card?.stats_period && ['REGULAR', 'PRESEASON', 'POSTSEASON'].includes(activeCardData.card.stats_period.type);
     if (isThisYearBeforeOct8th === false || !isValidStatsPeriodType) {

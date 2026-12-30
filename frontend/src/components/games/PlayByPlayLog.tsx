@@ -137,7 +137,8 @@ export default function PlayByPlayLog({ plays, cardMap, onCardSelect, isLoadingC
     // Re-check once card content finishes loading in (row heights settle) and whenever the visible
     // list changes (live polling can grow it, and the filter can shrink it).
     useEffect(() => {
-        checkScroll();
+        const frame = requestAnimationFrame(checkScroll);
+        return () => cancelAnimationFrame(frame);
     }, [visiblePlays, isLoadingCards]);
 
     const filterToggle = (

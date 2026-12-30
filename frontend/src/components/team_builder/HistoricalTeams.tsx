@@ -11,37 +11,16 @@ import { TeamGridPage } from './TeamGridPage';
 import CustomSelect, { type SelectOption } from '../shared/CustomSelect';
 import { FaChevronRight } from 'react-icons/fa6';
 import { TeamSearchInput } from './TeamSearchInput';
+import { asgIdentity, type HistoricalNavState } from './historicalIdentity';
 
 import { InlineError } from '../shared/InlineError';
 import { headingClass } from '../shared/headingStyles';
 import { EmptyState } from '../shared/EmptyState';
-// League team-colors for the All-Star tiles / detail header.
-export const ASG_COLORS: Record<string, { primary: string; secondary: string }> = {
-    AL: { primary: 'rgb(200,16,46)', secondary: 'rgb(255,255,255)' },
-    NL: { primary: 'rgb(0,45,114)', secondary: 'rgb(255,255,255)' },
-};
-
-/** Display identity for an All-Star team — shared by the tile and the full-detail header overlay. */
-export function asgIdentity(season: string | number, league: string) {
-    return {
-        abbr: league,
-        name: `${season} ${league} All-Stars`,
-        primary_color: ASG_COLORS[league]?.primary,
-        secondary_color: ASG_COLORS[league]?.secondary,
-    };
-}
-
-/** Identity carried on navigation so the detail view can render colors/name without re-resolving. */
-export type HistoricalNavState = {
-    abbr: string;
-    name: string;
-    primary_color?: string;
-    secondary_color?: string;
-};
-
+import { useAsyncData } from '../../hooks/useAsyncData';
 /** How many season shelves to mount at a time as the user scrolls back through history. */
 const SEASONS_PER_PAGE = 4;
 const SEARCH_LIMIT = 60;
+const NO_TEAMS: HistoricalTeam[] = [];
 
 // How many season shelves were paged in, remembered per session so navigating into a team's
 // detail page (which fully unmounts this tree) and back doesn't collapse the list back down to
@@ -125,8 +104,6 @@ function SeasonShelf({ season, teamCount, asgLeagues, showdownSet, onOpenTeam, o
     onOpenAsg: (season: number, league: string) => void;
     className?: string;
 }) {
-    const [teams, setTeams] = useState<HistoricalTeam[]>([]);
-    const [loading, setLoading] = useState(true);
     // Once loaded, real cards (and their images) are swapped for lightweight skeletons whenever
     // the shelf scrolls well outside the viewport, so a long scroll session doesn't keep every
     // previously-seen shelf's tiles resident in memory at once. Data already fetched is kept in
@@ -134,15 +111,12 @@ function SeasonShelf({ season, teamCount, asgLeagues, showdownSet, onOpenTeam, o
     const [isNearViewport, setIsNearViewport] = useState(true);
     const containerRef = useRef<HTMLDivElement | null>(null);
 
-    useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        fetchHistoricalTeams({ season, showdownSet, limit: 200 })
-            .then(result => { if (!cancelled) setTeams(result.teams); })
-            .catch(() => { if (!cancelled) setTeams([]); })
-            .finally(() => { if (!cancelled) setLoading(false); });
-        return () => { cancelled = true; };
-    }, [season, showdownSet]);
+    const loadShelf = useCallback(
+        () => fetchHistoricalTeams({ season, showdownSet, limit: 200 }).then(result => result.teams),
+        [season, showdownSet],
+    );
+    const { data: shelfTeams, error: shelfError, isLoading: loading } = useAsyncData(loadShelf);
+    const teams = (!shelfError && shelfTeams) || NO_TEAMS;
 
     useEffect(() => {
         const el = containerRef.current;
@@ -216,8 +190,6 @@ export function HistoricalTeams({ horizontalPadding, hideSearch = false, externa
     const query = hideSearch ? (externalQuery ?? '') : internalQuery;
     const setQuery = setInternalQuery;
     const [sortBy, setSortBy] = useState<SortKey>('season');
-    const [rawSearchResults, setRawSearchResults] = useState<HistoricalTeam[]>([]);
-    const [searching, setSearching] = useState(false);
 
     // Year filter — narrows the shelves (and any active search) to a single season. `null` means
     // "All Years", the default, which keeps the existing infinite-scroll-through-history behavior.
@@ -253,18 +225,13 @@ export function HistoricalTeams({ horizontalPadding, hideSearch = false, externa
 
     // Server-side search across every season — matches by name, abbreviation, or season — debounced.
     const searchQuery = query.trim();
-    useEffect(() => {
-        if (!searchQuery) { setRawSearchResults([]); setSearching(false); return; }
-        let cancelled = false;
-        setSearching(true);
-        const timer = setTimeout(() => {
-            fetchHistoricalTeams({ q: searchQuery, season: selectedSeason ?? undefined, showdownSet: userShowdownSet, limit: SEARCH_LIMIT })
-                .then(result => { if (!cancelled) setRawSearchResults(result.teams); })
-                .catch(() => { if (!cancelled) setRawSearchResults([]); })
-                .finally(() => { if (!cancelled) setSearching(false); });
-        }, 300);
-        return () => { cancelled = true; clearTimeout(timer); };
-    }, [searchQuery, selectedSeason, userShowdownSet]);
+    const loadSearch = useMemo(() => !searchQuery ? null : () =>
+        fetchHistoricalTeams({ q: searchQuery, season: selectedSeason ?? undefined, showdownSet: userShowdownSet, limit: SEARCH_LIMIT })
+            .then(result => result.teams),
+    [searchQuery, selectedSeason, userShowdownSet]);
+    const search = useAsyncData(loadSearch, { delayMs: 300 });
+    const searching = search.isLoading;
+    const rawSearchResults = (searchQuery && !search.error && search.data) || NO_TEAMS;
 
     const searchResults = useMemo(() => sortTeams(rawSearchResults, sortBy), [rawSearchResults, sortBy]);
 

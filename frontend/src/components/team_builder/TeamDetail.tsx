@@ -191,25 +191,6 @@ type TeamDetailProps = {
 };
 
 
-function getSearchFiltersForSlot(slot: PendingSlot | null): Partial<FilterSelections> {
-    if (!slot) return {};
-    if (slot.kind === 'field') {
-        if (slot.position === 'SP') return { positions: ['STARTER'] };
-        return { positions: searchPositionsFor(slot.position), player_type: ['HITTER'] };
-    }
-    if (slot.kind === 'rotation') {
-        if (slot.role.startsWith('SP')) return { positions: ['STARTER'] };
-        return { positions: ['RELIEVER', 'CLOSER'] };
-    }
-    if (slot.kind === 'bullpen') {
-        return { positions: ['RELIEVER', 'CLOSER'] };
-    }
-    if (slot.kind === 'bench') {
-        return { player_type: ['HITTER'] };
-    }
-    return {};
-}
-
 function getSettingsChanges(original: Team, pending: TeamUpdatePayload): string[] {
     const lines: string[] = [];
     if ('name' in pending && pending.name !== original.name)
@@ -505,7 +486,6 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         saveTimerRef.current = setTimeout(async () => {
             setSaveStatus('saving');
             try {
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars
                 const { team_id, user_id, created_at, updated_at, total_points, ...payload } = draft;
                 await onSave(payload);
                 setDirty(false);
@@ -525,7 +505,6 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     async function flushPendingSave() {
         if (!dirty || readOnly) return;
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { team_id, user_id, created_at, updated_at, total_points, ...payload } = draft;
         await onSave(payload);
         setDirty(false);

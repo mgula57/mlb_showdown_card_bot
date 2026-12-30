@@ -199,8 +199,10 @@ const MultiSelect = ({ label, labelDescription, options, selections, onChange, p
     useEffect(() => {
         if (!isOpen) return;
         
-        updatePosition();
         const handle = () => updatePosition();
+        // Fires as soon as the menu has a size, correcting the estimate made on open
+        const observer = new ResizeObserver(handle);
+        if (menuRef.current) observer.observe(menuRef.current);
         
         // Listen for all events that might affect positioning
         window.addEventListener('resize', handle);
@@ -208,6 +210,7 @@ const MultiSelect = ({ label, labelDescription, options, selections, onChange, p
         window.addEventListener('scroll', handle, true); // Capture phase for nested scrollers
         
         return () => {
+            observer.disconnect();
             window.removeEventListener('resize', handle);
             window.removeEventListener('orientationchange', handle);
             window.removeEventListener('scroll', handle, true);
@@ -249,7 +252,11 @@ const MultiSelect = ({ label, labelDescription, options, selections, onChange, p
                 <button
                     type="button"
                     ref={triggerRef}
-                    onClick={() => !disabled && setIsOpen(o => !o)}  // re-click closes
+                    onClick={() => {  // re-click closes
+                        if (disabled) return;
+                        if (!isOpen) updatePosition();
+                        setIsOpen(!isOpen);
+                    }}
                     disabled={disabled}
                     className={`
                         w-full flex items-center justify-between px-3 py-1.5 min-h-10 text-sm text-left

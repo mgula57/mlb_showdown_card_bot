@@ -26,7 +26,7 @@ import { isPrivateRelease, isReleasePublished, releaseAudience } from './release
 import { isNewEdition } from './releaseUpdates';
 import { parseEditionScope } from './editionScope';
 import CustomSelect from '../shared/CustomSelect';
-import { SET_SELECT_OPTIONS } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS } from '../shared/setSelectOptions';
 import { SoftNotice } from '../shared/SoftNotice';
 
 type ReleaseDetailProps = {
@@ -159,8 +159,7 @@ export function ReleaseDetail({ release, readOnly, editionSlug, onEditionChange,
         setError(null);
         fetchEdition(release.id, activeLoadedId, token)
             .then(edition => setEditionCache(prev => ({ ...prev, [edition.id]: edition })))
-            .catch(err => setError(err.message ?? 'Failed to load edition.'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+            .catch(err => setError((err as Error).message ?? 'Failed to load edition.'));
     }, [activeLoadedId, activeIsCached, release.id, token]);
 
     function changeMode(next: ViewMode) {
@@ -306,8 +305,8 @@ export function ReleaseDetail({ release, readOnly, editionSlug, onEditionChange,
                 // A never-published edition's slug follows its name, so keep the URL on it
                 if (activeEdition && updated.id === activeEdition.id && updated.slug !== activeEdition.slug) onEditionChange(updated.slug);
                 closeEditionForm();
-            } catch (err: any) {
-                setError(err.message ?? 'Failed to rename edition.');
+            } catch (err) {
+                setError((err as Error).message ?? 'Failed to rename edition.');
             } finally {
                 setSavingEditionForm(false);
             }
@@ -336,8 +335,8 @@ export function ReleaseDetail({ release, readOnly, editionSlug, onEditionChange,
             });
             onEditionChange(edition.slug);
             closeEditionForm();
-        } catch (err: any) {
-            setError(err.message ?? (editionForm === 'duplicate' ? 'Failed to duplicate edition.' : 'Failed to create edition.'));
+        } catch (err) {
+            setError((err as Error).message ?? (editionForm === 'duplicate' ? 'Failed to duplicate edition.' : 'Failed to create edition.'));
         } finally {
             setSavingEditionForm(false);
         }

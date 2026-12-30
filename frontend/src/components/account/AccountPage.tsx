@@ -18,11 +18,11 @@
  * @component
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { useSiteSettings, useTheme } from '../shared/SiteSettingsContext';
-import { SET_SELECT_OPTIONS_LG } from '../shared/SetBadge';
+import { SET_SELECT_OPTIONS_LG } from '../shared/setSelectOptions';
 import { FaEnvelope, FaClock, FaPalette, FaSignOutAlt, FaTrash, FaCog, FaUser, FaCamera, FaSpinner } from 'react-icons/fa';
 import { SignInPrompt } from '../shared/SignInPrompt';
 import CustomSelect from '../shared/CustomSelect';
@@ -67,13 +67,6 @@ const AccountPage: React.FC = () => {
     const [avatarError, setAvatarError] = useState<string | null>(null);
     const [cropSrc, setCropSrc] = useState<string | null>(null);
     const avatarInputRef = useRef<HTMLInputElement>(null);
-
-    useEffect(() => {
-        if (!isEditingUsername) {
-            setNewUsername(username ?? '');
-            setUsernameError(null);
-        }
-    }, [username, isEditingUsername]);
 
     // Loading state
     if (loading) {
@@ -318,6 +311,7 @@ const AccountPage: React.FC = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => {
+                                                    setNewUsername(username ?? '');
                                                     setIsEditingUsername(true);
                                                     setUsernameError(null);
                                                 }}
