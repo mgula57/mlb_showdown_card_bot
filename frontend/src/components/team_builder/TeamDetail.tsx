@@ -534,12 +534,13 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     // Flush before navigating away, so a change made in the last 1.5s isn't lost — and, for a
     // just-created team, so the abandon-cleanup on the parent sees the real roster rather than
     // deleting a team that does have picks.
-    async function handleBack() {
+    async function saveThenLeave(leave: () => void) {
         try {
             await flushPendingSave();
         } catch { /* leaving anyway */ }
-        onBack?.();
+        leave();
     }
+    const handleBack = () => saveThenLeave(() => onBack?.());
 
 
     // Set restrictions are per card source, so the draft panel's filters follow the active tab.
@@ -1575,6 +1576,24 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             </button>
                         )}
                         <Eyebrow className="truncate">{headerEyebrow}</Eyebrow>
+                        {!!team.tags?.length && (
+                            <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto scrollbar-hide">
+                                {team.tags.map(tag => {
+                                    const section = team.tag_sections?.find(s => s.tag === tag);
+                                    return section ? (
+                                        <button
+                                            key={tag}
+                                            type="button"
+                                            onClick={() => saveThenLeave(() => navigate(`/teams/collections/${section.slug}`))}
+                                            title={`See all ${section.title} teams`}
+                                            className="flex shrink-0 hover:brightness-110 cursor-pointer"
+                                        >
+                                            <Plate size="sm">{tag}</Plate>
+                                        </button>
+                                    ) : <Plate key={tag} size="sm">{tag}</Plate>;
+                                })}
+                            </div>
+                        )}
                         {!readOnly && (
                             <div className="ml-auto flex items-center gap-2 text-[12px] font-semibold shrink-0">
                                 {saveStatus === 'saving' && (

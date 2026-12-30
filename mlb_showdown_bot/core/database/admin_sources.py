@@ -89,6 +89,11 @@ FEATURE_SOURCES: tuple[FeatureSource, ...] = (
                   detail_sql="properties->>'set'"),
     FeatureSource('image_libraries', 'Image libraries', 'Cards', 'Connected an image library', 'internal', 'user_image_libraries', 'owner_user_id', 'created_at',
                   detail_sql="name"),
+    _event_source('recap_views', 'Recap opens', 'Cards', 'Opened the yearly recap', 'recap_view',
+                  detail_sql="concat_ws(' · ', properties->>'audience', CASE WHEN properties->>'from_home' = 'true' THEN 'from Home' END)"),
+    _event_source('recap_completes', 'Recaps finished', 'Cards', 'Finished the yearly recap', 'recap_complete'),
+    _event_source('recap_shares', 'Recap shares', 'Cards', 'Shared their yearly recap', 'recap_share',
+                  detail_sql="properties->>'method'"),
     # Release Builder
     FeatureSource('releases_created', 'Releases created', 'Release Builder', 'Created a release', 'internal', 'releases', 'created_by', 'created_at',
                   detail_sql="name"),

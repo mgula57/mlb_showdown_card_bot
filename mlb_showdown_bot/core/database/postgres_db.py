@@ -6335,7 +6335,12 @@ class PostgresDB:
             t.origin_template_id, t.creation_source,
             t.view_count, t.like_count, t.fork_count, t.forked_from_id,
             t.collection_slug, t.subtitle, t.credit, t.collection_sort_index,
-            t.published_by, t.published_at, t.origin_published_from, t.strategy_deck,
+            t.published_by, t.published_at, t.origin_published_from, t.strategy_deck, t.tags,
+            (
+                SELECT COALESCE(json_agg(json_build_object('tag', c.tag, 'slug', c.slug, 'title', c.title) ORDER BY c.sort_index, c.title), '[]'::json)
+                FROM internal.team_collection c
+                WHERE c.is_visible = TRUE AND c.tag = ANY(t.tags)
+            ) AS tag_sections,
             COALESCE(
                 json_agg(
                     json_build_object(
@@ -6426,7 +6431,7 @@ class PostgresDB:
             t.allowed_sets, t.allowed_sets_by_source, t.allowed_card_sources, t.created_at, t.updated_at,
             t.origin_template_id, t.creation_source,
             t.view_count, t.like_count, t.fork_count, t.forked_from_id,
-            t.collection_slug, t.subtitle, t.credit, t.collection_sort_index,
+            t.collection_slug, t.subtitle, t.credit, t.collection_sort_index, t.tags,
             p.username AS creator_username,
             COUNT(r.card_id) AS roster_count,
             COUNT(*) FILTER (WHERE r.roster_position IN ('C','1B','2B','3B','SS','LF','CF','RF','DH')) AS filled_field,
@@ -6639,6 +6644,16 @@ class PostgresDB:
                     ON internal.user_teams (collection_slug)
                     WHERE collection_slug IS NOT NULL;
             """)
+            # Admin-applied tags (e.g. '30 FOR 30'), normalized by `_normalize_tags`. A collection with
+            # a `tag` shows every public team carrying it as a Community section.
+            cur.execute("""
+                ALTER TABLE internal.user_teams
+                    ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_user_teams_tags
+                    ON internal.user_teams USING GIN (tags);
+            """)
             # View/like/fork counters. Only meaningful for teams reachable from Browse
             # (is_public = TRUE or source = 'official'), but tracked on every row for
             # uniformity — private teams simply never accrue any since Browse can't reach them.
@@ -6699,11 +6714,12 @@ class PostgresDB:
             """)
 
     def build_team_collection_table(self) -> None:
-        """Create internal.team_collection — the browseable groupings for admin-published teams.
+        """Create internal.team_collection — the browseable groupings of teams.
 
         Hand-authored (via the admin UI or the `teams collections` CLI) and rarely change.
-        A team joins a collection through internal.user_teams.collection_slug. Run after
-        build_user_teams_table.
+        Without a `tag` it's a Featured collection: published ('official') teams join it through
+        internal.user_teams.collection_slug. With one it's a Community section, filled by the
+        users' own public teams carrying that tag. Run after build_user_teams_table.
         """
         if not self.connection:
             return
@@ -6721,6 +6737,7 @@ class PostgresDB:
                     updated_at   TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
                 );
             """)
+            cur.execute("ALTER TABLE internal.team_collection ADD COLUMN IF NOT EXISTS tag TEXT;")
 
     # ------------------------------------------------------------------
     # TEAM COLLECTIONS (admin-curated groupings)
@@ -6735,14 +6752,18 @@ class PostgresDB:
             return []
         where = "" if include_hidden else "WHERE c.is_visible = TRUE"
         query = f"""
-            SELECT c.slug, c.title, c.description, c.cover_emoji, c.sort_index, c.is_visible,
-                   COUNT(t.team_id) FILTER (
-                       WHERE t.is_public = TRUE AND t.source = 'official' AND t.is_archived = FALSE
+            SELECT c.slug, c.title, c.description, c.cover_emoji, c.sort_index, c.is_visible, c.tag,
+                   (
+                       SELECT COUNT(*) FROM internal.user_teams t
+                       WHERE t.is_public = TRUE AND t.is_archived = FALSE
+                         AND CASE WHEN c.tag IS NULL
+                             THEN t.source = 'official' AND t.collection_slug = c.slug
+                             ELSE t.source = 'user' AND t.tags @> ARRAY[c.tag]
+                                  AND t.creation_source IS DISTINCT FROM 'challenge'
+                         END
                    ) AS team_count
             FROM internal.team_collection c
-            LEFT JOIN internal.user_teams t ON t.collection_slug = c.slug
             {where}
-            GROUP BY c.slug
             ORDER BY c.sort_index ASC, c.title ASC
         """
         with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
@@ -6754,11 +6775,13 @@ class PostgresDB:
 
     def upsert_team_collection(self, slug: str, **fields) -> dict:
         """Insert or update a collection. `fields` may include title, description, cover_emoji,
-        sort_index, is_visible. Returns the stored row."""
+        sort_index, is_visible, tag. Returns the stored row."""
         if not self.connection:
             raise RuntimeError("No database connection")
-        allowed = {'title', 'description', 'cover_emoji', 'sort_index', 'is_visible'}
+        allowed = {'title', 'description', 'cover_emoji', 'sort_index', 'is_visible', 'tag'}
         data = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if 'tag' in data:
+            data['tag'] = next(iter(self._normalize_tags([data['tag']])), None)
         cols = ['slug'] + list(data.keys())
         vals = [slug] + list(data.values())
         updates = ', '.join(f"{k} = EXCLUDED.{k}" for k in data) or "slug = EXCLUDED.slug"
@@ -6767,7 +6790,7 @@ class PostgresDB:
                 f"""INSERT INTO internal.team_collection ({', '.join(cols)})
                     VALUES ({', '.join(['%s'] * len(cols))})
                     ON CONFLICT (slug) DO UPDATE SET {updates}, updated_at = NOW()
-                    RETURNING slug, title, description, cover_emoji, sort_index, is_visible""",
+                    RETURNING slug, title, description, cover_emoji, sort_index, is_visible, tag""",
                 vals,
             )
             return dict(cur.fetchone())
@@ -6786,6 +6809,65 @@ class PostgresDB:
             cur.execute("DELETE FROM internal.team_collection WHERE slug = %s", (slug,))
             return 'deleted' if cur.rowcount > 0 else None
 
+    # ------------------------------------------------------------------
+    # TEAM TAGS (admin only)
+    # ------------------------------------------------------------------
+
+    def find_teams_for_tagging(
+        self, prefixes: list[str] | None = None, team_ids: list[str] | None = None,
+        tag: str | None = None, exclude: list[str] | None = None,
+    ) -> list[dict]:
+        """User teams matching any name prefix, team id or existing tag, minus names containing an
+        `exclude` term. Names compare on letters and digits only, so 'SIM 30' matches 'Sim30-Yankees'."""
+        if not self.connection:
+            return []
+        def simplify(terms: list[str] | None) -> list[str]:
+            simplified = (''.join(ch for ch in term.lower() if ch.isascii() and ch.isalnum()) for term in terms or [])
+            return [term for term in simplified if term]
+        name_sql = "regexp_replace(lower(t.name), '[^a-z0-9]', '', 'g')"
+        matches: list[str] = []
+        params: list = []
+        if name_prefixes := simplify(prefixes):
+            matches.append(f"{name_sql} LIKE ANY(%s)")
+            params.append([f'{p}%' for p in name_prefixes])
+        if team_ids:
+            matches.append("t.team_id = ANY(%s::uuid[])")
+            params.append(team_ids)
+        if tags := self._normalize_tags([tag]):
+            matches.append("t.tags @> %s")
+            params.append(tags)
+        if not matches:
+            return []
+        excluded_sql = ''
+        if excluded := simplify(exclude):
+            excluded_sql = f"AND NOT ({name_sql} LIKE ANY(%s))"
+            params.append([f'%{e}%' for e in excluded])
+        with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(f"""
+                SELECT t.team_id::text AS team_id, t.name, t.is_public, t.is_archived, t.creation_source,
+                       t.tags, p.username AS creator_username
+                FROM internal.user_teams t
+                LEFT JOIN public.profiles p ON p.id::text = t.user_id
+                WHERE t.source = 'user' AND ({' OR '.join(matches)}) {excluded_sql}
+                ORDER BY t.name
+            """, params)
+            return [dict(r) for r in cur.fetchall()]
+
+    def set_team_tag(self, team_ids: list[str], tag: str, remove: bool = False) -> int:
+        """Add (or remove) one tag on the given teams, returning how many changed. Leaves
+        `updated_at` alone: the owner's team content hasn't changed."""
+        tags = self._normalize_tags([tag])
+        if not self.connection or not team_ids or not tags:
+            return 0
+        change, condition = ('array_remove', 'tags @> %s') if remove else ('array_append', 'NOT tags @> %s')
+        with self.connection.cursor() as cur:
+            cur.execute(
+                f"UPDATE internal.user_teams SET tags = {change}(tags, %s) "
+                f"WHERE team_id = ANY(%s::uuid[]) AND {condition}",
+                (tags[0], team_ids, tags),
+            )
+            return cur.rowcount
+
     def get_user_teams(self, user_id: str) -> list[dict]:
         """Return lightweight summaries for all teams belonging to user_id, newest first. League
         teams are left out - they're reached through their league, not the personal team list."""
@@ -6801,6 +6883,32 @@ class PostgresDB:
             rows = [dict(r) for r in cur.fetchall()]
         return self._serialize_team_summaries(rows, user_id=user_id)
 
+    # Challenge-created teams are public by default (so their sim results show on the
+    # Community feed), but they're purpose-built for one challenge attempt, not something
+    # to browse or fork - so they're never listed.
+    _LISTED_TEAM_SQL = "t.is_public = TRUE AND t.is_archived = FALSE AND t.creation_source IS DISTINCT FROM 'challenge'"
+
+    # `_compute_is_drafting` as a HAVING clause for `_TEAM_SUMMARY_SELECT`; keep the two in step.
+    _FINISHED_TEAM_SQL = """(
+                t.source IN ('mlb', 'official')
+                OR (
+                    COUNT(*) FILTER (WHERE r.roster_position IN ('C','1B','2B','3B','SS','LF','CF','RF','DH')) >= 9
+                    AND COUNT(*) FILTER (WHERE r.roster_position ~ '^SP[0-9]') >= COALESCE(t.num_starters, 0)
+                    AND COUNT(*) FILTER (WHERE r.roster_position = 'BE') >= COALESCE(t.min_bench, 0)
+                    AND COUNT(*) FILTER (WHERE r.roster_position IN ('RP','CL')) >= COALESCE(t.min_bullpen, 0)
+                    AND COUNT(r.card_id) >= COALESCE(t.roster_size, 0)
+                )
+            )"""
+
+    def get_listed_team_ids(self, team_ids: list[str]) -> set[str]:
+        """Which of these teams are still publicly listed."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                f"SELECT t.team_id::text FROM internal.user_teams t WHERE t.team_id = ANY(%s::uuid[]) AND {self._LISTED_TEAM_SQL}",
+                (team_ids,),
+            )
+            return {row[0] for row in cur.fetchall()}
+
     def get_public_teams(
         self,
         source: str | None = None,
@@ -6809,19 +6917,19 @@ class PostgresDB:
         q: str | None = None,
         collection: str | None = None,
         user_id: str | None = None,
+        tag: str | None = None,
+        finished_only: bool = False,
     ) -> list[dict]:
         """Return public teams, optionally filtered by source and a name search.
 
         `source` accepts a single value ('official', 'asg', 'user') or a comma-separated list
         ('official,user') for the unified Browse view. `collection` narrows to one curated
-        collection's teams (implies the official source).
+        collection's teams (implies the official source). `tag` narrows to teams carrying it,
+        newest first. `finished_only` leaves out teams still being drafted, before `limit` applies.
         """
         if not self.connection:
             return []
-        # Challenge-created teams are public by default (so their sim results show on the
-        # Community feed), but they're purpose-built for one challenge attempt, not something
-        # to browse or fork - so they're excluded from this listing regardless of source filter.
-        conditions = ["t.is_public = TRUE", "t.is_archived = FALSE", "t.creation_source IS DISTINCT FROM 'challenge'"]
+        conditions = [self._LISTED_TEAM_SQL]
         params: list = []
         sources = [s.strip() for s in source.split(',')] if source else []
         sources = [s for s in sources if s]
@@ -6831,15 +6939,20 @@ class PostgresDB:
         if collection:
             conditions.append("t.collection_slug = %s")
             params.append(collection)
+        if tag:
+            conditions.append("t.tags @> %s")
+            params.append(self._normalize_tags([tag]))
         if q:
             conditions.append("(t.name ILIKE %s OR t.abbreviation ILIKE %s)")
             like = f"%{q}%"
             params.extend([like, like])
         where = " AND ".join(conditions)
+        order = "t.created_at DESC" if tag else "t.source ASC, t.collection_sort_index ASC NULLS LAST, t.name ASC"
         query = self._TEAM_SUMMARY_SELECT + f"""
             WHERE {where}
             GROUP BY t.team_id, tp.refs, p.username
-            ORDER BY t.source ASC, t.collection_sort_index ASC NULLS LAST, t.name ASC
+            {f"HAVING {self._FINISHED_TEAM_SQL}" if finished_only else ""}
+            ORDER BY {order}
             LIMIT %s OFFSET %s
         """
         params += [limit, offset]
@@ -7201,6 +7314,7 @@ class PostgresDB:
     # Columns a team's owner may write through the normal create/update routes. `source` and the
     # curation columns are deliberately absent — only the admin routes (_ADMIN_TEAM_FIELDS) set
     # those, so a user can't self-publish a team as 'official' or slot it into a collection.
+    # `tags` is in neither set: only `set_team_tag` (the `teams tag` CLI) writes it.
     _USER_TEAM_FIELDS = {
         'name', 'abbreviation', 'primary_color', 'secondary_color',
         'is_public', 'logo_url', 'is_archived',
@@ -7306,7 +7420,8 @@ class PostgresDB:
 
     @staticmethod
     def _compute_is_drafting(row: dict) -> bool:
-        """Mirror the frontend isTeamDrafting thresholds using roster position counts."""
+        """Mirror the frontend isTeamDrafting thresholds using roster position counts.
+        `_FINISHED_TEAM_SQL` is the same rule in SQL."""
         # Synthesized (mlb) and admin-curated (official) rosters are presented as finished
         # regardless of shape — they're never drafted in the builder.
         if row.get('source') in ('mlb', 'official'):
@@ -8730,7 +8845,7 @@ class PostgresDB:
             for source_id, changes in patches:
                 columns: dict = {}
                 if 'tags' in changes:
-                    columns['tags'] = self._normalize_release_card_tags(changes['tags'])
+                    columns['tags'] = self._normalize_tags(changes['tags'])
                 if 'card_overrides' in changes:
                     columns['card_overrides'] = self._normalize_release_card_overrides(changes['card_overrides'])
                 if 'preview_rank' in changes:
@@ -9112,7 +9227,7 @@ class PostgresDB:
                 card.get('source_card_type'),
                 extras.Json(PostgresDB._strip_unused_game_logs(card['card_snapshot'])),
                 card.get('card_number'),
-                PostgresDB._normalize_release_card_tags(card.get('tags')),
+                PostgresDB._normalize_tags(card.get('tags')),
                 preview_rank,
                 PostgresDB._normalize_release_card_overrides(card.get('card_overrides')),
             )
@@ -9169,15 +9284,15 @@ class PostgresDB:
             ranks.append(rank if valid else None)
         return ranks
 
-    _RELEASE_CARD_TAG_MAX_LENGTH = 24
+    _TAG_MAX_LENGTH = 24
 
     @staticmethod
-    def _normalize_release_card_tags(tags) -> list[str]:
-        """Uppercase, trim, and de-dupe (order preserved) user tags like 'FOIL'."""
+    def _normalize_tags(tags) -> list[str]:
+        """Uppercase, trim, and de-dupe (order preserved) tags on release cards and teams, like 'FOIL'."""
         if not isinstance(tags, list):
             return []
         normalized = [
-            str(tag).strip().upper()[:PostgresDB._RELEASE_CARD_TAG_MAX_LENGTH]
+            str(tag).strip().upper()[:PostgresDB._TAG_MAX_LENGTH]
             for tag in tags if isinstance(tag, str) and tag.strip()
         ]
         return list(dict.fromkeys(normalized))

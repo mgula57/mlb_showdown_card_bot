@@ -39,7 +39,7 @@ print("field allow-lists")
 payload = {
     "name": "T", "is_public": True, "source": "official",
     "collection_slug": "s1", "subtitle": "blurb", "strategy_deck": {"Great Throw": 3},
-    "published_by": "admin-uuid-1", "bogus": 1,
+    "published_by": "admin-uuid-1", "bogus": 1, "tags": ["30 FOR 30"],
 }
 user_fields = PostgresDB._team_payload_fields(payload)
 admin_fields = PostgresDB._admin_team_payload_fields(payload)
@@ -49,6 +49,8 @@ check("user path keeps is_public", user_fields.get("is_public") is True)
 check("admin path keeps source", admin_fields.get("source") == "official")
 check("admin path keeps curation fields", {"collection_slug", "subtitle", "strategy_deck", "published_by"} <= set(admin_fields))
 check("neither path keeps unknown keys", "bogus" not in user_fields and "bogus" not in admin_fields)
+check("tags are never writable through a team payload", "tags" not in user_fields and "tags" not in admin_fields)
+check("tags are uppercased, trimmed and de-duped", PostgresDB._normalize_tags([" 30 for 30 ", "30 FOR 30", ""]) == ["30 FOR 30"])
 check("strategy_deck is a jsonb field", "strategy_deck" in PostgresDB._TEAM_JSONB_FIELDS)
 
 print("is_drafting")

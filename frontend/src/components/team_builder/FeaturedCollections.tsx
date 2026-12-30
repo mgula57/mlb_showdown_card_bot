@@ -4,7 +4,12 @@ import { matchesTeamQuery } from './teamSearch';
 import { TeamPreviewCard } from './TeamPreviewCard';
 import { TeamShelf, TeamShelfSkeleton } from './TeamShelf';
 
+/** Most tiles in one shelf; "See all" has the rest. */
+const SHELF_LIMIT = 100;
+
 type FeaturedCollectionsProps = {
+    /** `featured`: teams published by an admin. `community`: users' own teams, grouped by tag. */
+    placement?: 'featured' | 'community';
     onOpen: (team: TeamSummary) => void;
     onOpenCollection?: (slug: string) => void;
     horizontalPadding?: string;
@@ -15,7 +20,7 @@ type FeaturedCollectionsProps = {
 };
 
 /** Admin-curated collections rendered music-app style — one shelf per collection. */
-export function FeaturedCollections({ onOpen, onOpenCollection, horizontalPadding, query, showdownSet }: FeaturedCollectionsProps) {
+export function FeaturedCollections({ placement = 'featured', onOpen, onOpenCollection, horizontalPadding, query, showdownSet }: FeaturedCollectionsProps) {
     const [collections, setCollections] = useState<TeamCollection[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const px = horizontalPadding ?? '';
@@ -30,6 +35,7 @@ export function FeaturedCollections({ onOpen, onOpenCollection, horizontalPaddin
         if (!collections) return [];
         const q = (query ?? '').trim();
         return collections
+            .filter(c => (placement === 'community') === !!c.tag)
             .map(c => ({
                 ...c,
                 teams: (c.teams ?? [])
@@ -37,13 +43,13 @@ export function FeaturedCollections({ onOpen, onOpenCollection, horizontalPaddin
                     .filter(t => !q || matchesTeamQuery(t, q)),
             }))
             .filter(c => c.teams.length > 0);
-    }, [collections, query, showdownSet]);
+    }, [collections, placement, query, showdownSet]);
 
     if (error) {
         return <p className={`${px} text-[12px] text-(--red)`}>{error}</p>;
     }
     if (collections === null) {
-        return <TeamShelfSkeleton shelves={2} className={px} />;
+        return <TeamShelfSkeleton shelves={placement === 'community' ? 1 : 2} className={px} />;
     }
     if (shelves.length === 0) return null;
 
@@ -58,7 +64,7 @@ export function FeaturedCollections({ onOpen, onOpenCollection, horizontalPaddin
                     bleed
                     onSeeAll={onOpenCollection ? () => onOpenCollection(c.slug) : undefined}
                 >
-                    {c.teams.map(team => (
+                    {c.teams.slice(0, SHELF_LIMIT).map(team => (
                         <TeamPreviewCard
                             key={team.team_id}
                             team={{ ...team, badge: team.subtitle ?? undefined }}
