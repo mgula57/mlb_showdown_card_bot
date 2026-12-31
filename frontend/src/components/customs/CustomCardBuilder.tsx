@@ -1149,7 +1149,7 @@ function CustomCardBuilder({ isHidden, embed }: CustomCardBuilderProps) {
             <div className={`
                 @container flex flex-col @2xl:flex-row
                 @2xl:overflow-hidden
-                ${embed ? '@2xl:h-[calc(85vh-3.5rem)]' : '@2xl:h-[calc(100dvh-2.5rem)] pt-11 @2xl:pt-0'}
+                ${embed ? '@2xl:h-[calc(85dvh-3.5rem)]' : '@2xl:h-[calc(100dvh-2.5rem)] pt-11 @2xl:pt-0'}
             `}>
                 {/* Loading Indicator */}
                 <ToastMessage
