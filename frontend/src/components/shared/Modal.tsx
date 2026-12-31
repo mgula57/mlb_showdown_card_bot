@@ -160,9 +160,13 @@ export function Modal({ children, onClose, title, subtitle, footer, size = 'lg',
     return (
         <>
         <div 
-            className="fixed left-0 top-0 w-screen h-lvh bg-black/50 flex items-center justify-center z-50 p-4 cursor-pointer pointer-events-auto"
+            className="fixed left-0 top-0 w-screen h-lvh bg-black/50 z-50 cursor-pointer pointer-events-auto"
             onClick={handleBackdropClick}
         >
+            {/* The scrim covers the large viewport (lvh), but the panel is centered in and sized to the
+                visible one (dvh). On mobile Safari vh equals lvh, so sizing with it pushes the pinned
+                footer buttons under the toolbar. */}
+            <div className="h-dvh flex items-center justify-center p-4" onClick={handleBackdropClick}>
             {/* Modal container with responsive sizing and theming. flex-col so the header and
                 footer stay pinned while only the body scrolls. */}
             <div
@@ -173,7 +177,7 @@ export function Modal({ children, onClose, title, subtitle, footer, size = 'lg',
                     shadow-overlay
                     w-full
                     ${sizeClasses[size]}
-                    max-h-[85vh]
+                    max-h-[85dvh]
                     flex flex-col
                     overflow-hidden
                     cursor-default
@@ -212,6 +216,7 @@ export function Modal({ children, onClose, title, subtitle, footer, size = 'lg',
                     </PanelCloseContext.Provider>
                 </PinnedFooterScrollArea>
 
+            </div>
             </div>
         </div>
         {isVisible && <UnderToolbarFill className="left-0 w-full bg-black/50" />}
