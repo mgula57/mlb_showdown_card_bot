@@ -60,7 +60,7 @@ export default function GameSimHistoryModal({ gamePk, onClose, onSelect }: Props
 
     return (
         <Modal title="Previous Simulations" size="sm" onClose={onClose}>
-            <div className="max-h-[70vh] space-y-2 overflow-y-auto p-4">
+            <div className="space-y-2 p-4">
                 {loading && (
                     <div className="space-y-2 animate-pulse" aria-label="Loading simulations">
                         {[0, 1, 2].map(i => (
