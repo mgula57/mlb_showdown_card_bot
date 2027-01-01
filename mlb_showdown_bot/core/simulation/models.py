@@ -685,6 +685,7 @@ class GameResult(BaseModel):
 class SeriesResult(BaseModel):
     round: PostseasonRound
     league: Optional[str] = None
+    length: Optional[int] = None  # BEST OF THIS MANY GAMES
     home_team: str
     away_team: str
     home_team_seed: Optional[int] = None

@@ -79,6 +79,7 @@ class SimSeriesLine(BaseModel):
 
     round: str
     league: Optional[str] = None
+    length: Optional[int] = None  # BEST OF THIS MANY GAMES
     home_team: str
     away_team: str
     home_team_wins: int = 0
@@ -664,6 +665,7 @@ class SeasonSummaryBuilder:
             SimSeriesLine(
                 round=round_value,
                 league=series.league,
+                length=series.length,
                 home_team=series.home_team,
                 away_team=series.away_team,
                 home_team_wins=series.home_team_wins,

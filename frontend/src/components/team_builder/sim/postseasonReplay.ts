@@ -54,6 +54,15 @@ export function buildReplaySteps(rounds: ReplayRound[]): ReplayStep[] {
     ]);
 }
 
+/** How many games a round's series are the best of. Sims from before that was saved give it away by the wins
+ *  a series took. Null when none is decided yet. */
+export function seriesLength(series: SimSeriesLine[]): number | null {
+    const saved = series.find(line => line.length)?.length;
+    if (saved) return saved;
+    const decided = series.find(line => line.winner);
+    return decided ? Math.max(decided.home_team_wins, decided.away_team_wins) * 2 - 1 : null;
+}
+
 /** A series after its first `game` games. */
 export function seriesAfter(series: SimSeriesLine, game: number, isRoundOver: boolean) {
     const games = gamesOf(series);

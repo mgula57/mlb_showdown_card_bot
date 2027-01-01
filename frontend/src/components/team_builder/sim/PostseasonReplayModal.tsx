@@ -11,7 +11,7 @@ import { Modal } from '../../shared/Modal';
 import { TeamChip } from '../../shared/TeamChip';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
-import { buildReplayRounds, buildReplaySteps, seriesAfter, type ReplayStep } from './postseasonReplay';
+import { buildReplayRounds, buildReplaySteps, seriesAfter, seriesLength, type ReplayStep } from './postseasonReplay';
 import { roundLabel } from './roundLabel';
 
 const INTRO_MS = 1500;
@@ -19,6 +19,8 @@ const GAME_MS = 800;
 /** A round down to one series has the screen to itself, so its games get longer. */
 const FEATURE_GAME_MS = 1300;
 const RESULT_MS = 2800;
+/** Added to a game that knocks a team out, so the elimination plays before the next one. */
+const ELIMINATION_MS = 900;
 
 type Props = {
     summary: SeasonSimSummary;
@@ -49,9 +51,10 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
     useEffect(() => {
         if (!step || isDone || prefersReduced) return;
         const delay = step.kind === 'intro' ? INTRO_MS : step.kind === 'result' ? RESULT_MS : isFeature ? FEATURE_GAME_MS : GAME_MS;
-        const timer = window.setTimeout(() => setPosition(position + 1), delay);
+        const isElimination = step.kind === 'game' && !!round?.series.some(line => line.winner && line.games?.length === step.game);
+        const timer = window.setTimeout(() => setPosition(position + 1), delay + (isElimination ? ELIMINATION_MS : 0));
         return () => window.clearTimeout(timer);
-    }, [step, isDone, isFeature, position, prefersReduced]);
+    }, [step, round, isDone, isFeature, position, prefersReduced]);
 
     if (!step || !round) return null;
 
@@ -96,7 +99,7 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
                 </div>
 
                 {isFeature ? (
-                    <FeatureSeries series={round.series[0]} step={step} teamFor={teamFor} mvp={champion ? undefined : mvpOf(round.series[0])} />
+                    <FeatureSeries series={round.series[0]} step={step} teamFor={teamFor} mvp={round.round === 'WS' ? undefined : mvpOf(round.series[0])} />
                 ) : (
                     <div className="grid sm:grid-cols-2 gap-3">
                         {ordered.map(series => (
@@ -137,12 +140,20 @@ function SeriesTile({ series, step, teamFor, mvp, isHighlighted }: SeriesProps &
             {series.league && <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>{roundLabel(series.round, series.league)}</span>}
             {rows.map(({ key, wins, entrance }) => {
                 const team = teamFor(key);
+                const isWinner = state.winner === key;
+                const fill = team.primaryColor ?? 'var(--background-quaternary)';
                 return (
                     <div key={key} className={entrance}>
-                        <div className={`flex flex-1 min-w-0 items-center gap-2 transition-opacity duration-500 ${isOut(state.winner, key) ? 'opacity-40' : ''}`}>
+                        <div
+                            className={`relative isolate flex flex-1 min-w-0 items-center gap-2 rounded-control px-2 py-1 transition-colors duration-300 ${isWinner ? 'series-winner' : 'text-(--text-primary)'} ${isOut(state.winner, key) ? 'roll-clash-lose' : ''}`}
+                            style={isWinner && team.primaryColor ? { color: getReadableTextColor(team.primaryColor, 'white') } : undefined}
+                        >
+                            {/* The winner's color sweeps in behind its row */}
+                            {isWinner && <span aria-hidden className="series-winner-fill absolute inset-0 -z-10 rounded-control" style={{ backgroundColor: fill }} />}
                             <TeamChip team={team} size="sm" />
-                            <span className="flex-1 min-w-0 truncate text-[13px] font-semibold text-(--text-primary)">{team.name}</span>
-                            <WinCount wins={wins} className="text-[24px] text-(--text-primary)" />
+                            <span className="flex-1 min-w-0 truncate text-[13px] font-semibold"><TeamName name={team.name} isOut={isOut(state.winner, key)} /></span>
+                            {isWinner && <FaCheck className="result-pop shrink-0 text-[12px]" aria-label="Won the series" />}
+                            <WinCount wins={wins} className="text-[24px]" />
                         </div>
                     </div>
                 );
@@ -161,12 +172,12 @@ function FeatureSeries({ series, step, teamFor, mvp }: SeriesProps) {
         return (
             <div className={`${entrance} flex-1 min-w-0`}>
                 <div
-                    className={`flex flex-1 min-w-0 flex-col items-center gap-2 rounded-card border border-(--divider) px-3 py-5 transition-opacity duration-500 ${color ? '' : 'bg-(--background-tertiary) text-(--text-primary)'} ${isOut(state.winner, key) ? 'opacity-40' : ''}`}
+                    className={`flex flex-1 min-w-0 flex-col items-center gap-2 rounded-card border border-(--divider) px-3 py-5 ${color ? '' : 'bg-(--background-tertiary) text-(--text-primary)'} ${isOut(state.winner, key) ? 'roll-clash-lose' : state.winner ? 'series-winner ring-3 ring-(--gold)' : ''}`}
                     style={color ? { backgroundColor: color, color: getReadableTextColor(color, 'white') } : undefined}
                 >
                     {/* Half a phone's width is too little for a full club name */}
-                    <span className="sm:hidden font-display-upright uppercase text-[28px] leading-none" aria-label={team.name}>{team.abbreviation}</span>
-                    <FitText className="hidden sm:block w-full text-center font-display-upright uppercase text-[24px] leading-none">{team.name}</FitText>
+                    <span className="sm:hidden font-display-upright uppercase text-[28px] leading-none" aria-label={team.name}><TeamName name={team.abbreviation} isOut={isOut(state.winner, key)} /></span>
+                    <FitText className="hidden sm:block w-full text-center font-display-upright uppercase text-[24px] leading-none"><TeamName name={team.name} isOut={isOut(state.winner, key)} /></FitText>
                     <WinCount wins={wins} className="text-[64px]" />
                 </div>
             </div>
@@ -179,9 +190,14 @@ function FeatureSeries({ series, step, teamFor, mvp }: SeriesProps) {
                 <span className="self-center font-display text-[24px] leading-none text-(--showdown-red)"><span className="roll-faceoff-vs">VS</span></span>
                 {side(series.home_team, state.homeWins, 'roll-faceoff-in-right')}
             </div>
-            <div className="text-center"><SeriesNote series={series} state={state} teamFor={teamFor} mvp={mvp} /></div>
+            <div className="text-center"><SeriesNote series={series} state={state} teamFor={teamFor} mvp={mvp} isFeature /></div>
         </div>
     );
+}
+
+/** A club's name, struck through once it's knocked out. */
+function TeamName({ name, isOut }: { name: string; isOut: boolean }) {
+    return isOut ? <s className="series-strike">{name}</s> : name;
 }
 
 /** Games won, popping each time one is added. */
@@ -189,22 +205,32 @@ function WinCount({ wins, className }: { wins: number; className: string }) {
     return <span key={wins} className={`result-pop font-display-upright leading-none tabular-nums ${className}`}>{wins}</span>;
 }
 
-/** The line under a series: its last game while it's going, then who took it. */
-function SeriesNote({ series, state, teamFor, mvp }: Omit<SeriesProps, 'step'> & { state: ReturnType<typeof seriesAfter> }) {
+/** The line under a series: its last game while it's going, then who knocked out whom. */
+function SeriesNote({ series, state, teamFor, mvp, isFeature = false }: Omit<SeriesProps, 'step'> & { state: ReturnType<typeof seriesAfter>; isFeature?: boolean }) {
     const abbr = (key: string) => teamFor(key).abbreviation;
     const last = state.played.at(-1);
     let note = '\u00a0'; // Holds the line's height before the first game
     if (state.winner) {
+        const loser = state.winner === series.home_team ? series.away_team : series.home_team;
         const [won, lost] = [state.homeWins, state.awayWins].sort((a, b) => b - a);
-        note = `${abbr(state.winner)} ${series.round === 'WS' ? 'wins it' : 'advances'}, ${won}-${lost}`;
-    } else if (last) {
+        const verdict = series.round === 'WS' ? 'wins it' : `eliminates ${abbr(loser)}`;
+        return (
+            // As tall as the line it replaces in a tile, so the others don't shift
+            <div className={`flex flex-wrap items-center gap-x-2 text-[12px] text-(--text-secondary) ${isFeature ? 'justify-center' : 'min-h-5'}`}>
+                <span className={`series-verdict font-display-upright uppercase leading-none tabular-nums text-(--text-primary) ${isFeature ? 'text-[26px]' : 'text-[17px]'}`}>
+                    {abbr(state.winner)} {verdict} {won}-{lost}
+                </span>
+                {mvp && <span className="fade-in">MVP {mvp.player.name}</span>}
+            </div>
+        );
+    }
+    if (last) {
         note = `Game ${state.played.length}: ${abbr(last.away_team)} ${last.away_score}, ${abbr(last.home_team)} ${last.home_score}`;
     }
     return (
-        <span className={`text-[12px] tabular-nums ${state.winner ? 'font-bold text-(--text-primary)' : 'text-(--text-secondary)'}`}>
+        <div className="min-h-5 text-[12px] leading-5 tabular-nums text-(--text-secondary)">
             <span key={note} className="fade-in">{note}</span>
-            {state.winner && mvp && <span className="font-normal text-(--text-secondary)"> · MVP {mvp.player.name}</span>}
-        </span>
+        </div>
     );
 }
 
@@ -223,7 +249,14 @@ function ChampionPanel({ team, mvp }: { team: TeamIdentity; mvp?: SeriesMVP }) {
 
 const isOut = (winner: string | null, key: string) => winner !== null && winner !== key;
 
+/** "Best of 5 · Game 3" */
 function progressLabel(step: ReplayStep, series: SimSeriesLine[]): string {
+    const length = seriesLength(series);
+    const format = length === null ? null : length === 1 ? 'One game' : `Best of ${length}`;
+    return [format, stepLabel(step, series)].filter(Boolean).join(' · ');
+}
+
+function stepLabel(step: ReplayStep, series: SimSeriesLine[]): string {
     if (step.kind === 'result') return series.every(line => line.winner) ? 'Final' : `Through game ${step.game}`;
     if (step.kind === 'game') return `Game ${step.game}`;
     return step.game > 0 ? `Picking up after game ${step.game}` : series.length === 1 ? 'The matchup' : `${series.length} series`;

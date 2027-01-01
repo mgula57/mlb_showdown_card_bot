@@ -152,6 +152,7 @@ class PostseasonSeries:
         return SeriesResult(
             round=self.round,
             league=self.league,
+            length=self.length,
             home_team=self.home_team.name if self.home_team else "TBD",
             away_team=self.away_team.name if self.away_team else "TBD",
             home_team_seed=self.home_team.playoff_seeding if self.home_team else None,

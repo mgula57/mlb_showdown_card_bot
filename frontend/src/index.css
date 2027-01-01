@@ -980,6 +980,42 @@
 }
 .roll-faceoff-vs { display: inline-block; animation: roll-faceoff-vs calc(380ms / var(--roll-speed, 1)) cubic-bezier(0.3, 1.5, 0.5, 1) calc(120ms / var(--roll-speed, 1)) both; }
 
+/* A team knocked out in `PostseasonReplayModal`: the loser shakes and dims (`roll-clash-lose`) as a
+   line is drawn through its name, the winner jumps forward (its color sweeping in behind it on a
+   tile), and the verdict slams in underneath. */
+@keyframes series-strike {
+    from { transform: scaleX(0); }
+    to   { transform: scaleX(1); }
+}
+.series-strike { position: relative; display: inline-block; text-decoration: none; }
+.series-strike::after {
+    content: '';
+    position: absolute;
+    left: -3px;
+    right: -3px;
+    top: calc(50% - 1px);
+    height: max(2px, 0.12em);
+    background: currentColor;
+    transform-origin: left;
+    animation: series-strike 320ms cubic-bezier(0.6, 0, 0.2, 1) 250ms both;
+}
+.series-winner-fill { transform-origin: left; animation: series-strike 380ms cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+
+@keyframes series-winner {
+    0%   { transform: scale(1); }
+    35%  { transform: scale(1.07); }
+    65%  { transform: scale(0.99); }
+    100% { transform: scale(1.02); }
+}
+.series-winner { animation: series-winner 620ms ease-out both; }
+
+@keyframes series-verdict {
+    0%   { opacity: 0; transform: translateX(-28px) scale(1.5); }
+    60%  { opacity: 1; transform: translateX(3px) scale(0.96); }
+    100% { opacity: 1; transform: none; }
+}
+.series-verdict { display: inline-block; transform-origin: left; animation: series-verdict 460ms cubic-bezier(0.2, 0.9, 0.3, 1.1) 300ms both; }
+
 /* Light sweeping across the progress fill, so the bar still reads as working through the setup
    phases that hold it at a fixed width. Needs `overflow: hidden` on the element it's applied to. */
 @keyframes sim-progress-sheen {

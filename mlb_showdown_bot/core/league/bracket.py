@@ -278,6 +278,7 @@ class LeagueBracket:
             rounds.setdefault(self.round_label(s.round_index).value, []).append(SeriesResult(
                 round=self.round_label(s.round_index),
                 league=s.league,
+                length=s.length,
                 home_team=self.seeds[s.high_seed] if s.high_seed else 'TBD',
                 away_team=self.seeds[s.low_seed] if s.low_seed else 'TBD',
                 home_team_seed=self.display_seed(s.high_seed),

@@ -182,6 +182,8 @@ export type SimPostseasonGameLine = {
 export type SimSeriesLine = {
     round: string;
     league: string | null;
+    /** Best of this many games. Absent for summaries persisted before it was saved (see `seriesLength`). */
+    length?: number | null;
     home_team: string;
     away_team: string;
     home_team_wins: number;
