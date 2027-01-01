@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { FaTriangleExclamation } from 'react-icons/fa6';
-import { cancelSimJob, fetchSimJob, fetchSimSeason, type SeasonSimSummary, type SimJob } from '../../api/sim';
+import { cancelSimJob, fetchSimJob, fetchSimSeason, type SimJob, type SimSeasonDetail } from '../../api/sim';
 import { SimProgress } from '../team_builder/sim/SimProgress';
 import { SimResult, SimResultSkeleton } from '../team_builder/sim/SimResult';
+import { ChallengeSummary } from '../team_builder/sim/summary/ChallengeSummary';
 import BackButton from '../shared/BackButton';
 import { PinstripeBackdrop } from '../shared/PinstripeBackdrop';
 
@@ -31,13 +32,12 @@ function progressLabel(job: SimJob | null): string {
 
 /**
  * Shows one open sim, live or historical, at a URL keyed by job id - the open-sim counterpart to
- * `team_builder/sim/SimSeasonView`. No team ownership or challenge context to resolve here, so
- * this is simpler: just poll the job until it succeeds, then render the result with a club
- * switcher instead of a fixed team.
+ * `team_builder/sim/SimSeasonView`. No team to edit here, so this is simpler: just poll the job
+ * until it succeeds, then render the result with a club switcher instead of a fixed team.
  */
 export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBack }: Props) {
     const [job, setJob] = useState<SimJob | null>(null);
-    const [summary, setSummary] = useState<SeasonSimSummary | null>(null);
+    const [season, setSeason] = useState<SimSeasonDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [focusAbbr, setFocusAbbr] = useState<string | undefined>(initialFocusAbbr);
     // Only true once the season record has 404'd and we're actually polling a live job. Keeps the
@@ -50,9 +50,9 @@ export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBa
         cancelled.current = false;
         let timer: number | undefined;
 
-        function applySummary(next: SeasonSimSummary) {
-            setSummary(next);
-            setFocusAbbr(prev => prev ?? next.team?.replaced_abbr ?? Object.keys(next.identities)[0]);
+        function applySeason(next: SimSeasonDetail) {
+            setSeason(next);
+            setFocusAbbr(prev => prev ?? next.summary.team?.replaced_abbr ?? Object.keys(next.summary.identities)[0]);
         }
 
         async function pollJob() {
@@ -75,7 +75,7 @@ export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBa
                     const season = await fetchSimSeason(jobId, token);
                     if (cancelled.current) return;
                     if (season) {
-                        applySummary(season.summary);
+                        applySeason(season);
                     } else {
                         setError('The simulation finished, but its result could not be found.');
                     }
@@ -93,7 +93,7 @@ export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBa
                 const season = await fetchSimSeason(jobId, token);
                 if (cancelled.current) return;
                 if (season) {
-                    applySummary(season.summary);
+                    applySeason(season);
                     return;
                 }
             } catch (err: unknown) {
@@ -120,7 +120,7 @@ export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBa
     return (
         <div className="relative isolate flex flex-col h-full overflow-y-auto">
             {/* Card-back pinstripes behind the finished season's headline */}
-            {summary && <PinstripeBackdrop heightClass="h-56" />}
+            {season && <PinstripeBackdrop heightClass="h-56" />}
             {onBack && (
                 <div className="px-4 pt-3 shrink-0">
                     <BackButton onBack={onBack} label="Back to seasons" />
@@ -140,8 +140,15 @@ export function SeasonSimView({ jobId, token, initialFocusAbbr, onRunAgain, onBa
                         </button>
                     )}
                 </div>
-            ) : summary ? (
-                <SimResult summary={summary} onRunAgain={onRunAgain} focusAbbr={focusAbbr} onFocusChange={setFocusAbbr} />
+            ) : season ? (
+                <SimResult
+                    summary={season.summary}
+                    challengeResult={season.challenge_result}
+                    renderSummary={season.challenge_result ? context => <ChallengeSummary {...context} season={season} token={token} /> : undefined}
+                    onRunAgain={onRunAgain}
+                    focusAbbr={focusAbbr}
+                    onFocusChange={setFocusAbbr}
+                />
             ) : polling ? (
                 <SimProgress job={job} teamName={progressLabel(job)} onCancel={token ? handleCancel : undefined} />
             ) : (

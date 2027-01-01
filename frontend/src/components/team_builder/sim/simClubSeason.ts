@@ -7,8 +7,17 @@ export type ClubSeason = {
     players: SimStatLine[];
 };
 
+/** Whether one of the user's teams played this season in a real club's place (a challenge included), rather than
+ *  the whole league being followed. */
+export function isTakeoverSeason(summary: SeasonSimSummary): boolean {
+    const club = summary.team?.replaced_abbr;
+    if (!club || (summary.season_games?.length ?? 0) > 0) return false;
+    // Absent on older summaries, which only ever had a team for a takeover. Empty when a real club was followed.
+    return summary.takeover_abbrs?.includes(club) ?? true;
+}
+
 /** Direct port of `SeasonSummaryBuilder._longest_streaks` (summary.py). */
-function longestStreaks(games: SimGameLine[]): [number, number] {
+export function longestStreaks(games: SimGameLine[]): [number, number] {
     let bestWin = 0;
     let bestLoss = 0;
     let run = 0;
@@ -25,7 +34,7 @@ function longestStreaks(games: SimGameLine[]): [number, number] {
 /** Direct port of `SeasonSummaryBuilder._build_games`, reading from `season_games` (every game,
  *  once) instead of a per-team list. `opponent_identity` is left null - nothing in this codebase
  *  reads it; identity is resolved separately via `useIdentity(summary)` wherever it's needed. */
-function buildGames(summary: SeasonSimSummary, abbr: string): SimGameLine[] {
+export function buildGames(summary: SeasonSimSummary, abbr: string): SimGameLine[] {
     const seasonGames = summary.season_games ?? [];
     const [seededWins, seededLosses] = summary.seeded_records?.[abbr] ?? [0, 0];
     let wins = seededWins;

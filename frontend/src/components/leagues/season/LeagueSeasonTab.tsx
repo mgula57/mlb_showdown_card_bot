@@ -13,6 +13,7 @@ import { buttonClass } from '../../shared/buttonStyles';
 import { LeagueRules } from '../LeagueRules';
 import { LeagueTeamLink, ViewTeamButton } from '../LeagueTeamLink';
 import { currentRound } from '../../team_builder/sim/postseasonProgress';
+import { LeagueSummary } from './LeagueSummary';
 import { SeasonChampion } from './SeasonChampion';
 import { SeasonConfigForm } from './SeasonConfigForm';
 import { SeasonResultsSkeleton } from './SeasonResultsSkeleton';
@@ -132,7 +133,17 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                     <SimResult
                         summary={shown.summary}
                         // The league's own header is about my team in the latest season
-                        header={isPast || !myAbbr ? 'slim' : 'none'}
+                        header={!myAbbr ? 'tabs' : isPast ? 'slim' : 'none'}
+                        renderSummary={context => (
+                            <LeagueSummary
+                                {...context}
+                                hasTeam={!!myAbbr}
+                                managers={managers}
+                                status={shown.status}
+                                playoffTeams={shown.config.postseason?.teams ?? 0}
+                                isByLeague={isMlbScheduleLeague(league.settings)}
+                            />
+                        )}
                         fullWidth
                         focusAbbr={myAbbr ?? visitorFocus}
                         onFocusChange={myAbbr ? undefined : setVisitorFocus}

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { FaTriangleExclamation } from 'react-icons/fa6';
-import { cancelSimJob, fetchSimJob, fetchSimSeason, type ChallengeStanding, type SeasonSimSummary, type SimJob } from '../../../api/sim';
+import { cancelSimJob, fetchSimJob, fetchSimSeason, type SimJob, type SimSeasonDetail } from '../../../api/sim';
 import BackButton from '../../shared/BackButton';
 import { SimProgress } from './SimProgress';
 import { SimResult, SimResultSkeleton } from './SimResult';
+import { ChallengeSummary } from './summary/ChallengeSummary';
 import { PinstripeBackdrop } from '../../shared/PinstripeBackdrop';
 
 // Setup phases report no game counts, so polling a little faster keeps the phase label moving.
@@ -37,10 +38,7 @@ type Props = {
  */
 export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChallenges, onRunAgain, onTryAgain, onOpenChallengeLeaderboard }: Props) {
     const [job, setJob] = useState<SimJob | null>(null);
-    const [summary, setSummary] = useState<SeasonSimSummary | null>(null);
-    const [challengeResult, setChallengeResult] = useState<'passed' | 'failed' | null>(null);
-    const [challengeStanding, setChallengeStanding] = useState<ChallengeStanding | null>(null);
-    const [challengeInstanceId, setChallengeInstanceId] = useState<string | null>(null);
+    const [season, setSeason] = useState<SimSeasonDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
     // Only true once the season record has 404'd and we're actually polling a live job. Keeps the
     // "playing the season" progress screen from flashing while the initial season fetch (a
@@ -51,14 +49,6 @@ export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChalleng
     useEffect(() => {
         cancelled.current = false;
         let timer: number | undefined;
-
-        function applySeason(season: Awaited<ReturnType<typeof fetchSimSeason>>) {
-            if (!season) return;
-            setSummary(season.summary);
-            setChallengeResult(season.challenge_result);
-            setChallengeStanding(season.challenge_standing ?? null);
-            setChallengeInstanceId(season.challenge_instance_id);
-        }
 
         async function pollJob() {
             if (!token) {
@@ -82,7 +72,7 @@ export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChalleng
                     const season = await fetchSimSeason(jobId, token);
                     if (cancelled.current) return;
                     if (season) {
-                        applySeason(season);
+                        setSeason(season);
                     } else {
                         setError('The simulation finished, but its result could not be found.');
                     }
@@ -100,7 +90,7 @@ export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChalleng
                 const season = await fetchSimSeason(jobId, token);
                 if (cancelled.current) return;
                 if (season) {
-                    applySeason(season);
+                    setSeason(season);
                     return;
                 }
             } catch (err: unknown) {
@@ -125,6 +115,10 @@ export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChalleng
         // job's new 'cancelled' status.
         cancelSimJob(jobId, token).catch(() => {});
     }
+
+    const summary = season?.summary;
+    const challengeResult = season?.challenge_result ?? null;
+    const challengeInstanceId = season?.challenge_instance_id ?? null;
 
     // A challenge run gets "Edit & Try Again" (back to the editor, challenge primed); a plain
     // takeover run keeps the simpler "Run again".
@@ -161,12 +155,13 @@ export function SimSeasonView({ jobId, teamName, token, onBack, onBackToChalleng
                         </button>
                     )}
                 </div>
-            ) : summary ? (
+            ) : season ? (
                 <SimResult
-                    summary={summary}
+                    summary={season.summary}
                     challengeResult={challengeResult}
-                    challengeStanding={challengeStanding}
-                    onOpenChallengeLeaderboard={openChallengeLeaderboard}
+                    renderSummary={challengeResult ? context => (
+                        <ChallengeSummary {...context} season={season} token={token} onOpenLeaderboard={openChallengeLeaderboard} />
+                    ) : undefined}
                     onRunAgain={onRunAgain}
                     onTryAgain={tryAgain}
                 />

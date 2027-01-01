@@ -2,10 +2,9 @@ import { useMemo, useState } from 'react';
 import { FaSort, FaSortUp, FaSortDown } from 'react-icons/fa6';
 import type { SimStatLine, SimTeamIdentity } from '../../../api/sim';
 import CardIdentityCell from '../../cards/card_elements/CardIdentityCell';
-import { CardDetail } from '../../cards/CardDetail';
-import { Modal } from '../../shared/Modal';
+import { SimCardModal } from './SimCardModal';
 import { DiffBadge } from './DiffIndicator';
-import { COLUMN_LABELS, computeDiff, formatStat, simVsReal, SIM_STATS_TOOLTIP } from './simStatColumns';
+import { COLUMN_LABELS, computeDiff, formatStat, simVsReal } from './simStatColumns';
 import { StatBadgeTrend } from '../../cards/CardItemCompact';
 import { useCardLinks } from './useCardLinks';
 import type { SimManagers } from './simStandings';
@@ -86,7 +85,8 @@ export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false,
     const [sort, setSort] = useState<SortState>(null);
     const showPosition = rows.some(row => row.position != null);
 
-    const { recordFor, isLoadingCard, selected, selectedSimStats, open, close, isFetching } = useCardLinks(rows, cardsEnabled);
+    const links = useCardLinks(rows, cardsEnabled);
+    const { recordFor, isLoadingCard, open, isFetching } = links;
 
     const sortedRows = useMemo(() => {
         if (!sort) return rows;
@@ -179,11 +179,7 @@ export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false,
                     })}
                 </tbody>
             </table>
-            <div className={selected ? '' : 'hidden pointer-events-none'}>
-                <Modal onClose={close} isVisible={!!selected}>
-                    <CardDetail showdownBotCardData={selected} hideTrendGraphs={true} context="sim_result" parent="sim_result" simStats={selectedSimStats} tooltip={selectedSimStats ? SIM_STATS_TOOLTIP : undefined} />
-                </Modal>
-            </div>
+            <SimCardModal links={links} />
         </div>
     );
 }

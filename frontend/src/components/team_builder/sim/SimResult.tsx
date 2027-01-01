@@ -1,18 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
     FaTrophy, FaChartLine, FaCalendarDays, FaBaseballBatBall,
     FaTableList, FaRankingStar, FaSitemap, FaRightLeft, FaFire, FaSnowflake,
     FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
-import type { ChallengeStanding, SeasonSimSummary } from '../../../api/sim';
+import type { SeasonSimSummary } from '../../../api/sim';
 import Standings from '../../seasons/Standings';
 import { SimAwardsList } from './SimAwardsList';
 import { SimBracket } from './SimBracket';
 import { PostseasonReplayModal } from './PostseasonReplayModal';
 import { buildReplayRounds } from './postseasonReplay';
 import { SimResultHeader } from './SimResultHeader';
-import { SimSummaryTab } from './SimSummaryTab';
+import { MlbSeasonSummary } from './summary/MlbSeasonSummary';
+import { TeamSimSummary } from './summary/TeamSimSummary';
+import type { SummaryContext } from './summary/tileContext';
+import { groupGamesByMonth } from './simMonths';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
 import { SimStatsTable } from './SimStatsTable';
@@ -24,7 +27,7 @@ import { SimTeamPerformanceTab } from './SimTeamPerformanceTab';
 import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
 import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
-import { useClubSeason } from './simClubSeason';
+import { isTakeoverSeason, useClubSeason } from './simClubSeason';
 import { radixTabTriggerClass } from '../../shared/tabStyles';
 import { buttonClass } from '../../shared/buttonStyles';
 
@@ -36,12 +39,9 @@ type Props = {
     summary: SeasonSimSummary;
     /** Set only when this season was a Team Challenge attempt. */
     challengeResult?: 'passed' | 'failed' | null;
-    /** Where this run lands on the challenge's leaderboard - drives the callout under the
-     *  headline. Present only on a challenge run. */
-    challengeStanding?: ChallengeStanding | null;
-    /** Challenge runs only: open the challenge's own page + scoped leaderboard. When set, the
-     *  "Leaderboard" standing tile becomes a link to it. */
-    onOpenChallengeLeaderboard?: () => void;
+    /** The Summary tab of a season this can't tell apart by itself (a challenge run, a league's). A team's own sim
+     *  or a whole MLB season by default. */
+    renderSummary?: (context: SummaryContext) => ReactNode;
     onRunAgain?: () => void;
     /** Challenge runs only: back into the team editor (roster pre-loaded, challenge primed) to
      *  tweak and re-run. Takes precedence over `onRunAgain` when set. */
@@ -59,15 +59,16 @@ type Props = {
      *  known yet. */
     inProgressLabel?: string;
     /** `none` when the page around it already says whose season this is and how it's going, `slim`
-     *  when it still needs a line on that (see `SimResultHeader`). */
-    header?: 'full' | 'slim' | 'none';
+     *  when it still needs a line on that (see `SimResultHeader`). `tabs` puts that line only on the tabs about
+     *  one team, for a page that isn't about any. */
+    header?: 'full' | 'slim' | 'tabs' | 'none';
     /** Fill the host's width instead of the centered page column, inside a detail page that stretches. */
     fullWidth?: boolean;
     /** Shown beside each team in the standings and the league-wide stat tables. */
     managers?: SimManagers;
 };
 
-export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, managers }: Props) {
+export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, managers }: Props) {
     const identityFor = useIdentity(summary);
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
     const { team, games } = useClubSeason(summary, clubAbbr);
@@ -83,48 +84,16 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
     const [isReplayOpen, setIsReplayOpen] = useState(false);
 
-    const gamesByMonth = useMemo(() => {
-        type MonthGroup = { key: string; label: string; games: typeof games; wins: number; losses: number; temp: 'hot' | 'cold' | null };
-        const groups: MonthGroup[] = [];
-        for (const game of games) {
-            const d = new Date(`${game.date}T00:00:00`);
-            const key = `${d.getFullYear()}-${d.getMonth()}`;
-            let group = groups.length > 0 && groups[groups.length - 1].key === key ? groups[groups.length - 1] : null;
-            if (!group) {
-                group = { key, label: d.toLocaleDateString(undefined, { month: 'long' }), games: [], wins: 0, losses: 0, temp: null };
-                groups.push(group);
-            }
-            group.games.push(game);
-            if (game.is_win) group.wins += 1;
-            else group.losses += 1;
-        }
+    // A tile lower down the Summary can open another tab, so its tab row comes back into view
+    const [tab, setTab] = useState('summary');
+    const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
+    const openTab = useCallback((next: string) => {
+        setTab(next);
+        tabList?.scrollIntoView({ block: 'nearest' });
+    }, [tabList]);
+    const openReplay = useCallback(() => setIsReplayOpen(true), []);
 
-        // Fold a short leading/trailing month (spring-training tail in March, Game 163 / early
-        // October) into its neighbor so the schedule isn't broken up by a two-game "month".
-        const MIN_MONTH_GAMES = 15;
-        const merge = (into: MonthGroup, other: MonthGroup, prepend: boolean) => {
-            into.games = prepend ? [...other.games, ...into.games] : [...into.games, ...other.games];
-            into.wins += other.wins;
-            into.losses += other.losses;
-            into.label = prepend ? `${other.label} / ${into.label}` : `${into.label} / ${other.label}`;
-        };
-        if (groups.length > 1 && groups[0].games.length < MIN_MONTH_GAMES) {
-            merge(groups[1], groups[0], true);
-            groups.shift();
-        }
-        if (groups.length > 1 && groups[groups.length - 1].games.length < MIN_MONTH_GAMES) {
-            merge(groups[groups.length - 2], groups[groups.length - 1], false);
-            groups.pop();
-        }
-
-        // Flag a month hot/cold once its win% clears ~.575 / .425 — near-.500 months stay unmarked.
-        for (const group of groups) {
-            const total = group.wins + group.losses;
-            const pct = total > 0 ? group.wins / total : 0.5;
-            group.temp = pct >= 0.575 ? 'hot' : pct <= 0.425 ? 'cold' : null;
-        }
-        return groups;
-    }, [games]);
+    const gamesByMonth = useMemo(() => groupGamesByMonth(games), [games]);
 
     const hasAwards = useMemo(() => {
         const awards = summary.awards;
@@ -139,9 +108,16 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     // CALLS WOULD BREAK THE RULES OF HOOKS THE MOMENT IT DID.
     if (!team) return null;
 
+    const summaryContext: SummaryContext = { summary, teamKey, onOpenTab: openTab, onWatchPostseason: canReplayPostseason ? openReplay : undefined };
+    const teamLine = header === 'tabs' && (
+        <div className="-mx-4 mb-3">
+            <SimResultHeader summary={summary} team={team} variant="slim" manager={managers?.[teamKey]} inProgressLabel={inProgressLabel} />
+        </div>
+    );
+
     return (
-        <div className={`flex flex-col gap-3 w-full md:px-4 ${header === 'none' ? 'pb-4' : 'py-4'} ${fullWidth ? '' : 'max-w-4xl lg:max-w-7xl mx-auto'}`}>
-            {header !== 'none' && (
+        <div className={`flex flex-col gap-3 w-full md:px-4 ${header === 'none' || header === 'tabs' ? 'pb-4' : 'py-4'} ${fullWidth ? '' : 'max-w-4xl lg:max-w-7xl mx-auto'}`}>
+            {(header === 'full' || header === 'slim') && (
                 <SimResultHeader
                     summary={summary}
                     team={team}
@@ -149,14 +125,12 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                     manager={managers?.[teamKey]}
                     inProgressLabel={inProgressLabel}
                     challengeResult={challengeResult}
-                    challengeStanding={challengeStanding}
-                    onOpenChallengeLeaderboard={onOpenChallengeLeaderboard}
                     action={onTryAgain ? { label: 'Edit and try again', onClick: onTryAgain } : onRunAgain && { label: 'Run again', onClick: onRunAgain }}
                 />
             )}
 
-            <Tabs.Root defaultValue="summary" className="flex flex-col">
-                <Tabs.List className="flex px-3 border-b border-(--divider) gap-x-1 py-1 overflow-x-auto scrollbar-hide">
+            <Tabs.Root value={tab} onValueChange={setTab} className="flex flex-col">
+                <Tabs.List ref={setTabList} className="flex px-3 border-b border-(--divider) gap-x-1 py-1 overflow-x-auto scrollbar-hide">
                     <Tabs.Trigger value="summary" className={TAB_TRIGGER_CLASS}><FaChartLine className={TAB_ICON_CLASS} />Summary</Tabs.Trigger>
                     <Tabs.Trigger value="schedule" className={TAB_TRIGGER_CLASS}><FaCalendarDays className={TAB_ICON_CLASS} />Schedule</Tabs.Trigger>
                     {summary.postseason.length > 0 && (
@@ -180,11 +154,14 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
 
                 {/* Summary */}
                 <Tabs.Content value="summary" className="focus:outline-none px-4 pt-3">
-                    <SimSummaryTab summary={summary} teamKey={teamKey} hasKpisAbove={header === 'full'} managers={managers} />
+                    {renderSummary ? renderSummary(summaryContext)
+                        : isTakeoverSeason(summary) ? <TeamSimSummary {...summaryContext} />
+                        : <MlbSeasonSummary {...summaryContext} />}
                 </Tabs.Content>
 
                 {/* Schedule */}
                 <Tabs.Content value="schedule" className="focus:outline-none px-4 pt-3">
+                    {teamLine}
                     <div className="flex flex-wrap gap-1 mb-4">
                         {games.map((game, i) => (
                             <div
@@ -287,6 +264,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                 {/* Transactions */}
                 {hasTransactions && (
                     <Tabs.Content value="transactions" className="focus:outline-none px-4 pt-3">
+                        {teamLine}
                         <SimTransactionsTab summary={summary} teamKey={teamKey} />
                     </Tabs.Content>
                 )}
@@ -294,6 +272,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                 {/* Offseason Moves */}
                 {hasOffseasonMoves && (
                     <Tabs.Content value="offseason_moves" className="focus:outline-none px-4 pt-3">
+                        {teamLine}
                         <SimOffseasonMovesTab summary={summary} teamKey={teamKey} />
                     </Tabs.Content>
                 )}
@@ -322,27 +301,25 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     );
 }
 
-/** Placeholder shaped like `SimResult` (header, two panels) while a finished
+/** Placeholder shaped like `SimResult` (header, then the Summary's tiles) while a finished
  *  sim's summary loads, shared by the team and season sim views. */
 export function SimResultSkeleton() {
     return (
         <div aria-label="Loading results" className="flex flex-col gap-4 py-4 max-w-4xl lg:max-w-7xl mx-auto w-full md:px-4 animate-pulse">
-            <div className="@container px-4">
-                <div className="flex items-center justify-between gap-5">
-                    <div className="space-y-2 @5xl:w-60">
-                        <div className="h-3 w-40 rounded-plate bg-(--background-tertiary)" />
-                        <div className="h-5 w-48 rounded-plate bg-(--background-tertiary)" />
-                        <div className="h-7 w-24 rounded-plate bg-(--background-tertiary)" />
-                    </div>
-                    <div className="hidden @5xl:grid flex-1 grid-cols-6 gap-2">
-                        {Array.from({ length: 6 }, (_, i) => <div key={i} className="h-16 rounded-card bg-(--background-tertiary)" />)}
-                    </div>
-                    <div className="h-16 w-36 rounded-card bg-(--background-tertiary)" />
+            <div className="px-4 flex items-center justify-between gap-5">
+                <div className="space-y-2">
+                    <div className="h-3 w-40 rounded-plate bg-(--background-tertiary)" />
+                    <div className="h-5 w-48 rounded-plate bg-(--background-tertiary)" />
+                    <div className="h-7 w-24 rounded-plate bg-(--background-tertiary)" />
                 </div>
+                <div className="h-16 w-36 rounded-card bg-(--background-tertiary)" />
             </div>
-            <div className="px-4 grid md:grid-cols-2 gap-3">
-                <div className="h-64 rounded-card bg-(--background-tertiary)" />
-                <div className="h-64 rounded-card bg-(--background-tertiary)" />
+            <div className="px-4 grid grid-cols-2 lg:grid-cols-12 gap-3">
+                <div className="col-span-2 lg:col-span-7 h-44 rounded-card bg-(--background-tertiary)" />
+                <div className="col-span-2 lg:col-span-5 h-44 rounded-card bg-(--background-tertiary)" />
+                {Array.from({ length: 4 }, (_, i) => <div key={i} className="lg:col-span-3 h-28 rounded-card bg-(--background-tertiary)" />)}
+                <div className="col-span-2 lg:col-span-7 h-72 rounded-card bg-(--background-tertiary)" />
+                <div className="col-span-2 lg:col-span-5 h-72 rounded-card bg-(--background-tertiary)" />
             </div>
         </div>
     );

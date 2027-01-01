@@ -3,11 +3,10 @@ import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
 import type { CardSource as CardSourceType } from '../../../types/cardSource';
 import type { Lineup, LineupSlot } from '../../../api/userTeams';
 import { CardItemFromCardDatabaseRecord, CardItemSkeleton } from '../../cards/CardItem';
-import { CardDetail } from '../../cards/CardDetail';
-import { Modal } from '../../shared/Modal';
 import { FieldView, FIELD_POSITIONS } from '../FieldView';
 import { buildSimStatHighlights, SIM_STATS_TOOLTIP } from './simStatColumns';
 import { roundLabel } from './roundLabel';
+import { SimCardModal } from './SimCardModal';
 import { useCardLinks } from './useCardLinks';
 import { withSimTeamColors } from './simCardColors';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
@@ -48,7 +47,8 @@ export function SimAwardsList({ awards, identities }: Props) {
     const seriesMvps = [...(awards.series_mvps ?? [])].sort((a, b) => (a.round === b.round ? 0 : a.round === 'WS' ? 1 : -1));
     const leagues = Array.from(new Set(allWinners.map(a => a.league))).sort();
     const players = [...allWinners.map(a => a.player), ...seriesMvps.map(m => m.player)];
-    const { cardMap, isLoadingCards, recordFor, isLoadingCard, selected, selectedSimStats, open, close, isFetching } = useCardLinks(players, true);
+    const links = useCardLinks(players, true);
+    const { cardMap, isLoadingCards, recordFor, isLoadingCard, open, isFetching } = links;
 
     /** A winner's card, recolored to their sim team's identity (see `SimStatsTable`) — a
      * takeover/tournament team's winners should show that team's colors, not their card's own. */
@@ -163,11 +163,7 @@ export function SimAwardsList({ awards, identities }: Props) {
                 </div>
             )}
 
-            <div className={selected ? '' : 'hidden pointer-events-none'}>
-                <Modal onClose={close} isVisible={!!selected} size='xl'>
-                    <CardDetail showdownBotCardData={selected} hideTrendGraphs={true} context="sim_result" parent="sim_result" simStats={selectedSimStats} tooltip={selectedSimStats ? SIM_STATS_TOOLTIP : undefined} />
-                </Modal>
-            </div>
+            <SimCardModal links={links} size="xl" />
         </div>
     );
 }

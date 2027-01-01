@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useAsyncData } from '../../../hooks/useAsyncData';
 import { fetchSimSeasonTeams } from '../../../api/sim';
 import type { SeasonSimSummary, SimTeamIdentity, SimTeamRecord, SimTeamSeason, TakeoverClub } from '../../../api/sim';
 import type { Standings as StandingsGroup, TeamRecords } from '../../../api/mlbAPI';
@@ -155,7 +156,7 @@ export function label(identity: SimTeamIdentity | null, fallback: string): strin
  * Takes the resolved focus team explicitly rather than reading `summary.team` - that field is
  * null for an open sim, where the caller resolves a team via `useClubSeason` first.
  */
-export function computePtsEfficiency(summary: SeasonSimSummary, team: SimTeamSeason | null): number | null {
+export function computePtsEfficiency(summary: SeasonSimSummary, team: Pick<SimTeamSeason, 'wins' | 'points'> | null): number | null {
     if (!team || team.points <= 0) return null;
 
     let leagueWins = 0;
@@ -193,6 +194,13 @@ function realWinPct(club: TakeoverClub): number {
     return games > 0 ? club.wins / games : 0;
 }
 
+/** Every real club's record in `year`. Null while loading, empty when there are none to compare with. */
+export function useRealClubs(year: number): TakeoverClub[] | null {
+    const load = useCallback(() => fetchSimSeasonTeams(year).then(({ teams }) => teams), [year]);
+    const { data, isLoading } = useAsyncData(load);
+    return isLoading ? null : data ?? [];
+}
+
 /**
  * Joins each division's sim standings against that year's real MLB records - fetched the same way
  * the pre-sim club picker does, via `fetchSimSeasonTeams` - to surface the clubs whose simulated
@@ -202,15 +210,7 @@ function realWinPct(club: TakeoverClub): number {
  * a plain string join is safe.
  */
 export function useRecordComparison(summary: SeasonSimSummary): { overperformers: RecordComparisonEntry[]; underperformers: RecordComparisonEntry[]; loading: boolean } {
-    const [clubs, setClubs] = useState<TakeoverClub[] | null>(null);
-
-    useEffect(() => {
-        let cancelled = false;
-        fetchSimSeasonTeams(summary.year)
-            .then(({ teams }) => { if (!cancelled) setClubs(teams); })
-            .catch(() => { if (!cancelled) setClubs([]); });
-        return () => { cancelled = true; };
-    }, [summary.year]);
+    const clubs = useRealClubs(summary.year);
 
     return useMemo(() => {
         if (clubs === null) return { overperformers: [], underperformers: [], loading: true };
@@ -223,7 +223,8 @@ export function useRecordComparison(summary: SeasonSimSummary): { overperformers
             for (const record of records) {
                 if (takeoverAbbrs.has(record.name)) continue;
                 const real = realByAbbr.get(record.name);
-                if (!real) continue;
+                // Nothing to compare with before a season's first game
+                if (!real || real.wins + real.losses === 0) continue;
                 entries.push({
                     abbr: record.name,
                     identity: record.identity,

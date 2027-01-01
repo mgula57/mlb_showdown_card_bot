@@ -41,6 +41,8 @@ type Props = {
     /** Win% of the lowest-seeded playoff team that season — the cutoff a team needed to clear to
      * make it in. Omitted when nobody in the league has a playoff seeding (e.g. no postseason). */
     playoffCutlinePct?: number | null;
+    /** What the cutline is, when it isn't the playoffs. */
+    cutlineLabel?: string;
     /** Fixes the x-axis to the full season length. Pass while streaming a partial season so the
      * axis holds still and the line just extends into it; omit for a finished season (the axis
      * then ends at the last game played). */
@@ -65,7 +67,7 @@ type Props = {
  * properties (`--text-primary`, `--text-tertiary`, …) that are never actually defined anywhere,
  * so they silently resolve via CSS inheritance for ordinary DOM text — a fallback that doesn't
  * reach into an SVG chart's own stroke/fill attributes, which just stayed static across themes. */
-export function SimWinPctChart({ games, playoffCutlinePct, totalGames, seedRecord, noRegularSeasonGames }: Props) {
+export function SimWinPctChart({ games, playoffCutlinePct, cutlineLabel = 'Playoff cutoff', totalGames, seedRecord, noRegularSeasonGames }: Props) {
     const hasSeed = !!seedRecord && seedRecord.wins + seedRecord.losses > 0;
     const seedPoint: Point | null = useMemo(() => (
         hasSeed
@@ -165,7 +167,7 @@ export function SimWinPctChart({ games, playoffCutlinePct, totalGames, seedRecor
         <div>
             {/* Fixed height rather than flex-1: this chart is used both standalone (SimProgress,
                 no stretched sibling to grow against) and inside a stretched grid row
-                (SimSummaryTab, next to Standings) - `flex-1`'s `flex-basis: 0%` overrides a
+                (WinPctTile, next to Standings) - `flex-1`'s `flex-basis: 0%` overrides a
                 `height` in the first case with nothing to grow into, collapsing it to 0. A plain
                 fixed height works in both. */}
             <div className="h-64">
@@ -186,7 +188,7 @@ export function SimWinPctChart({ games, playoffCutlinePct, totalGames, seedRecor
                         {playoffCutlinePct != null && (
                             <ReferenceLine
                                 y={playoffCutlinePct} stroke="var(--warning)" strokeDasharray="2 3" strokeWidth={1.5}
-                                label={{ value: 'Playoff cutoff', position: 'insideBottomLeft', fill: 'var(--warning)', fontSize: 9 }}
+                                label={{ value: cutlineLabel, position: 'insideBottomLeft', fill: 'var(--warning)', fontSize: 9 }}
                             />
                         )}
                         {canInspect && <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'var(--divider)' }} />}
