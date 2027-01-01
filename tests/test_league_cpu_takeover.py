@@ -36,10 +36,12 @@ class FakeDB(FakeLeagueDB):
     def __init__(self, member_count: int, human_slots: tuple[int, ...]):
         super().__init__(build_pool(), member_count, human_slots)
         for team in self.teams:
-            team['is_cpu_controlled'] = False
+            team.update(is_cpu_controlled=False, avatar_url=None)
+            team.setdefault('name', team['display_name'])
         self.is_simming = False
         self.head, self.cos, self.league_status = 'user0', [], 'active'
         self.added = []
+        self.invites = {}
 
     def __enter__(self):
         return self
@@ -48,7 +50,7 @@ class FakeDB(FakeLeagueDB):
         return False
 
     def get_league(self, league_id):
-        return {'league_id': 'league-1', 'commissioner_user_id': self.head, 'co_commissioner_user_ids': list(self.cos), 'status': self.league_status, 'visibility': 'invite', 'is_pool_shared': True,
+        return {'league_id': 'league-1', 'name': 'L', 'showdown_set': '2001', 'requires_approval': False, 'primary_color': None, 'secondary_color': None, 'logo_url': None, 'commissioner_user_id': self.head, 'co_commissioner_user_ids': list(self.cos), 'status': self.league_status, 'visibility': 'invite', 'is_pool_shared': True,
                 'edition_ids': [EDITION_A], 'settings': LeagueSettings(team_count=len(self.teams)).model_dump()}
 
     def get_league_slots(self, league_id):
@@ -60,11 +62,37 @@ class FakeDB(FakeLeagueDB):
     def get_league_teams(self, season_id):
         return [dict(t) for t in self.teams]
 
-    def set_league_slot_manager(self, league_id, slot_id, user_id, display_name):
-        if self.is_simming:
+    def set_league_slot_manager(self, league_id, slot_id, user_id, display_name, inherited_fields=None, invite_code=None):
+        if self.is_simming or (invite_code is not None and not self.get_league_slot_invite(invite_code)):
             return False
+        if invite_code:
+            self.invites.pop(slot_id)
         next(t for t in self.teams if t['slot_id'] == slot_id).update(user_id=user_id, display_name=display_name, is_cpu_controlled=False)
         return True
+
+    def get_league_by_code(self, code):
+        return None
+
+    def is_league_join_code_taken(self, code):
+        return False
+
+    def get_profile_username(self, user_id):
+        return f'{user_id} name'
+
+    def create_league_slot_invite(self, slot_id, user_id, code, created_by):
+        held = self.invites.get(slot_id)
+        self.invites[slot_id] = {'code': held['code'] if held and held['user_id'] == user_id else code, 'slot_id': slot_id, 'user_id': user_id, 'created_by': created_by, 'league_id': 'league-1'}
+        return self.invites[slot_id]['code']
+
+    def delete_league_slot_invite(self, slot_id):
+        self.invites.pop(slot_id, None)
+
+    def get_league_slot_invite(self, code):
+        managers = {t['slot_id']: t['user_id'] for t in self.teams}
+        return next((i for i in self.invites.values() if i['code'] == code and managers[i['slot_id']] == i['user_id']), None)
+
+    def get_league_edition_summaries(self, edition_ids, user_id):
+        return []
 
     def set_league_commissioners(self, league_id, old_head_id, head_id, co_ids):
         if self.head != old_head_id:
@@ -105,6 +133,9 @@ class FakeNotifier:
 
     def league_team_assigned(self, league, user_id, actor_id):
         events.append(('assigned', user_id))
+
+    def league_joined(self, league, user_id, is_full):
+        events.append(('joined', user_id, is_full))
 
     def league_commissioner_named(self, league, user_id, actor_id, is_head):
         events.append(('named', user_id, is_head))
@@ -185,6 +216,56 @@ check("the commissioner can give up a team once they have two", set_manager(db, 
 check("only the commissioner adds an extra team", call(api.add_slot, db, 'user2', {'user_id': 'user2'}) == 403)
 check("for someone already in the league", call(api.add_slot, db, 'user0', {'user_id': 'stranger'}) == 400 and not db.added)
 check("and it counts against the league's size", call(api.add_slot, db, 'user0', {'user_id': 'user2'}) == 201 and db.added[0][1:] == (4, True), str(db.added))
+
+print("\nINVITES TO TAKE OVER A TEAM")
+
+
+def invite(db: FakeDB, user_id: str, slot_id: str) -> int:
+    return call(api.create_slot_invite, db, user_id, {}, slot_id)
+
+
+def use_code(db: FakeDB, user_id: str, code: str, name=None) -> int:
+    events.clear()
+    api.PostgresDB = lambda: db
+    with app.test_request_context(method='POST', json={'display_name': name}):
+        g.user_id = user_id
+        return api.join_league_by_code.__wrapped__(code)[1]
+
+
+def preview(db: FakeDB, user_id: str, code: str):
+    api.PostgresDB = lambda: db
+    with app.test_request_context():
+        g.user_id = user_id
+        return api.preview_league_by_code.__wrapped__(code)[0].get_json().get('invited_team')
+
+
+db = FakeDB(4, human_slots=(0, 1, 2))
+check("only a commissioner makes one", invite(db, 'user1', 'm1') == 403 and not db.invites)
+check("not for the head's only team", invite(db, 'user0', 'm0') == 409 and not db.invites)
+check("the same one comes back", invite(db, 'user0', 'm1') == 200 and (code := db.invites['m1']['code']) and invite(db, 'user0', 'm1') == 200 and db.invites['m1']['code'] == code)
+shown = preview(db, 'stranger', code)
+check("an outsider sees what they'd take over", shown is not None and shown['manager_name'] == db.teams[1]['display_name'] and not shown['is_mine'], str(shown))
+check("its manager is told it's theirs", preview(db, 'user1', code)['is_mine'] and use_code(db, 'user1', code) == 400)
+db.is_simming = True
+check("not while games are being simulated, which doesn't use it up", use_code(db, 'stranger', code) == 409 and 'm1' in db.invites)
+db.is_simming = False
+check("an outsider takes the team over", use_code(db, 'stranger', code.lower(), 'Newbie') == 200 and (db.teams[1]['user_id'], db.teams[1]['display_name']) == ('stranger', 'Newbie'))
+check("the commissioner and the old manager hear", ('joined', 'stranger', False) in events and ('removed', 'user1') in events, str(events))
+check("it only works once", use_code(db, 'other', code) == 404)
+invite(db, 'user0', 'm3')
+check("a CPU team can be taken over, by someone in the league too", use_code(db, 'user2', db.invites['m3']['code']) == 200 and db.teams[3]['user_id'] == 'user2' and not events.count(('joined', 'user2', False)))
+invite(db, 'user0', 'm1')
+code = db.invites['m1']['code']
+set_manager(db, 'user0', 'm1', 'user2')
+check("handing the team to someone else ends it", use_code(db, 'other', code) == 404)
+invite(db, 'user0', 'm1')
+code = db.invites['m1']['code']
+check("so does turning it off", call(api.cancel_slot_invite, db, 'user0', {}, 'm1') == 200 and use_code(db, 'other', code) == 404)
+db.cos = ['user2']
+invite(db, 'user2', 'm1')
+code, db.cos = db.invites['m1']['code'], []
+check("and its maker no longer being a commissioner", use_code(db, 'other', code) == 404)
+
 
 def set_role(db: FakeDB, user_id: str, member_id: str, role) -> int:
     return call(api.set_commissioner, db, user_id, {'role': role}, member_id)

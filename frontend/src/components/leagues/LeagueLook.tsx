@@ -6,17 +6,19 @@ import { hasLeagueLook, leagueInitials } from './leagueUi';
 type LeagueMarkProps = {
     league: LeagueLook & { name: string };
     size?: 'sm' | 'md';
+    /** On a fill of the league's primary color: initials go on its secondary, so the mark still has an edge. */
+    onStrip?: boolean;
     className?: string;
 };
 
 /** A league's logo, or its initials on its primary color. Nothing for a league that hasn't set a look. */
-export function LeagueMark({ league, size = 'md', className }: LeagueMarkProps) {
+export function LeagueMark({ league, size = 'md', onStrip = false, className }: LeagueMarkProps) {
     if (!hasLeagueLook(league)) return null;
     return (
         <TeamLogo
             logoUrl={league.logo_url}
             abbreviation={leagueInitials(league.name)}
-            primaryColor={league.primary_color ?? NEUTRAL_TEAM_COLOR}
+            primaryColor={onStrip ? league.secondary_color ?? NEUTRAL_TEAM_COLOR_SECONDARY : league.primary_color ?? NEUTRAL_TEAM_COLOR}
             size={size}
             className={className}
         />

@@ -7,7 +7,8 @@ import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { PostseasonRounds } from './season/PostseasonRounds';
 import { SeasonChampion } from './season/SeasonChampion';
 import { gamesPlayed, teamPlace } from './season/seasonProgress';
-import { SEASON_STATUS_LABEL, isDraftLeague, leagueChampion, waitingLabel } from './leagueUi';
+import { leaguePhase } from './leaguePhase';
+import { isDraftLeague, leagueChampion } from './leagueUi';
 
 /** Filling up, drafting, how far into the season or the postseason it is, a sim under way, or who won it all. */
 export function LeagueStatus({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {
@@ -34,15 +35,16 @@ function MyTeamPlace({ state, shown }: { state: LeagueState; shown: LeagueSeason
     );
 }
 
-function SeasonStatus({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {
+/** The league's side of it, without the viewer's team. */
+export function SeasonStatus({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {
     const { league, slots, entries, season } = state;
+    const { title, progress } = leaguePhase(state, shown);
 
     if (!season) {
         const { team_count: seats } = league.settings;
-        // Once the seats are gone, it's the teams that are still to come
         const isEntering = !isDraftLeague(league.settings) && slots.length >= seats;
         return (
-            <StatusLine label="Before season 1" title={waitingLabel(league.settings)} progress={isEntering ? [entries.length, slots.length] : [slots.length, seats]}>
+            <StatusLine label="Before season 1" title={title} progress={progress}>
                 {isEntering ? `${entries.length} of ${slots.length} teams entered` : `${slots.length} of ${seats} seats taken`}
             </StatusLine>
         );
@@ -52,19 +54,18 @@ function SeasonStatus({ state, shown }: { state: LeagueState; shown: LeagueSeaso
     const label = `Season ${season.season_number}`;
     if (season.job_status === 'running') {
         const round = shown?.status === 'postseason' ? currentRound(shown.summary) : null;
-        return <StatusLine label={label} title="Simulating" progress={[season.job_progress, season.job_total]}>{[round && `From the ${round.label}`, `${season.job_progress} games played`].filter(Boolean).join(' · ')}</StatusLine>;
+        return <StatusLine label={label} title={title} progress={progress}>{[round && `From the ${round.label}`, `${season.job_progress} games played`].filter(Boolean).join(' · ')}</StatusLine>;
     }
-    if (!shown) return <StatusLine label={label} title="New results">Watch the replay to catch up</StatusLine>;
+    if (!shown) return <StatusLine label={label} title={title}>Watch the replay to catch up</StatusLine>;
     if (champion) return <SeasonChampion season={shown} champion={champion} />;
 
     const rounds = shown.status === 'postseason' ? postseasonProgress(shown.summary) : [];
     if (rounds.some(round => round.status === 'current')) return <><StatusLabel>{label}</StatusLabel><PostseasonRounds rounds={rounds} /></>;
 
-    const title = SEASON_STATUS_LABEL[shown.status];
     if (shown.status === 'regular') {
         const played = gamesPlayed(shown.summary);
         const total = shown.config.games_per_team;
-        return <StatusLine label={label} title={title} progress={total ? [played, total] : undefined}>{total ? `${played} of ${total} games` : `${played} games played`}</StatusLine>;
+        return <StatusLine label={label} title={title} progress={progress}>{total ? `${played} of ${total} games` : `${played} games played`}</StatusLine>;
     }
     return (
         <StatusLine label={label} title={title}>

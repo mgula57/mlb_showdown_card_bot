@@ -61,7 +61,7 @@ type ModeBannerButtonProps = {
     disabled?: boolean;
     title?: string;
     /** Ink for a button on a hand-built bar outside `ModeBanner`; defaults to the enclosing banner's. */
-    tokens?: BannerTokens;
+    tokens?: Pick<BannerTokens, 'btnClass'>;
     className?: string;
     children: ReactNode;
 };

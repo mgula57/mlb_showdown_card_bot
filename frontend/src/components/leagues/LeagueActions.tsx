@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaArrowRightToBracket, FaArrowRotateRight, FaForward, FaPlay, FaRightToBracket, FaShuffle, FaSpinner, FaUsers } from 'react-icons/fa6';
+import { FaArrowRightToBracket, FaForward, FaPlay, FaRightToBracket, FaSpinner, FaUsers } from 'react-icons/fa6';
 import {
-    runItBack, startDraft, startSeason, startWithEnteredTeams,
+    startDraft, startSeason, startWithEnteredTeams,
     type LeagueSeason, type LeagueState,
 } from '../../api/leagues';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
+import { NextSeasonModal } from './NextSeasonModal';
 import { leagueStart } from './leagueStart';
 import { errorMessage, isDraftLeague } from './leagueUi';
 
@@ -22,8 +23,8 @@ export type LeagueActionsProps = {
     onOpenSim: () => void;
     /** Something changed on the server - refetches the league. */
     onChange: () => Promise<void>;
-    /** The first draft, or a season of brought teams, started. */
-    onStarted: () => void;
+    /** A draft, or a season of brought teams, started. */
+    onStarted: () => Promise<void> | void;
 };
 
 type Action = {
@@ -38,12 +39,14 @@ type Action = {
 
 /** Everything that moves a league along, beside its status: starting, drafting, simming, the next season. The first
  *  button is the main one. Mostly the commissioner's; others get joining and entering a team. Lays out as items of
- *  the status panel's wrapping row, with its note and any error on lines of their own. */
+ *  the status panel's wrapping row: its note before the buttons in a wide panel and on its own line in a narrow one,
+ *  any error always on its own line. */
 export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpenSim, onChange, onStarted }: LeagueActionsProps) {
     const { league, season, is_commissioner: isCommissioner } = state;
     const navigate = useNavigate();
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [isNextSeasonOpen, setIsNextSeasonOpen] = useState(false);
 
     const leagueId = league.league_id;
     const isVisitor = state.my_slot_ids.length === 0;
@@ -87,8 +90,8 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
         if (status === 'setup') {
             if (!isCommissioner) return { actions: [] };
             return {
-                actions: [serverAction('start', 'Start season', <FaPlay className="text-[11px]" />, () => startSeason(token, leagueId, number))],
-                note: 'Writes the schedule. The settings in the Season tab lock once it starts.',
+                actions: [serverAction('start', 'Start regular season', <FaPlay className="text-[11px]" />, () => startSeason(token, leagueId, number))],
+                note: 'Managers can set their lineups first. The schedule and team abbreviations lock once it starts.',
             };
         }
 
@@ -99,28 +102,19 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
 
         // Complete, which waits for its replay too
         if (shown?.status !== 'complete' || isVisitor) return { actions: [] };
+        const hasEntry = state.entries.some(entry => entry.slot_id === state.my_slot_ids[0]);
         const openMembers = () => navigate(`/leagues/${leagueId}/members`);
         if (!isCommissioner) {
             return isDraft ? { actions: [] } : {
-                actions: [{ key: 'pick', label: 'Pick your next team', icon: <FaUsers />, onClick: openMembers }],
-                note: 'Have a team ready in case the commissioner starts the next season with new ones.',
+                actions: [{ key: 'pick', label: hasEntry ? 'Change team' : 'Pick your next team', icon: <FaUsers />, onClick: openMembers }],
+                note: hasEntry ? `Your team carries over to season ${start.nextSeasonNumber}, unless you edit it or swap it first.` : `Season ${start.nextSeasonNumber} can't start without your team.`,
             };
         }
-        const again = serverAction('again', 'Run it back', <FaArrowRotateRight />, () => runItBack(token, leagueId));
-        if (isDraft) {
-            return {
-                actions: [again, serverAction('redraft', 'Redraft', <FaShuffle />, () => startDraft(token, leagueId, number + 1))],
-                note: "Run it back keeps every team's roster and this season's rules. Redraft starts a new draft from empty teams, by the league's current rules.",
-            };
-        }
-        return {
-            actions: [again, start.canStart
-                ? serverAction('start', `Start season ${start.nextSeasonNumber}`, <FaPlay className="text-[11px]" />, () => startWithEnteredTeams(token, leagueId, start.nextSeasonNumber), onStarted)
-                : { key: 'bring', label: 'Bring new teams', icon: <FaUsers />, onClick: openMembers }],
-            note: start.canStart
-                ? `Run it back keeps every team's roster and this season's rules. Start season ${start.nextSeasonNumber} uses the teams entered in Members.`
-                : `Run it back keeps every team's roster and this season's rules. To play new teams instead: ${start.note}`,
-        };
+        const label = `Start season ${start.nextSeasonNumber}`;
+        const icon = <FaPlay className="text-[11px]" />;
+        if (isDraft) return { actions: [{ key: 'next', label, icon, onClick: () => setIsNextSeasonOpen(true) }] };
+        const action = serverAction('next', label, icon, () => startWithEnteredTeams(token, leagueId, start.nextSeasonNumber), onStarted);
+        return { actions: [{ ...action, isDisabled: action.isDisabled || !start.canStart }], note: start.note };
     }
 
     const { actions, note } = forNow();
@@ -128,7 +122,7 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
     return (
         <>
             {actions.length > 0 && (
-                <div className="flex flex-wrap gap-2">
+                <div className="@lg:order-1 flex flex-wrap gap-2">
                     {actions.map(({ key, label, icon, onClick, isDisabled, isBusy }, i) => (
                         <button key={key} type="button" onClick={onClick} disabled={isDisabled} className={buttonClass(i === 0 ? 'primary' : 'secondary', 'sm')}>
                             {isBusy ? <FaSpinner className="animate-spin" /> : icon} {label}
@@ -136,8 +130,18 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
                     ))}
                 </div>
             )}
-            {note && <p className="basis-full text-[11px] text-(--text-tertiary)">{note}</p>}
-            {failure && <div className="basis-full"><InlineError size="md">{failure}</InlineError></div>}
+            {isNextSeasonOpen && season && (
+                <NextSeasonModal
+                    league={league}
+                    seasonNumber={season.season_number + 1}
+                    token={token}
+                    onKept={onChange}
+                    onDraftStarted={onStarted}
+                    onClose={() => setIsNextSeasonOpen(false)}
+                />
+            )}
+            {note && <p className="basis-full @lg:flex-2 @lg:basis-0 @lg:min-w-36 @lg:pl-4 @lg:border-l border-(--divider) text-[11px] text-(--text-tertiary)">{note}</p>}
+            {failure && <div className="order-2 basis-full"><InlineError size="md">{failure}</InlineError></div>}
         </>
     );
 }

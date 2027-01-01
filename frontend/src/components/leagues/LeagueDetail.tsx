@@ -91,8 +91,12 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     if (!state) {
         return (
             <div className={LEAGUE_PAGE_CLASS}>
-                <BackButton onBack={onBack} label="Leagues" className="self-start" />
-                {error ? <InlineError size="md">{error}</InlineError> : <LeagueDetailSkeleton />}
+                {error ? (
+                    <>
+                        <BackButton onBack={onBack} label="Leagues" className="self-start" />
+                        <InlineError size="md">{error}</InlineError>
+                    </>
+                ) : <LeagueDetailSkeleton onBack={onBack} />}
             </div>
         );
     }
@@ -275,11 +279,11 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     );
 }
 
-function LeagueDetailSkeleton() {
+function LeagueDetailSkeleton({ onBack }: { onBack: () => void }) {
     return (
-        <div aria-hidden className="flex flex-col gap-4 animate-pulse">
-            <LeagueHeaderSkeleton />
-            <div className="h-64 w-full rounded-card bg-(--background-tertiary)" />
+        <div className="flex flex-col gap-4">
+            <LeagueHeaderSkeleton onBack={onBack} />
+            <div aria-hidden className="animate-pulse h-64 w-full rounded-card bg-(--background-tertiary)" />
         </div>
     );
 }

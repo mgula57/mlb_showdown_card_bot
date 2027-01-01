@@ -9,6 +9,7 @@ Under test:
   2. TEAM CHECK - each way a Team Builder team can miss the league's rules, and its league points.
   3. ENTERING - only your own fitting team, only in a league that doesn't draft.
   4. STARTING - copies of the entered teams, checked again, with CPU teams in the open seats.
+  5. THE NEXT SEASON - what carries over from the last one.
 """
 
 import contextlib
@@ -61,6 +62,7 @@ class FakeEntryDB:
         self.problems: dict[str, list[str]] = {}
         self.added: list = []
         self.started: dict | None = None
+        self.carryovers: list[dict] = []
 
     def fetch_league_cards(self, card_pool, card_ids):
         return [{'year': '2001', **self.cards[i], 'is_in_pool': i not in self.outside} for i in dict.fromkeys(card_ids) if i in self.cards]
@@ -114,6 +116,9 @@ class FakeEntryDB:
 
     def place_league_slots(self, placements):
         self.placed = placements
+
+    def get_league_carryovers(self, league_id, season_number):
+        return self.carryovers
 
     def start_league_season(self, **kwargs):
         self.started = kwargs
@@ -363,6 +368,49 @@ members[1]['is_cpu_controlled'] = True
 db.entries.pop('m1')
 filling.start(members, 1)
 check("a manager who handed over to the CPU gets a roster", len(db.started['teams']['m1']['roster']) == 14)
+
+# ----------------------------------------------------------
+print("\nTHE NEXT SEASON")
+db = FakeEntryDB(build_pool(seed=4))
+trio = [*({'slot_id': f'm{i}', 'user_id': f'user{i}', 'display_name': f'Manager {i}'} for i in range(2)), {'slot_id': 'cpu', 'user_id': None, 'display_name': 'CPU'}]
+db.teams = {'t0': make_team(), 't1': make_team('t1', 'user1')}
+again = LeagueTeamEntries(db, {**make_league(), 'status': 'active'})
+for slot, team_id in zip(trio, ('t0', 't1')):
+    again.enter(slot, team_id)
+again.start(trio, 1)
+first = db.started['teams']
+check("entered teams are marked, and the CPU's own build isn't", [t.get('creation_source') for t in first.values()] == ['league_entry', 'league_entry', None])
+
+
+def last_season(slot_id, **changes) -> dict:
+    """Season 1's team for a slot as it finished, renamed during the season."""
+    db.teams[f'{slot_id}-s1'] = {**make_team(f'{slot_id}-s1'), 'source': 'league', 'name': f'Renamed {slot_id}', 'roster': first[slot_id]['roster']}
+    is_cpu = slot_id == 'cpu'
+    return {'slot_id': slot_id, 'team_id': f'{slot_id}-s1', 'own_look': None, 'was_entered': not is_cpu, 'has_entry': not is_cpu, 'is_entry_unchanged': not is_cpu, **changes}
+
+
+def second_season(*carryovers, league=again) -> dict:
+    db.carryovers = list(carryovers)
+    league.start(trio, 2)
+    return db.started['teams']
+
+
+inherited = LeagueTeamEntries(db, make_league(player_filters={'min_year': 1990})).inherited_fields()
+check("a new manager's copy follows the league's rules",
+      (inherited['roster_size'], inherited['allowed_sets_by_source'], inherited['player_filters'].get('min_year')) == (14, {'BOT': ['2005']}, 1990), str(inherited))
+check("a drafting league has no team to hand over", LeagueTeamEntries(db, make_league(roster_mode='draft')).inherited_fields() is None)
+OWN_LOOK = {'abbreviation': 'OWN', 'primary_color': 'rgb(3,3,3)', 'secondary_color': 'rgb(4,4,4)'}
+second = second_season(last_season('m0', own_look=OWN_LOOK), last_season('m1', is_entry_unchanged=False), last_season('cpu'))
+check("an unchanged team keeps last season's name and lineups", (second['m0']['name'], second['m0']['lineups_from_team_id']) == ('Renamed m0', 'm0-s1'))
+check("under its own look, not its club's", second['m0']['abbreviation'] == 'OWN')
+check("a changed or swapped one plays as it is now", (second['m1']['name'], second['m1']['lineups_from_team_id']) == ('Team t1', 't1'))
+check("a CPU-built roster plays on", second['cpu']['roster'] == first['cpu']['roster'] and second['cpu']['lineups_from_team_id'] == 'cpu-s1')
+check("and is still marked as the CPU's", 'creation_source' not in second['cpu'])
+rebuilt = second_season(last_season('m0'), last_season('m1'), last_season('cpu', was_entered=True))
+check("a seat whose entered team came out gets a new build", 'lineups_from_team_id' not in rebuilt['cpu'] and len(rebuilt['cpu']['roster']) == 14)
+late = last_season('m0')
+db.teams['m0-s1']['roster'] = db.teams['m0-s1']['roster'][:-1]
+check("a team that no longer fits falls back to the entered one", second_season(late, last_season('m1'), last_season('cpu'))['m0']['lineups_from_team_id'] == 't0')
 
 # ----------------------------------------------------------
 print("\nCPU TEAMS THE COMMISSIONER PICKS")

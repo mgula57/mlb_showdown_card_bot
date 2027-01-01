@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FaArrowRotateRight, FaListCheck, FaLocationDot, FaPenToSquare, FaPlus, FaRobot, FaSpinner, FaUserMinus, FaUserPen, FaXmark } from 'react-icons/fa6';
+import { FaArrowRotateRight, FaListCheck, FaLocationDot, FaPenToSquare, FaPlus, FaRobot, FaSpinner, FaUserMinus, FaUserPen, FaUserPlus, FaXmark } from 'react-icons/fa6';
 import {
     addLeagueSlot, checkLeagueEntries, removeLeagueSlot, setCpuTeam, setSlotCpuControl, setSlotManager, updateLeagueSlot,
     type LeagueSlot, type LeagueSlotPlacement, type LeagueState,
@@ -11,6 +11,7 @@ import { CpuTeamPicker } from './CpuTeamPicker';
 import { leagueStart } from './leagueStart';
 import { LeagueTeamEntry } from './LeagueTeamEntry';
 import { LeagueTeamTile, OpenSeatTile, TEAM_TILE_GRID_CLASS } from './LeagueTeamTile';
+import { ManagerInvite } from './ManagerInvite';
 import { ManagerPicker } from './ManagerPicker';
 import { leagueRuleUpdates, teamRulesSummary } from './ruleHelpers';
 import { SlotPlacement } from './SlotPlacement';
@@ -46,7 +47,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
     const [error, setError] = useState<string | null>(null);
     const [isAddingTeam, setIsAddingTeam] = useState(false);
     // The team with something open over the page. Only its id is kept, since the league is polled behind it
-    const [opened, setOpened] = useState<{ slotId: string; panel: 'manager' | 'placement' | 'problems' } | null>(null);
+    const [opened, setOpened] = useState<{ slotId: string; panel: 'manager' | 'invite' | 'placement' | 'problems' } | null>(null);
     // The CPU team whose roster is being picked, or 'new' to fill open seats
     const [pickingCpuTeamFor, setPickingCpuTeamFor] = useState<LeagueSlot | 'new' | null>(null);
 
@@ -120,6 +121,13 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
 
     const checkEntries = () => run('check', async () => onStateChange(await checkLeagueEntries(token, league.league_id)));
 
+    /** What a change of manager means for a team. */
+    const handoverNote = (slot: LeagueSlot) => [
+        slot.user_id && isLastTeam(slot) && `This takes ${slot.display_name} out of the league.`,
+        state.season && !isDraft && 'The new manager gets a copy of its roster in My Teams, entered for the next season.',
+        state.season && 'Past seasons stay with whoever ran the team then.',
+    ].filter(Boolean).join(' ');
+
     /** Everyone else a team could be handed to. */
     const othersFor = (slot: LeagueSlot) => new Map([...people].filter(([id]) => id !== slot.user_id));
 
@@ -132,7 +140,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
         const isLeaving = isMe && isLastTeam(slot);
         const entry = isEnteringTeams ? entryBySlot.get(slot.slot_id) : undefined;
         const team = isEnteringTeams ? entry : teamBySlot.get(slot.slot_id);
-        const canChangeManager = isCommissioner && othersFor(slot).size > 0 && !isKeptIn;
+        const canHandOver = isCommissioner && !isKeptIn;
         // The CPU only makes a roster, so it's offered until rosters are set - and to anyone who needs to switch it off
         const canPickCpuTeam = isCommissioner && !slot.user_id && isEnteringTeams;
         const canSetCpu = !!slot.user_id && (!entry || entry.problems.length > 0 || slot.is_cpu_controlled) && (isCommissioner || isMe)
@@ -170,7 +178,8 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                 : { label: isDraft ? 'CPU drafts' : 'CPU builds', icon: <FaRobot />, title: isDraft ? `The CPU makes all of ${isMe ? 'your' : `${slot.display_name}'s`} picks until it's switched off` : cpuBuildsTitle, onSelect: () => toggleCpuControl(slot) },
             ] : []),
             ...(canPlace && !needsClub ? [{ label: placementLabel, icon: <FaLocationDot />, onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'placement' }) }] : []),
-            ...(canChangeManager ? [{ label: 'Change manager', icon: <FaUserPen />, onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'manager' }) }] : []),
+            ...(canHandOver ? [{ label: 'Invite a new manager', icon: <FaUserPlus />, title: 'A link for someone to take this team over, even if they aren\'t in the league', onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'invite' }) }] : []),
+            ...(canHandOver && othersFor(slot).size > 0 ? [{ label: 'Change manager', icon: <FaUserPen />, onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'manager' }) }] : []),
             ...(canRemove ? [{ label: isLeaving ? 'Leave league' : 'Remove team', icon: isLeaving ? <FaXmark /> : <FaUserMinus />, isDanger: true, onSelect: () => handleRemove(slot) }] : []),
         ];
 
@@ -297,6 +306,19 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                     </div>
                 </Modal>
             )}
+            {openedSlot && opened.panel === 'invite' && (
+                <Modal title="Invite a new manager" subtitle={openedName} size="sm" onClose={closePanel}>
+                    <div className="p-4">
+                        <ManagerInvite
+                            leagueId={league.league_id}
+                            slotId={openedSlot.slot_id}
+                            token={token}
+                            note={`The first person to use this takes the team over. It works once, at any point in a season. ${handoverNote(openedSlot)}`.trim()}
+                            onCancelled={closePanel}
+                        />
+                    </div>
+                </Modal>
+            )}
             {openedSlot && opened.panel === 'manager' && (
                 <Modal title="Change manager" subtitle={openedName} size="sm" onClose={closePanel}>
                     <div className="flex flex-col gap-3 p-4">
@@ -304,10 +326,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                         <ManagerPicker
                             people={othersFor(openedSlot)}
                             confirmLabel="Hand over"
-                            note={[
-                                openedSlot.user_id && isLastTeam(openedSlot) && `This takes ${openedSlot.display_name} out of the league.`,
-                                state.season && 'Past seasons stay with whoever ran the team then.',
-                            ].filter(Boolean).join(' ') || 'They run this team from now on.'}
+                            note={handoverNote(openedSlot) || 'They run this team from now on.'}
                             isBusy={busy === `manager-${openedSlot.slot_id}`}
                             onConfirm={newUserId => changeManager(openedSlot, newUserId)}
                             onCancel={closePanel}

@@ -140,6 +140,8 @@ class LeagueTeamEntries:
     """The teams entered in one league for its next season."""
 
     OPEN_SEAT = {'slot_id': None, 'user_id': None}
+    # MARKS A SEASON'S TEAM THAT CAME FROM AN ENTERED ONE, NOT A ROSTER THE CPU BUILT
+    ENTERED_SOURCE = 'league_entry'
 
     def __init__(self, db, league: dict, actor_id: Optional[str] = None) -> None:
         """`actor_id` is the commissioner picking CPU teams, who can use their own private ones and gets the copies."""
@@ -183,6 +185,20 @@ class LeagueTeamEntries:
         if problems:
             raise DraftError(f"{team['name']} doesn't fit this league. {'. '.join(problems)}.")
         self.db.set_league_entry(league_slot['slot_id'], team_id)
+
+    def inherited_fields(self) -> Optional[dict]:
+        """The `user_teams` columns of the copy a seat's new manager gets, so the Team Builder holds it to the league's
+        rules. None for a league that drafts."""
+        if self.settings.is_draft:
+            return None
+        source, showdown_set = self.team_check.card_pool.source, self.league['showdown_set']
+        return {
+            **LeagueDraft.team_rules(self.league, self.settings),
+            'allowed_card_sources': [source],
+            'allowed_sets': [showdown_set],
+            'allowed_sets_by_source': {source: [showdown_set]},
+            'player_filters': self.team_check.card_pool.filters or {},
+        }
 
     def _check(self, team: dict, league_slot: dict) -> tuple[Optional[float], list[str]]:
         points, problems = self.team_check.check(team, self.alignment.allowed_card_teams(league_slot))
@@ -361,7 +377,8 @@ class LeagueTeamEntries:
 
     def start(self, league_slots: list[dict], season_number: int) -> str:
         """Create season `season_number` in `setup` with a copy of every entered team. Each is checked again,
-        since it may have changed since it was entered. CPU teams take open seats as they do in a draft.
+        since it may have changed since it was entered. Teams nobody changed since last season carry over from it
+        (`_carried_over`). CPU teams take open seats as they do in a draft.
         Returns the season id. The caller freezes its cards next (`LeagueSeasonCards`)."""
         self._require_bring()
         open_seats = LeagueDraft.open_cpu_seats(self.league, self.settings, league_slots)
@@ -383,11 +400,15 @@ class LeagueTeamEntries:
                 raise DraftError(f"{misfits[0]} doesn't fit the league anymore. {'. '.join(next(iter(problems.values())))}.")
             raise DraftError(f"{len(misfits)} teams don't fit the league anymore: {self.team_check.name_list(misfits)}.")
 
+        carried = self._carried_over(league_slots, entered, season_number)
+        kept_cpu = [team for slot_id, team in carried.items() if slot_id not in entered]
         claimed_players = {claim[0] for team in entered.values() for claim in self.team_check.claims(team['roster'])}
+        claimed_players |= {row.get('bref_id') or row['release_card_id'] for team in kept_cpu for row in self.team_check.cards(team['roster'])}
+        playing = {**entered, **carried}
         # EACH CPU TEAM'S CARD LIMIT, IN SLOT ORDER, WITH THE CLUB IT'S ABOUT TO GET
         cpu_limits = [
             self.alignment.allowed_card_teams({**slot, **placed})
-            for slot, placed in zip(league_slots + [{}] * open_seats, placements) if slot.get('slot_id') not in entered
+            for slot, placed in zip(league_slots + [{}] * open_seats, placements) if slot.get('slot_id') not in playing
         ]
         cpu_rosters = self._cpu_rosters(cpu_limits, random.Random(seed), claimed_players)
         # ONLY ONCE NOTHING ELSE CAN STOP THE START, SO A FAILED ONE LEAVES THE SEATS OPEN
@@ -399,13 +420,14 @@ class LeagueTeamEntries:
 
         teams = {}
         remaining_rosters = iter(cpu_rosters)
-        for league_slot, identity in zip(league_slots, self._identities(league_slots, entered)):
-            team = entered.get(league_slot['slot_id'])
+        for league_slot, identity in zip(league_slots, self._identities(league_slots, playing)):
+            team = playing.get(league_slot['slot_id'])
             teams[league_slot['slot_id']] = {
                 'user_id': league_slot.get('user_id'),
                 **identity,
                 **LeagueDraft.team_rules(self.league, self.settings),
                 'roster': team['roster'] if team else next(remaining_rosters),
+                **({'creation_source': self.ENTERED_SOURCE} if league_slot['slot_id'] in entered else {}),
                 **({'lineups_from_team_id': team['team_id'], 'bullpen_order_custom': bool(team.get('bullpen_order_custom'))} if team else {}),
             }
         season_id = self.db.start_league_season(
@@ -420,6 +442,37 @@ class LeagueTeamEntries:
         if season_id is None:
             raise DraftConflict(f"Season {season_number} has already started, or the rules just changed. Refresh and try again.")
         return season_id
+
+    def _carried_over(self, league_slots: list[dict], entered: dict[str, dict], season_number: int) -> dict[str, dict]:
+        """Last season's teams that play on, by slot id, with the names, positions and lineups they finished with: an
+        entered team that hasn't been edited or swapped since that season started, and a roster the CPU built
+        for a seat that still has none entered. One that no longer fits the league doesn't."""
+        if season_number <= 1:
+            return {}
+        slots = {slot['slot_id']: slot for slot in league_slots}
+        candidates = {}
+        for last in self.db.get_league_carryovers(self.league['league_id'], season_number - 1):
+            slot = slots.get(last['slot_id'])
+            if slot is None:
+                continue
+            is_same_entry = last['slot_id'] in entered and last['is_entry_unchanged']
+            is_same_cpu_build = not last['has_entry'] and not last['was_entered'] and LeagueDraft.is_cpu_seat(slot)
+            if is_same_entry or is_same_cpu_build:
+                candidates[last['slot_id']] = last
+        teams = self._load_teams([last['team_id'] for last in candidates.values()])
+        taken = {claim for team in entered.values() for claim in self.team_check.claims(team['roster'])}
+        carried = {}
+        for slot_id, last in candidates.items():
+            team = teams.get(last['team_id'])
+            if team is None or self._check(team, slots[slot_id])[1]:
+                continue
+            if slot_id not in entered:
+                claims = self.team_check.claims(team['roster'])
+                if self._shared_problems(claims, taken):
+                    continue
+                taken |= set(claims)
+            carried[slot_id] = {**team, **(last['own_look'] or {})}
+        return carried
 
     @staticmethod
     def _identities(league_slots: list[dict], entered: dict[str, dict]) -> list[dict]:

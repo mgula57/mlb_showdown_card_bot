@@ -131,6 +131,12 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
     const openSeats = Math.max(0, settings.team_count - slots.length);
     return (
         <>
+            {preview.invited_team && (
+                <p className="rounded-card border border-(--divider) bg-(--background-secondary) px-3 py-2 text-[13px] text-(--text-secondary)">
+                    You're invited to take over <span className="font-bold text-(--text-primary)">{preview.invited_team.name ?? 'a team'}</span>
+                    {preview.invited_team.manager_name ? ` from ${preview.invited_team.manager_name}` : ', a CPU team until now'}.
+                </p>
+            )}
             <div className="flex items-center gap-3">
                 <LeagueMark league={preview} />
                 <div className="flex-1 min-w-0">
@@ -203,6 +209,18 @@ function JoinAction({ preview, displayName, onDisplayNameChange, busy, onJoin, o
     );
     const note = (text: string) => <p className="text-[13px] text-(--text-secondary)">{text}</p>;
 
+    const nameField = <FormInput label="Your name in the league" value={displayName} onChange={v => onDisplayNameChange(v ?? '')} placeholder="Defaults to your username" />;
+
+    if (preview.invited_team) {
+        if (preview.invited_team.is_mine) return note('You already run this team. This link is for whoever takes it over next.');
+        return (
+            <>
+                {!preview.is_member && nameField}
+                {preview.invited_team.name && note('You get its roster and carry on from where the season is.')}
+                {joinButton('Take over this team')}
+            </>
+        );
+    }
     if (preview.is_member) return <>{note("You're already in this league.")}{joinButton('Open league')}</>;
     if (preview.status !== 'open') return note('This league has already started.');
     if (preview.requires_approval && preview.my_request_status === 'pending') {
@@ -219,7 +237,7 @@ function JoinAction({ preview, displayName, onDisplayNameChange, busy, onJoin, o
     if (isFull) return note('This league is full.');
     return (
         <>
-            <FormInput label="Your name in the league" value={displayName} onChange={v => onDisplayNameChange(v ?? '')} placeholder="Defaults to your username" />
+            {nameField}
             {preview.requires_approval && note('The commissioner approves each manager before they get a seat.')}
             {joinButton(preview.requires_approval ? 'Ask to join' : 'Join league')}
         </>

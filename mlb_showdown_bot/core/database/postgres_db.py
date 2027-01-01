@@ -14271,6 +14271,16 @@ class PostgresDB:
                     PRIMARY KEY (slot_id, started_at)
                 );
             """)
+            # A LINK THAT HANDS ONE SLOT TO WHOEVER USES IT. ONLY GOOD WHILE `user_id` STILL MANAGES THE SLOT
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_slot_invite (
+                    slot_id     UUID PRIMARY KEY REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
+                    code        TEXT NOT NULL UNIQUE,
+                    user_id     TEXT,                 -- WHO MANAGED IT WHEN THE LINK WAS MADE. NULL = CPU TEAM
+                    created_by  TEXT NOT NULL,        -- THE COMMISSIONER WHO MADE IT
+                    created_at  TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+                );
+            """)
             cur.execute("""
                 INSERT INTO internal.league_slot_manager (slot_id, started_at, user_id, display_name)
                 SELECT ls.slot_id, COALESCE(ls.joined_at, NOW()), ls.user_id, ls.display_name
@@ -14989,10 +14999,51 @@ class PostgresDB:
                 self._drop_departed_commissioners(cur, league_id)
         return is_removed
 
-    def set_league_slot_manager(self, league_id: str, slot_id: str, user_id: str, display_name: str) -> bool:
+    def create_league_slot_invite(self, slot_id: str, user_id: str | None, code: str, created_by: str) -> str:
+        """The code that hands a slot `user_id` manages (None for a CPU team) to whoever uses it: the one it already
+        has, or `code` if there's none or the slot has changed hands since."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        with self._transaction() as cur:
+            cur.execute(
+                """
+                INSERT INTO internal.league_slot_invite AS i (slot_id, code, user_id, created_by) VALUES (%s::uuid, %s, %s, %s)
+                ON CONFLICT (slot_id) DO UPDATE
+                   SET code = CASE WHEN i.user_id IS NOT DISTINCT FROM EXCLUDED.user_id THEN i.code ELSE EXCLUDED.code END,
+                       user_id = EXCLUDED.user_id, created_by = EXCLUDED.created_by
+                RETURNING code
+                """,
+                (slot_id, code, user_id, created_by),
+            )
+            return cur.fetchone()['code']
+
+    def delete_league_slot_invite(self, slot_id: str) -> None:
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        with self._transaction() as cur:
+            cur.execute("DELETE FROM internal.league_slot_invite WHERE slot_id = %s::uuid", (slot_id,))
+
+    def get_league_slot_invite(self, code: str) -> dict | None:
+        """The slot a code hands over, its league and the commissioner who made it. None once it's used or off, or
+        the slot has changed hands some other way."""
+        if not self.connection:
+            return None
+        rows = self.execute_query(
+            """
+            SELECT i.code, i.slot_id, i.created_by, ls.league_id
+              FROM internal.league_slot_invite i JOIN internal.league_slot ls ON ls.slot_id = i.slot_id
+             WHERE i.code = %s AND ls.user_id IS NOT DISTINCT FROM i.user_id
+            """,
+            (code,),
+        )
+        return self._stringify_uuid_fields(dict(rows[0]), ('slot_id', 'league_id')) if rows else None
+
+    def set_league_slot_manager(self, league_id: str, slot_id: str, user_id: str, display_name: str, inherited_fields: dict | None = None,
+                                invite_code: str | None = None) -> bool:
         """Hand a slot, and its team in any season still going, to another manager. Past seasons stay with whoever
-        ran the team then, and a team the old manager had entered for the next season comes out. Returns False if
-        they already manage it, or games are being simulated."""
+        ran the team then, and a team the old manager had entered for the next season comes out. With `inherited_fields`
+        (a league of brought teams), the new one gets their own copy of its latest season's team, entered. With
+        `invite_code`, uses up that invite. Returns False if it's no longer good, they already manage it, or games are being simulated."""
         if not self.connection:
             raise RuntimeError("No database connection")
         try:
@@ -15005,6 +15056,18 @@ class PostgresDB:
                 seasons = cur.fetchall()
                 if any(season['job_status'] == 'running' for season in seasons):
                     raise _LeagueWriteRejected()
+                if invite_code is not None:
+                    # DELETING IT LOCKS IT, SO ONLY ONE PERSON CAN USE IT
+                    cur.execute(
+                        """
+                        DELETE FROM internal.league_slot_invite i USING internal.league_slot ls
+                         WHERE i.slot_id = %s::uuid AND i.code = %s AND ls.slot_id = i.slot_id AND ls.user_id IS NOT DISTINCT FROM i.user_id
+                        """,
+                        (slot_id, invite_code),
+                    )
+                    if cur.rowcount == 0:
+                        raise _LeagueWriteRejected()
+                    cur.execute("DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = %s", (league_id, user_id))
                 cur.execute(
                     """
                     UPDATE internal.league_slot SET user_id = %s, display_name = %s, is_cpu_controlled = FALSE
@@ -15029,6 +15092,8 @@ class PostgresDB:
                     """,
                     (user_id, slot_id, [str(season['season_id']) for season in seasons]),
                 )
+                if inherited_fields is not None:
+                    self._enter_inherited_team(cur, slot_id, user_id, inherited_fields)
                 self._drop_departed_commissioners(cur, league_id)
         except _LeagueWriteRejected:
             return False
@@ -15139,7 +15204,7 @@ class PostgresDB:
             raise RuntimeError("No database connection")
         team_columns = ('user_id', 'name', 'abbreviation', 'primary_color', 'secondary_color', 'showdown_set',
                         'pts_limit', 'roster_size', 'min_bench', 'min_bullpen', 'num_starters', 'bench_pts_multiplier',
-                        'logo_url', 'bullpen_order_custom')
+                        'logo_url', 'bullpen_order_custom', 'creation_source')
         try:
             with self._transaction() as cur:
                 cur.execute(
@@ -15203,6 +15268,28 @@ class PostgresDB:
             return None
         return season_id
 
+    def get_league_carryovers(self, league_id: str, season_number: int) -> list[dict]:
+        """Each slot's team from season `season_number`, for the season after it: `own_look` (its look, when the league
+        showed its club's), whether its roster came from a team that was entered (`was_entered`), whether the slot has one
+        entered now (`has_entry`), and whether that one is as it was when the season started (`is_entry_unchanged`)."""
+        if not self.connection:
+            return []
+        rows = self.execute_query(
+            """
+            SELECT lt.slot_id, lt.team_id, lt.own_look, t.creation_source IS NOT DISTINCT FROM 'league_entry' AS was_entered,
+                   e.slot_id IS NOT NULL AS has_entry,
+                   COALESCE(e.entered_at <= s.created_at AND entered.updated_at <= s.created_at, FALSE) AS is_entry_unchanged
+              FROM internal.league_season s
+              JOIN internal.league_team lt ON lt.season_id = s.season_id
+              JOIN internal.user_teams t ON t.team_id = lt.team_id
+              LEFT JOIN internal.league_entry e ON e.slot_id = lt.slot_id
+              LEFT JOIN internal.user_teams entered ON entered.team_id = e.team_id
+             WHERE s.league_id = %s::uuid AND s.season_number = %s
+            """,
+            (league_id, season_number),
+        )
+        return [self._stringify_uuid_fields(dict(row), ('slot_id', 'team_id')) for row in rows]
+
     @staticmethod
     def _copy_team_roster(cur, from_team_id: str, to_team_id: str) -> None:
         cur.execute(
@@ -15260,6 +15347,41 @@ class PostgresDB:
             (league_id,),
         )
         return [self._stringify_uuid_fields(dict(row), ('slot_id',)) for row in rows]
+
+    @classmethod
+    def _enter_inherited_team(cls, cur, slot_id: str, user_id: str, fields: dict) -> None:
+        """Give `user_id` a Team Builder copy of the slot's latest season's team, set up with `fields`, and enter it for the
+        next season. Does nothing before the first season. It's dated to that season's start, so until they edit it the
+        season's own version carries over (`get_league_carryovers`)."""
+        cur.execute(
+            """
+            SELECT t.team_id, t.name, t.logo_url, t.bullpen_order_custom, t.abbreviation, t.primary_color, t.secondary_color, lt.own_look, s.created_at
+              FROM internal.league_team lt
+              JOIN internal.league_season s ON s.season_id = lt.season_id
+              JOIN internal.user_teams t ON t.team_id = lt.team_id
+             WHERE lt.slot_id = %s::uuid
+             ORDER BY s.season_number DESC LIMIT 1
+            """,
+            (slot_id,),
+        )
+        last = cur.fetchone()
+        if last is None:
+            return
+        row = {
+            **{key: last[key] for key in ('name', 'logo_url', 'bullpen_order_custom', *cls._LEAGUE_LOOK_FIELDS)},
+            **(last['own_look'] or {}),
+            **{key: extras.Json(value) if isinstance(value, dict) else value for key, value in fields.items()},
+            'user_id': user_id, 'source': 'user', 'is_public': False, 'creation_source': 'league_handover', 'updated_at': last['created_at'],
+        }
+        cur.execute(
+            f"INSERT INTO internal.user_teams ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))}) RETURNING team_id", tuple(row.values()),
+        )
+        team_id = cur.fetchone()['team_id']
+        cls._copy_team_roster(cur, last['team_id'], team_id)
+        cls._copy_team_lineups(cur, last['team_id'], team_id)
+        cur.execute(
+            "INSERT INTO internal.league_entry (slot_id, team_id, entered_at) VALUES (%s::uuid, %s, %s)", (slot_id, team_id, last['created_at']),
+        )
 
     # clock_timestamp(), not NOW(): teams entered together keep the order they were given
     _SET_LEAGUE_ENTRY = """
@@ -15772,11 +15894,10 @@ class PostgresDB:
         )
         return [self._stringify_uuid_fields(dict(row), ('season_id', 'champion_team_id')) for row in rows]
 
-    def copy_league_season(self, league_id: str, from_season_id: str, season_number: int, seed: int, is_drafted: bool = True) -> str | None:
-        """Run it back: create season `season_number` in `setup` with every team copied from
+    def copy_league_season(self, league_id: str, from_season_id: str, season_number: int, seed: int) -> str | None:
+        """Keep a draft league's teams: create season `season_number` in `setup` with every team copied from
         `from_season_id` - a fresh `user_teams` row per slot carrying the same identity, roster
-        slots and saved lineups - plus that season's rules and picks (or its frozen cards, if `is_drafted` is
-        False), so each card keeps the version it was frozen at. Returns the new season id, or None if that season already exists."""
+        slots and saved lineups - plus that season's rules and picks, so each card keeps the version it was frozen at. Returns the new season id, or None if that season already exists."""
         if not self.connection:
             raise RuntimeError("No database connection")
         try:
@@ -15827,14 +15948,6 @@ class PostgresDB:
                     """,
                     (season_id, from_season_id),
                 )
-                if not is_drafted:
-                    cur.execute(
-                        """
-                        INSERT INTO internal.league_card (season_id, card_id, card_data)
-                        SELECT %s::uuid, card_id, card_data FROM internal.league_card WHERE season_id = %s::uuid
-                        """,
-                        (season_id, from_season_id),
-                    )
                 cur.execute("UPDATE internal.league SET updated_at = NOW() WHERE league_id = %s::uuid", (league_id,))
         except psycopg2.errors.UniqueViolation:
             return None

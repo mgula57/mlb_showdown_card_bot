@@ -165,6 +165,8 @@ class _LeagueContext:
 
     league: dict
     slots: list[dict]
+    # THE INVITE TO TAKE OVER ONE OF ITS TEAMS THAT THE CALLER CAME WITH (`get_league_slot_invite`)
+    invite: Optional[dict] = None
 
     @property
     def my_slots(self) -> list[dict]:
@@ -213,14 +215,16 @@ class _LeagueContext:
     def is_head_commissioner(self) -> bool:
         return self.commissioners.role(g.user_id) == 'head'
 
-    def takes_out_of_league(self, user_id: Optional[str]) -> bool:
-        """Whether `user_id` giving up a team leaves them with none. Raises if a commissioner can't be taken out that way."""
+    def takes_out_of_league(self, user_id: Optional[str], actor_id: Optional[str] = None) -> bool:
+        """Whether `user_id` giving up a team leaves them with none. Raises if `actor_id` (the caller, if not given)
+        can't take a commissioner out that way."""
+        actor_id = actor_id or g.user_id
         if user_id is None or len(self.managed_by(user_id)) > 1:
             return False
         role = self.commissioners.role(user_id)
         if role == 'head':
             raise _ApiError('The head commissioner has to keep at least one team', 409)
-        if role == 'co' and user_id != g.user_id and not self.is_head_commissioner:
+        if role == 'co' and user_id != actor_id and self.commissioners.role(actor_id) != 'head':
             raise _ApiError('Only the head commissioner can take a co-commissioner out of the league', 403)
         return True
 
@@ -379,13 +383,55 @@ class _LeagueContext:
                 {key: edition[key] for key in ('edition_id', 'name', 'release_name', 'card_count')}
                 for edition in db.get_league_edition_summaries(league['edition_ids'], None)
             ],
+            'invited_team': self.invited_team(db),
             'is_member': self.is_member,
             'my_request_status': request_row['status'] if request_row else None,
         })
 
+    def invited_team(self, db: PostgresDB) -> Optional[dict]:
+        """The team the caller's invite hands over, for its preview."""
+        if self.invite is None:
+            return None
+        slot = self.slot(self.invite['slot_id'])
+        season = db.get_league_season(self.league['league_id'])
+        teams = db.get_league_teams(season['season_id']) if season else []
+        team = next((team for team in teams if team['slot_id'] == slot['slot_id']), None)
+        return {
+            'name': team['name'] if team else None,
+            'manager_name': slot['display_name'] if slot.get('user_id') else None,
+            'is_mine': slot.get('user_id') == g.user_id,
+        }
+
+    def hand_over(self, db: PostgresDB, slot_id: str, user_id: str, display_name: str, actor_id: str, invite_code: Optional[str] = None) -> '_LeagueContext':
+        """Give a team to another manager on commissioner `actor_id`'s say. Returns the league as it is after."""
+        old_user_id = self.slot(slot_id).get('user_id')
+        if user_id == old_user_id:
+            raise _ApiError(f'{display_name} already manages that team')
+        is_last = self.takes_out_of_league(old_user_id, actor_id)
+        inherited_fields = LeagueTeamEntries(db, self.league).inherited_fields()
+        if not db.set_league_slot_manager(self.league['league_id'], slot_id, user_id, display_name, inherited_fields, invite_code):
+            raise _ApiError('That team just changed hands, or games are being simulated. Try again in a minute.', 409)
+        if is_last:
+            Notifier(db).league_member_removed(self.league, old_user_id, actor_id)
+        after = _LeagueContext.load(db, self.league['league_id'], require_member=False)
+        _recheck_entries(db, after, {slot_id})
+        _seat_changed_mid_draft(db, after)
+        return after
+
+    def accept_invite(self, db: PostgresDB, requested_name) -> dict:
+        """Take over the team the caller's invite is for, whether or not they're already in the league."""
+        mine = self.my_slots
+        display_name = mine[0]['display_name'] if mine else _display_name(db, requested_name)
+        after = self.hand_over(db, self.invite['slot_id'], g.user_id, display_name, self.invite['created_by'], self.invite['code'])
+        if not mine:
+            Notifier(db).league_joined(self.league, g.user_id, is_full=False)
+        return {'state': after.payload(db)}
+
     def join(self, db: PostgresDB, requested_name) -> tuple[dict, int]:
         """Take a seat, or ask the commissioner for one. The body is `{state}` once they're in, or
-        `{preview}` (with their request on it) while they wait."""
+        `{preview}` (with their request on it) while they wait. An invite to a team needs no seat or approval."""
+        if self.invite is not None:
+            return self.accept_invite(db, requested_name), 200
         if self.is_member:
             return {'state': self.payload(db)}, 200
         league_id = self.league['league_id']
@@ -414,10 +460,18 @@ class _LeagueContext:
 
 
 def _league_by_code(db: PostgresDB, code: str) -> _LeagueContext:
-    league = db.get_league_by_code(JoinCode.normalize(code))
-    if league is None:
-        raise _ApiError('League not found', 404)
-    return _LeagueContext(league=league, slots=db.get_league_slots(league['league_id']))
+    """The league a code leads to: its own, or one that hands over one of its teams."""
+    code = JoinCode.normalize(code)
+    league = db.get_league_by_code(code)
+    if league is not None:
+        return _LeagueContext(league=league, slots=db.get_league_slots(league['league_id']))
+    invite = db.get_league_slot_invite(code)
+    if invite is not None:
+        context = _LeagueContext.load(db, invite['league_id'], require_member=False)
+        if context.commissioners.role(invite['created_by']) is not None:
+            context.invite = invite
+            return context
+    raise _ApiError("That code doesn't lead to a league. If it was an invite, it may have been used or turned off.", 404)
 
 
 def _draft_payload(context: _LeagueContext, draft: LeagueDraft) -> dict:
@@ -853,22 +907,41 @@ def _seat_changed_mid_draft(db: PostgresDB, context: _LeagueContext) -> None:
 @_json_errors
 def set_slot_manager(league_id: str, slot_id: str):
     """The commissioner hands a team to `{"user_id"}`, who's already in the league. Its past seasons stay with
-    whoever ran it then. Someone who gives up their last team is out of the league."""
+    whoever ran it then. In a league of brought teams they inherit its roster, as a team of their own entered for
+    the next season. Someone who gives up their last team is out of the league."""
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
-        old_user_id = context.slot(slot_id).get('user_id')
         user_id, display_name = _assignee(context)
-        if user_id == old_user_id:
-            raise _ApiError(f'{display_name} already manages that team')
-        is_last = context.takes_out_of_league(old_user_id)
-        if not db.set_league_slot_manager(league_id, slot_id, user_id, display_name):
-            raise _ApiError('That team just changed hands, or games are being simulated. Try again in a minute.', 409)
+        after = context.hand_over(db, slot_id, user_id, display_name, g.user_id)
         Notifier(db).league_team_assigned(context.league, user_id, g.user_id)
-        if is_last:
-            Notifier(db).league_member_removed(context.league, old_user_id, g.user_id)
-        context = _LeagueContext.load(db, league_id)
-        _seat_changed_mid_draft(db, context)
-        return jsonify(context.payload(db)), 200
+        return jsonify(after.payload(db)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/invite', methods=['POST'])
+@require_auth
+@_json_errors
+def create_slot_invite(league_id: str, slot_id: str):
+    """`{code}` that lets whoever uses it take a team over, in the league or not, at any point in a season. The
+    same one comes back until it's used, turned off, or the team changes hands."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        user_id = context.slot(slot_id).get('user_id')
+        context.takes_out_of_league(user_id)  # RAISES IF THE CALLER COULDN'T HAND IT OVER THEMSELVES
+        code = JoinCode.generate(db.is_league_join_code_taken)
+        if code is None:
+            raise _ApiError("Couldn't make an invite. Try again.", 503)
+        return jsonify({'code': db.create_league_slot_invite(slot_id, user_id, code, g.user_id)}), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/invite', methods=['DELETE'])
+@require_auth
+@_json_errors
+def cancel_slot_invite(league_id: str, slot_id: str):
+    """Turn off a team's invite, if it has one."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        db.delete_league_slot_invite(context.slot(slot_id)['slot_id'])
+        return jsonify({'cancelled': True}), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/commissioners/<user_id>', methods=['PUT'])
@@ -1139,7 +1212,8 @@ def _freeze_cards(season_id: str) -> None:
 @_json_errors
 def start_with_entered_teams(league_id: str, season_number: int):
     """Start season `season_number` in `setup` with copies of the teams everyone entered, filling open
-    seats with CPU teams if the league does that."""
+    seats with CPU teams if the league does that. After the first season, teams nobody changed carry over with the
+    lineups they finished with."""
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
         latest = context.check_can_start(db, season_number)
@@ -1352,16 +1426,18 @@ def get_season_game(league_id: str, season_number: int, game_index: int):
 @require_auth
 @_json_errors
 def run_it_back(league_id: str):
-    """Start the next season with the same teams: rosters, lineups, frozen cards and the rules they were
-    built under carry over, straight to `setup`. (To redraft instead, start the next season's draft.)"""
+    """Start a draft league's next season with the same teams: rosters, lineups, frozen cards and the rules they
+    were drafted under carry over, straight to `setup`. (To redraft instead, start the next season's draft. Brought
+    teams carry over in `start_with_entered_teams`.)"""
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        if not context.settings.is_draft:
+            raise _ApiError("This league doesn't draft - start its next season instead", 409)
         latest = db.get_league_season(league_id)
         if latest is None or latest['status'] != 'complete':
             raise _ApiError('Finish the current season first', 409)
         new_season_id = db.copy_league_season(
             league_id, latest['season_id'], latest['season_number'] + 1, seed=random.SystemRandom().getrandbits(62),
-            is_drafted=context.settings.is_draft,
         )
         if new_season_id is None:
             raise _ApiError('The next season has already started', 409)

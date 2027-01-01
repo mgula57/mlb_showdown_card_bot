@@ -1,16 +1,15 @@
 import { useState } from 'react';
-import { FaCheck, FaCopy, FaLink } from 'react-icons/fa6';
+import { Link } from 'react-router-dom';
 import { updateLeague, type LeagueAccess, type LeagueState } from '../../api/leagues';
-import { useCopyLink } from '../../hooks/useCopyLink';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { SoftNotice } from '../shared/SoftNotice';
-import { buttonClass } from '../shared/buttonStyles';
 import FormEnabler from '../customs/FormEnabler';
 import { CpuFillField } from './CpuFillField';
 import { JoinRequests } from './JoinRequests';
 import { LeagueAccessFields } from './LeagueAccessFields';
 import { LeagueCommissioners } from './LeagueCommissioners';
+import { CopyLinkButton, LeagueInvite } from './LeagueInvite';
 import { LeagueLookForm } from './LeagueLookForm';
 import { errorMessage, isMlbScheduleLeague } from './leagueUi';
 
@@ -20,36 +19,6 @@ type Props = {
     userId?: string;
     onStateChange: (state: LeagueState) => void;
 };
-
-/** Copies a link to this league's page or its invite. */
-function CopyLinkButton({ path, label }: { path: string; label: string }) {
-    const { copied, error, copy } = useCopyLink(`${window.location.origin}${path}`);
-    return (
-        <>
-            <button type="button" onClick={copy} className={buttonClass('secondary', 'sm')}>
-                {copied ? <FaCheck /> : <FaLink />} {copied ? 'Link copied' : label}
-            </button>
-            {error && <InlineError>{error}</InlineError>}
-        </>
-    );
-}
-
-/** The code people join with, and a link that fills it in. */
-function LeagueInvite({ joinCode }: { joinCode: string }) {
-    const { copied, error, copy } = useCopyLink(joinCode);
-    return (
-        <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-card border border-(--divider) bg-(--background-secondary) pl-3 pr-1 py-1">
-                <span className="font-display-upright text-[22px] leading-none tracking-[0.2em] text-(--text-primary) tabular-nums">{joinCode}</span>
-                <button type="button" onClick={copy} className={buttonClass('secondary', 'sm')} title="Copy code" aria-label="Copy code">
-                    {copied ? <FaCheck /> : <FaCopy />}
-                </button>
-            </div>
-            <CopyLinkButton path={`/leagues/join/${joinCode}`} label="Copy invite link" />
-            {error && <InlineError>{error}</InlineError>}
-        </div>
-    );
-}
 
 /** How the league is set up, for its commissioner: requests to join, its look, inviting people, who can join or view it, CPU teams, and who the commissioners are.
  *  Running it (starting, simming) is in the header, each team's own settings are in Members, and the rules have their own tab. */
@@ -118,6 +87,11 @@ export function LeagueCommissionerTab({ state, token, userId, onStateChange }: P
             <section className="flex flex-col items-start gap-2 min-w-0">
                 <Heading level="panel" as="h2">{isOpen ? 'Joining' : 'Visibility'}</Heading>
                 {isOpen && league.join_code && <LeagueInvite joinCode={league.join_code} />}
+                {!isOpen && (
+                    <p className="text-[12px] text-(--text-secondary)">
+                        The league has started, so its seats are set. To bring in someone new, open a team's menu in <Link to={`/leagues/${league.league_id}/members`} className="font-bold text-(--showdown-blue) hover:underline">Members</Link> and invite a new manager.
+                    </p>
+                )}
                 <div className="flex flex-col gap-2 w-full max-w-xl">
                     <LeagueAccessFields access={league} onChange={saveAccess} saving={savingAccess} showApproval={isOpen} />
                     {isOpen && <CpuFillField isEnabled={!!league.settings.cpu_fill} onChange={saveCpuFill} isDisabled={savingCpuFill} />}

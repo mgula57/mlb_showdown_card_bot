@@ -360,6 +360,14 @@ export type LeaguePreview = LeagueAccess & LeagueLook & {
     commissioner_name: string | null;
     slots: { display_name: string; avatar_url: string | null; is_bot: boolean; commissioner_role: CommissionerRole | null }[];
     editions: { edition_id: string; name: string; release_name: string; card_count: number }[];
+    /** The team this code hands over, when it's an invite to one and not the league's own. */
+    invited_team: {
+        /** Null before the first season. */
+        name: string | null;
+        /** Null for a CPU team. */
+        manager_name: string | null;
+        is_mine: boolean;
+    } | null;
     is_member: boolean;
     my_request_status: LeagueRequestStatus | null;
 };
@@ -824,6 +832,13 @@ export const updateLeagueSlot = (token: string, leagueId: string, slotId: string
 /** Hand a team to someone else in the league. Past seasons stay with whoever ran it then. Commissioner only. */
 export const setSlotManager = (token: string, leagueId: string, slotId: string, userId: string) =>
     request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/manager`, token, { method: 'PUT', body: { user_id: userId } });
+
+/** The code that lets whoever uses it take a team over: the one it has, or a new one. Commissioner only. */
+export const createSlotInvite = (token: string, leagueId: string, slotId: string) =>
+    request<{ code: string }>(`${leaguePath(leagueId)}/slots/${slotId}/invite`, token, { method: 'POST' });
+
+export const cancelSlotInvite = (token: string, leagueId: string, slotId: string) =>
+    request<{ cancelled: boolean }>(`${leaguePath(leagueId)}/slots/${slotId}/invite`, token, { method: 'DELETE' });
 
 /** Make someone in the league a co-commissioner, its head commissioner, or (null) an ordinary member. Head commissioner only, except stepping down. */
 export const setCommissioner = (token: string, leagueId: string, userId: string, role: CommissionerRole | null) =>

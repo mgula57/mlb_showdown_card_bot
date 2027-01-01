@@ -53,7 +53,11 @@ export type TeamCreationSource =
     | 'challenge'
     | 'fork'
     /** A commissioner's copy of someone's public team, for a CPU team in their league. Left out of My Teams. */
-    | 'league_cpu';
+    | 'league_cpu'
+    /** A league season's own copy of the team someone entered. */
+    | 'league_entry'
+    /** A new manager's own copy of the league team they took over. */
+    | 'league_handover';
 
 export type Team = {
     team_id: string;

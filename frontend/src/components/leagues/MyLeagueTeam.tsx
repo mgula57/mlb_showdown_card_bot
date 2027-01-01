@@ -7,8 +7,9 @@ import { TeamLogo } from '../team_builder/TeamLogo';
 import CustomSelect from '../shared/CustomSelect';
 import { Heading } from '../shared/Heading';
 import { buttonClass } from '../shared/buttonStyles';
+import { PostseasonOutPlate } from '../team_builder/sim/PostseasonOutPlate';
 import { AccoladeBanners, AccoladePlates } from './TeamAccolades';
-import { teamStanding } from './season/seasonProgress';
+import { teamPlace, teamStanding } from './season/seasonProgress';
 import { isDraftLeague, rosterPath } from './leagueUi';
 
 type Props = {
@@ -37,6 +38,7 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
     const identity = team ?? entry;
     const needsTeam = !team && !isDraft && (!entry || entry.problems.length > 0);
     const to = team ? (season?.status === 'drafting' ? undefined : rosterPath(league.league_id, slotId)) : entry && `/teams/${entry.team_id}`;
+    const place = team && teamPlace(shown, team);
     const detail = team ? seasonDetail(shown, team)
         : entry ? (entry.problems.length > 0 ? "Doesn't fit the league's rules yet" : 'Entered for the next season')
         : isDraft ? "You'll pick your team in the draft" : 'Enter a team to play';
@@ -50,7 +52,8 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
                     {to ? <Link to={to} className="block hover:underline">{name}</Link> : name}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                    <span className="mr-1 text-[13px] tabular-nums text-(--text-secondary)">{detail}</span>
+                    <span className="mr-1 text-[13px] tabular-nums text-(--text-secondary)">{[detail, place?.detail].filter(Boolean).join(' · ')}</span>
+                    {place?.out && <PostseasonOutPlate out={place.out} />}
                     {accolades && <AccoladePlates accolades={accolades} leagueId={league.league_id} bannerCountClass="@lg:hidden" />}
                 </div>
                 {(needsTeam || otherSlotIds.length > 0) && (
@@ -85,7 +88,7 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
     );
 }
 
-/** Its record. Where that puts it is in the league's status, across the header. */
+/** Its record. Where that puts it comes from `teamPlace`. */
 function seasonDetail(shown: LeagueSeason | null, team: LeagueTeam): string {
     if (!shown) return 'New games to watch';
     if (shown.status === 'drafting') return 'Drafting now';
