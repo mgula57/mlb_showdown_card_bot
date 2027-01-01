@@ -46,9 +46,9 @@ import { fetchTeamSimSeasons, cancelSimJob, fetchActiveSimJob, type SimSeasonLis
 import { PlayModal } from './sim/PlayModal';
 import { FaceoffModal } from './faceoff/FaceoffModal';
 import { PlayLiveModal } from './live/PlayLiveModal';
-import { LIVE_GAMES_ENABLED } from '../../api/liveGame';
+import { useFeature } from '../../hooks/useFeature';
 import { FaceoffRow } from './faceoff/FaceoffRow';
-import { FACEOFFS_ENABLED, fetchTeamFaceoffs, type FaceoffSummary } from '../../api/faceoff';
+import { fetchTeamFaceoffs, type FaceoffSummary } from '../../api/faceoff';
 import { SimSeasonRow } from './sim/SimSeasonRow';
 import PointsEstimateComparison from '../cards/card_elements/PointsEstimateComparison';
 import { CardItemCompactFromCardDatabaseRecord } from '../cards/CardItemCompact';
@@ -266,6 +266,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const [liking, setLiking] = useState(false);
     const [archiving, setArchiving] = useState(false);
     const { isAdmin, user } = useAuth();
+    const hasLiveGamesFeature = useFeature('live_games');
+    const hasFaceoffsFeature = useFeature('faceoffs');
     const [showPublishModal, setShowPublishModal] = useState(false);
     const [unpublishing, setUnpublishing] = useState(false);
     const [showComments, setShowComments] = useState(false);
@@ -458,13 +460,13 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
 
     // Faceoffs this team has played against other users' teams. Only saved teams can play one.
     useEffect(() => {
-        if (!FACEOFFS_ENABLED || !team.team_id || (team.source !== 'user' && team.source !== 'official')) return;
+        if (!hasFaceoffsFeature || !team.team_id || (team.source !== 'user' && team.source !== 'official')) return;
         let stale = false;
         fetchTeamFaceoffs(team.team_id, token)
             .then(faceoffs => { if (!stale) setTeamFaceoffs(faceoffs); })
             .catch(() => { if (!stale) setTeamFaceoffs([]); });
         return () => { stale = true; };
-    }, [team.team_id, team.source, token]);
+    }, [hasFaceoffsFeature, team.team_id, team.source, token]);
 
     // The user's own in-flight job (at most one can exist) - lets the Sims tab surface it, so a
     // stuck run can be found and cancelled without having to trigger the blocked-start 429 first.
@@ -840,11 +842,11 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     // shouldn't see a Sim action they're not allowed to use.
     const canSimulate = !!token && !isMlbTeam && !isDrafting && team.source === 'user' && !!team.team_id && isMyOwnTeam;
     // Unlike a season, a Faceoff can start from someone else's team: their public team is the opponent.
-    const canFaceoff = FACEOFFS_ENABLED && !!token && !isDrafting && !!team.team_id
+    const canFaceoff = hasFaceoffsFeature && !!token && !isDrafting && !!team.team_id
         && (team.source === 'user' || team.source === 'official') && (isMyOwnTeam || team.is_public);
-    const hasFaceoffs = teamFaceoffs.length > 0;
+    const hasFaceoffs = hasFaceoffsFeature && teamFaceoffs.length > 0;
     // Any saved team you can see can take a live game's seat: your own, or someone's public team.
-    const canPlayLive = LIVE_GAMES_ENABLED && !!token && !isDrafting && !!team.team_id
+    const canPlayLive = hasLiveGamesFeature && !!token && !isDrafting && !!team.team_id
         && (team.source === 'user' || team.source === 'official') && (isMyOwnTeam || team.is_public);
     // Scoped to this team so a job started from a different team's page doesn't show up here.
     const activeJobForTeam = activeJob && activeJob.team_id === team.team_id ? activeJob : null;

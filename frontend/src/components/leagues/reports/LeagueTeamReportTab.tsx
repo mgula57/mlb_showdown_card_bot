@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { fetchTeamReport, type LeagueSeason, type LeagueState, type LeagueTeamReport, type ReportCard } from '../../../api/leagues';
 import { ordinal } from '../../../functions/formatters';
@@ -10,6 +10,7 @@ import { Heading } from '../../shared/Heading';
 import { InlineError } from '../../shared/InlineError';
 import { Plate } from '../../shared/Plate';
 import { StatTile } from '../../shared/StatTile';
+import { Tabs } from '../../shared/Tabs';
 import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
@@ -21,8 +22,17 @@ import { ReportSkeleton } from './ReportSkeleton';
 import { CardTotals } from './CardTotals';
 import { DefenseRuns } from './DefenseRuns';
 import { EstimatesExplainer } from './EstimatesExplainer';
+import { MonthlyRecord } from './MonthlyRecord';
 import { SpotRuns } from './SpotRuns';
 import { TeamUsageTables } from './TeamUsageTables';
+
+const VIEWS = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'runs', label: 'Runs' },
+    { id: 'cards', label: 'Cards' },
+    { id: 'usage', label: 'Usage' },
+] as const;
+type ReportView = typeof VIEWS[number]['id'];
 
 type Props = {
     state: LeagueState;
@@ -32,16 +42,19 @@ type Props = {
     seasonNumber: number | null;
     /** From the URL. Null for my first team. */
     slotId: string | null;
-    onSelect: (seasonNumber: number, slotId: string) => void;
+    /** From the URL. Anything unknown shows the overview. */
+    view: string | undefined;
+    onSelect: (seasonNumber: number, slotId: string, view: ReportView) => void;
     onOpenPlayer: (cardId: string) => void;
 };
 
 /** How one team's season went and why. Anyone who can see the league can read any team's. */
-export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId, onSelect, onOpenPlayer }: Props) {
+export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId, view, onSelect, onOpenPlayer }: Props) {
     const { league, teams, my_slot_ids: mySlotIds } = state;
     const latestPlayed = season.last_day > 0 ? season.season_number : season.season_number - 1;
     const shownSeason = seasonNumber !== null && seasonNumber <= latestPlayed ? seasonNumber : latestPlayed;
     const shownSlot = teams.find(team => team.slot_id === slotId)?.slot_id ?? mySlotIds.find(id => teams.some(team => team.slot_id === id)) ?? teams[0]?.slot_id;
+    const activeView = VIEWS.find(({ id }) => id === view)?.id ?? 'overview';
     const canLoad = latestPlayed > 0 && !!shownSlot;
 
     const { data: report, error } = usePolling<LeagueTeamReport | null>(
@@ -62,28 +75,38 @@ export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId
                     size="sm"
                     className="w-60 max-sm:flex-1"
                     value={shownSlot}
-                    onChange={id => onSelect(shownSeason, id)}
+                    onChange={id => onSelect(shownSeason, id, activeView)}
                     options={teams.map(team => ({ value: team.slot_id, label: team.name }))}
                 />
                 <CustomSelect
                     size="sm"
                     className="w-36"
                     value={String(shownSeason)}
-                    onChange={value => onSelect(Number(value), shownSlot)}
+                    onChange={value => onSelect(Number(value), shownSlot, activeView)}
                     options={Array.from({ length: latestPlayed }, (_, i) => ({ value: String(latestPlayed - i), label: `Season ${latestPlayed - i}` }))}
                 />
             </div>
-            {error ? <InlineError size="md">{error}</InlineError> : report ? <Report leagueId={league.league_id} report={report} onOpenPlayer={onOpenPlayer} /> : <ReportSkeleton tiles={8} />}
+            {error ? <InlineError size="md">{error}</InlineError> : report ? (
+                <Report
+                    leagueId={league.league_id}
+                    report={report}
+                    view={activeView}
+                    onViewChange={next => onSelect(shownSeason, shownSlot, next)}
+                    onOpenPlayer={onOpenPlayer}
+                />
+            ) : <ReportSkeleton tiles={8} />}
         </div>
     );
 }
 
-function Report({ leagueId, report, onOpenPlayer }: { leagueId: string; report: LeagueTeamReport; onOpenPlayer: (cardId: string) => void }) {
-    const { team, record, spots, defense, cards, usage, team_count: teamCount } = report;
-    const barScale = Math.max(...[...spots, ...(defense ?? [])].map(({ runs }) => Math.abs(runs)), 1);
+type ReportProps = { leagueId: string; report: LeagueTeamReport; view: ReportView; onViewChange: (view: ReportView) => void; onOpenPlayer: (cardId: string) => void };
+
+/** The team's name over the report's own tabs, then the one that's open. */
+function Report({ leagueId, report, view, onViewChange, onOpenPlayer }: ReportProps) {
+    const { team, usage } = report;
     return (
-        <>
-            <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-5">
+            <header className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <TeamChip team={leagueTeamIdentity(team)} />
                     <Heading level="section" as="h2">{team.name}</Heading>
@@ -91,8 +114,27 @@ function Report({ leagueId, report, onOpenPlayer }: { leagueId: string; report: 
                     <ManagerName manager={team.manager} />
                     <div className="ml-auto"><ViewTeamButton leagueId={leagueId} team={team} /></div>
                 </div>
-                <p className="text-[13px] text-(--text-secondary)">{recordSummary(report)}</p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-(--divider)">
+                    <Tabs<ReportView> tabs={[...VIEWS]} value={view} onChange={onViewChange} size="sm" hideBorder />
+                    {(view === 'runs' || view === 'cards') && <EstimatesExplainer report={report} />}
+                </div>
+            </header>
+            {view === 'overview' && <Overview report={report} />}
+            {view === 'runs' && <Runs report={report} onOpenPlayer={onOpenPlayer} />}
+            {view === 'cards' && <Cards report={report} onOpenPlayer={onOpenPlayer} />}
+            {view === 'usage' && <TeamUsageTables usage={usage} team={team} onOpenPlayer={onOpenPlayer} />}
+        </div>
+    );
+}
+
+function Overview({ report }: { report: LeagueTeamReport }) {
+    const { team, record } = report;
+    const hasMonths = record.months.length > 1;
+    return (
+        <div className="flex flex-col gap-3">
+            <p className="text-[13px] text-(--text-secondary)">{recordSummary(report)}</p>
+            <div className={`grid gap-3 ${hasMonths ? 'xl:grid-cols-2' : ''}`}>
+                <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2 ${hasMonths ? '' : 'lg:grid-cols-8'}`}>
                     <StatTile label="Record" value={winLoss(team)} />
                     <StatTile label={`Runs for, ${ordinal(record.runs_scored_rank)}`} value={team.runs_scored} />
                     <StatTile label={`Against, ${ordinal(record.runs_allowed_rank)}`} value={team.runs_allowed} />
@@ -102,53 +144,57 @@ function Report({ leagueId, report, onOpenPlayer }: { leagueId: string; report: 
                     <StatTile label="Home" value={winLoss(record.splits.home)} />
                     <StatTile label="Road" value={winLoss(record.splits.road)} />
                 </div>
-                {record.months.length > 1 && (
-                    <div className="flex gap-x-5 gap-y-2 flex-wrap justify-center rounded-card border border-(--divider) bg-(--background-secondary) px-3 py-2">
-                        {record.months.map(({ month, ...split }) => (
-                            <StatTile key={month} size="inline" label={new Date(2000, month - 1, 1).toLocaleDateString(undefined, { month: 'short' })} value={winLoss(split)} />
-                        ))}
-                    </div>
-                )}
-            </section>
+                {hasMonths && <MonthlyRecord months={record.months} />}
+            </div>
+        </div>
+    );
+}
 
-            <EstimatesExplainer report={report} />
+type ViewProps = { report: LeagueTeamReport; onOpenPlayer: (cardId: string) => void };
 
-            <section className="flex flex-col gap-2">
-                <Heading level="panel" as="h3">Where runs were won and lost</Heading>
-                <p className="text-[13px] text-(--text-secondary)">
-                    Runs against the league's average at each position, worst first. The tag says whether the cards or the dice had more to do with it.
-                    {defense && " Hitters' runs include their defense, and pitchers' leave out the defense behind them."}
-                </p>
-                <SpotRuns spots={spots} teamCount={teamCount} scale={barScale} />
-            </section>
-
-            <section className="flex flex-col gap-2">
-                <Heading level="panel" as="h3">Defense</Heading>
-                {defense ? (
-                    <>
-                        <p className="text-[13px] text-(--text-secondary)">
-                            Runs saved on steals, double plays and extra bases, against the league's average for as many chances. Luck includes how fast the runners were.
-                            Each fielder's own number is in Card by card. The luck stays with the team, since the dice don't say who made the play.
-                        </p>
-                        <DefenseRuns defense={defense} teamCount={teamCount} scale={barScale} />
-                    </>
-                ) : <EmptyState size="inline">Defense wasn't tracked when this season was played.</EmptyState>}
-            </section>
-
-            <section className="flex flex-col gap-2">
-                <Heading level="panel" as="h3">Card by card</Heading>
-                <p className="text-[13px] text-(--text-secondary)">
-                    Chart OPS is what the card should have hit, or allowed, against the teams in this league. Card and luck add up to its runs.
-                    {cards.some(card => card.sim_points !== null) && (
-                        <> Sim PTS is what the card cost, plus or minus its luck at the league's going rate for a run.</>
-                    )}
-                </p>
-                <CardTotals cards={cards} />
-                <ReportCards cards={cards} team={team} onOpenPlayer={onOpenPlayer} />
-            </section>
-
-            <TeamUsageTables usage={usage} team={team} onOpenPlayer={onOpenPlayer} />
+function Runs({ report: { spots, defense, team_count: teamCount }, onOpenPlayer }: ViewProps) {
+    const barScale = Math.max(...[...spots, ...(defense ?? [])].map(({ runs }) => Math.abs(runs)), 1);
+    return (
+        <>
+            <ReportSection title="Where runs were won and lost" description={<>
+                Runs against the league's average at each position, worst first. The tag says whether the cards or the dice had more to do with it.
+                {defense && " Hitters' runs include their defense, and pitchers' leave out the defense behind them."}
+            </>}>
+                <SpotRuns spots={spots} teamCount={teamCount} scale={barScale} onOpenPlayer={onOpenPlayer} />
+            </ReportSection>
+            <ReportSection title="Defense" description={defense && <>
+                Runs saved on steals, double plays and extra bases, against the league's average for as many chances. Luck includes how fast the runners were.
+                The names are the regulars, and each fielder's own number is in the Cards tab. The luck stays with the team, since the dice don't say who made the play.
+            </>}>
+                {defense
+                    ? <DefenseRuns defense={defense} spots={spots} teamCount={teamCount} scale={barScale} onOpenPlayer={onOpenPlayer} />
+                    : <EmptyState size="inline">Defense wasn't tracked when this season was played.</EmptyState>}
+            </ReportSection>
         </>
+    );
+}
+
+function Cards({ report: { cards, team }, onOpenPlayer }: ViewProps) {
+    return (
+        <ReportSection title="Card by card" description={<>
+            Chart OPS is what the card should have hit, or allowed, against the teams in this league. Card and luck add up to its runs.
+            {cards.some(card => card.sim_points !== null) && (
+                <> Sim PTS is what the card cost, plus or minus its luck at the league's going rate for a run.</>
+            )}
+        </>}>
+            <CardTotals cards={cards} />
+            <ReportCards cards={cards} team={team} onOpenPlayer={onOpenPlayer} />
+        </ReportSection>
+    );
+}
+
+function ReportSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+    return (
+        <section className="flex flex-col gap-2">
+            <Heading level="panel" as="h3">{title}</Heading>
+            {description && <p className="max-w-5xl text-[13px] text-(--text-secondary)">{description}</p>}
+            {children}
+        </section>
     );
 }
 

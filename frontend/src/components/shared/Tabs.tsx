@@ -26,12 +26,14 @@ type TabsProps<T extends string> = {
     // sized to content (view switchers, sort toggles).
     fullWidth?: boolean;
     size?: TabSize;
+    // No hairline of its own, for tabs sitting on the edge of a band that already has one.
+    hideBorder?: boolean;
     className?: string;
 };
 
-export function Tabs<T extends string>({ tabs, value, onChange, fullWidth = false, size = 'md', className = '' }: TabsProps<T>) {
+export function Tabs<T extends string>({ tabs, value, onChange, fullWidth = false, size = 'md', hideBorder = false, className = '' }: TabsProps<T>) {
     return (
-        <div className={tabListClass(fullWidth, className)}>
+        <div className={tabListClass(fullWidth, className, hideBorder)}>
             {tabs.map(tab => (
                 <button
                     key={tab.id}

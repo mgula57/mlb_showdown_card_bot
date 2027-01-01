@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import BackButton from '../../shared/BackButton';
 import { Heading } from '../../shared/Heading';
+import { SetBadge } from '../../shared/SetBadge';
 import { UnderToolbarFill } from '../../shared/UnderToolbarFill';
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 import type { LeagueState } from '../../../api/leagues';
@@ -33,9 +34,9 @@ export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComp
             <BackButton onBack={onBack} label="" />
             <div className="hidden sm:block min-w-0">
                 <Heading level="panel" as="h1" fit>{`${league.name} Draft`}</Heading>
-                <p className="text-[11px] text-(--text-secondary) truncate">
-                    Set {league.showdown_set}
-                    {season ? ` · Season ${season.season_number} · ${SEASON_STATUS_LABEL[season.status]}` : ''}
+                <p className="flex items-center gap-2 text-[11px] text-(--text-secondary)">
+                    <SetBadge set={league.showdown_set} size="sm" />
+                    {season && <span className="truncate">Season {season.season_number} · {SEASON_STATUS_LABEL[season.status]}</span>}
                 </p>
             </div>
         </>

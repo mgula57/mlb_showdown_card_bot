@@ -979,6 +979,19 @@ def build_game_rulesets_table(
     db.close_connection()
     typer.echo("Done. internal.game_rulesets table is ready.")
 
+@app.command("build_feature_flags_table")
+def build_feature_flags_table(
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+):
+    """Build the feature flags table (who can use each feature that's still being built)"""
+    from ...core.database.postgres_db import PostgresDB
+
+    print("Building feature flags table...")
+    db = PostgresDB(is_archive=env.lower() == "prod")
+    db.build_feature_flags_table()
+    db.close_connection()
+    typer.echo("Done. internal.feature_flags table is ready.")
+
 @app.command("build_season_status_table")
 def build_season_status_table(
     env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),

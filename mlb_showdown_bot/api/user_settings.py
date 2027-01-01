@@ -8,6 +8,7 @@ from flask import Blueprint, g, jsonify, request
 
 from config import Config
 from ..core.database.postgres_db import PostgresDB
+from ..core.feature_flags import Viewer
 from ..core.notifications import NotificationPreferences
 
 user_settings_bp = Blueprint('user_settings', __name__)
@@ -99,6 +100,18 @@ def optional_user_id() -> str | None:
     Use this on endpoints that work anonymously but want to attribute actions
     to a logged-in user. Never trust user_id from the request body/params.
     """
+    return optional_viewer().user_id
+
+
+def optional_viewer() -> Viewer:
+    """Who's asking, signed out when there's no valid JWT. See `optional_user_id`."""
+    claims = _optional_claims() or {}
+    user_id = claims.get('sub') or None
+    return Viewer(user_id=user_id, is_admin=bool(user_id) and is_admin(user_id, claims.get('email')))
+
+
+def _optional_claims() -> dict | None:
+    """The verified JWT's claims, or None when it's missing or invalid."""
     auth_header = request.headers.get('Authorization', '')
     if not auth_header.startswith('Bearer '):
         return None
@@ -124,14 +137,13 @@ def optional_user_id() -> str | None:
         else:
             return None
 
-        payload = jwt.decode(
+        return jwt.decode(
             token,
             key,
             algorithms=algorithms,
             audience='authenticated',
             options={'verify_exp': True},
         )
-        return payload.get('sub') or None
     except jwt.InvalidTokenError:
         return None
 

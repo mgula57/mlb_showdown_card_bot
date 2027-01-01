@@ -10,7 +10,7 @@ export function LeagueStatusPanel(props: LeagueActionsProps) {
     return (
         <section
             aria-label="League status"
-            className={`flex flex-wrap items-center gap-x-6 gap-y-3 min-w-0 px-4 py-3 ${champion ? CHAMPION_PANEL_CLASS : 'rounded-card border border-(--divider) bg-(--background-secondary)'}`}
+            className={`flex flex-wrap items-center gap-x-6 gap-y-3 min-w-0 px-4 py-3 ${champion ? CHAMPION_PANEL_CLASS : 'rounded-card border border-(--divider) bg-(--background-primary)'}`}
         >
             <div className="flex-1 basis-56 flex flex-col justify-center gap-2 min-w-0">
                 <LeagueStatus state={state} shown={shown} />

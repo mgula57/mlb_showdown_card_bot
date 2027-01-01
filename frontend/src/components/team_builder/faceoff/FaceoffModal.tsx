@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FaSpinner } from 'react-icons/fa6';
 
 import { startFaceoff, startLiveFaceoff } from '../../../api/faceoff';
-import { LIVE_GAMES_ENABLED } from '../../../api/liveGame';
+import { useFeature } from '../../../hooks/useFeature';
 import { NEUTRAL_MANAGER, managerPayload, type ManagerPreference } from '../../../api/manager';
 import { fetchTeam, type Team, type TeamSummary } from '../../../api/userTeams';
 import { rotationOf } from './teamPicking';
@@ -46,6 +46,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
     const [error, setError] = useState<string | null>(null);
     const [isStarting, setIsStarting] = useState(false);
     const rules = useGameRulesForGame(token, 'tabletop');
+    const hasLiveGames = useFeature('live_games');
 
     const challenger = isOwnTeam ? team : picked;
     const opponent = isOwnTeam ? picked : team;
@@ -115,7 +116,7 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                         {isStarting && <FaSpinner className="animate-spin" />} Play Faceoff
                     </button>
                     {/* The same Faceoff, played a turn at a time: your dice, your moves. */}
-                    {LIVE_GAMES_ENABLED && (
+                    {hasLiveGames && (
                         <button
                             type="button"
                             onClick={() => start(true)}

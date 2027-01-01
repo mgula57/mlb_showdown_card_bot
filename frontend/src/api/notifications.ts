@@ -1,3 +1,4 @@
+import type { FeatureKey } from './featureFlags';
 import { authHeaders, request, withCursor } from "./http";
 
 // =============================================================================
@@ -50,11 +51,11 @@ export type NotificationGroup = 'comments' | 'remixes' | 'leagues' | 'games' | '
 export type NotificationPrefs = Partial<Record<NotificationGroup, boolean>>;
 
 /** The groups as the Account page lists them. */
-export const NOTIFICATION_GROUPS: { group: NotificationGroup; label: string; description: string }[] = [
+export const NOTIFICATION_GROUPS: { group: NotificationGroup; label: string; description: string; /** Only listed for viewers with this feature. */ feature?: FeatureKey }[] = [
     { group: 'comments', label: 'Comments', description: 'Replies to your comments, and comments on your releases and teams' },
     { group: 'remixes', label: 'Remixes', description: 'Someone remixes one of your releases' },
     { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, games simmed, and seasons ending' },
-    { group: 'games', label: 'Live games', description: 'Your invite is accepted, or a game you play in is final' },
+    { group: 'games', label: 'Live games', description: 'Your invite is accepted, or a game you play in is final', feature: 'live_games' },
     { group: 'lobbies', label: 'Sim lobbies', description: 'Joins to your lobby, and lobby seasons starting and finishing' },
 ];
 

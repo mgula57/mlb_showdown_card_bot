@@ -1,9 +1,11 @@
-import type { ReportDefense, ReportVerdict } from '../../../api/leagues';
+import type { ReportDefense, ReportSpot, ReportVerdict } from '../../../api/leagues';
 import { ordinal } from '../../../functions/formatters';
 import { RunBars } from './RunBars';
 import { signedRuns } from './reportLabels';
 
 const GROUP_LABEL: Record<ReportDefense['group'], string> = { CA: 'Catcher arm', IF: 'Infield', OF: 'Outfield' };
+
+const GROUP_SPOTS: Record<ReportDefense['group'], string[]> = { CA: ['CA'], IF: ['1B', '2B', '3B', 'SS'], OF: ['LF', 'CF', 'RF'] };
 
 /** The rating is a group's, not one card's */
 const VERDICT_LABEL: Partial<Record<ReportVerdict, string>> = { good_card: 'Strong rating', bad_card: 'Weak rating' };
@@ -20,11 +22,22 @@ function plays({ group, attempts, outs, chances, league_out_rate }: ReportDefens
     }
 }
 
+/** The regular at each of a group's positions. The runs are the group's, so none are given to a player. */
+function regulars(group: ReportDefense['group'], spots: ReportSpot[]) {
+    return GROUP_SPOTS[group].flatMap(position => {
+        const regular = spots.find(({ spot }) => spot === position)?.players[0];
+        return regular ? [{ card_id: regular.card_id, name: regular.name, card_year: regular.card_year, position }] : [];
+    });
+}
+
 /** Runs the catcher, infield and outfield saved or gave up on the bases. */
-export function DefenseRuns({ defense, teamCount, scale }: { defense: ReportDefense[]; teamCount: number; scale: number }) {
+export function DefenseRuns({ defense, spots, teamCount, scale, onOpenPlayer }: {
+    defense: ReportDefense[]; spots: ReportSpot[]; teamCount: number; scale: number; onOpenPlayer: (cardId: string) => void;
+}) {
     return (
-        <RunBars scale={scale} bars={defense.map(line => ({
+        <RunBars scale={scale} onOpenPlayer={onOpenPlayer} bars={defense.map(line => ({
             key: line.group, runs: line.runs, verdict: line.verdict, verdictLabel: VERDICT_LABEL[line.verdict],
+            players: regulars(line.group, spots),
             label: `${GROUP_LABEL[line.group]} ${signed(line.rating)}`,
             detail: `${ordinal(line.rank)} of ${teamCount} · ${plays(line)}`,
             title: `League average rating ${signed(line.league_rating)}. Rating ${signedRuns(line.card_runs)}, luck and opponents' speed ${signedRuns(line.luck_runs)}`,

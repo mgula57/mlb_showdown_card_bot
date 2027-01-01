@@ -38,6 +38,12 @@ export type LeagueScheduleSource = 'round_robin' | 'mlb';
 /** Whose cards a brought team may use: anyone's, its own MLB club's franchise, or the clubs the commissioner sets for it. */
 export type LeagueCardTeamLimit = 'none' | 'club' | 'custom';
 
+/** In the order they're listed. Matches `LeagueAward` in `core/league/settings.py`. */
+export const LEAGUE_AWARDS = ['mvp', 'cy_young', 'rookie_of_year', 'silver_sluggers', 'gold_gloves', 'series_mvps'] as const;
+export type LeagueAward = typeof LEAGUE_AWARDS[number];
+/** No Rookie of the Year: cards come from any point in a career, so nobody is really a rookie. */
+export const DEFAULT_LEAGUE_AWARDS: LeagueAward[] = LEAGUE_AWARDS.filter(award => award !== 'rookie_of_year');
+
 export type LeagueSettings = {
     team_count: number;
     roster_size: number;
@@ -73,6 +79,8 @@ export type LeagueSettings = {
     /** Division names for a round robin, or empty for one table. An MLB schedule uses the clubs' own. */
     divisions?: string[];
     card_team_limit?: LeagueCardTeamLimit;
+    /** Given out once a season is over, or empty for none. Missing (the default ones) on older leagues. */
+    awards?: LeagueAward[];
 };
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
@@ -97,6 +105,7 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     schedule_year: null,
     divisions: [],
     card_team_limit: 'none',
+    awards: DEFAULT_LEAGUE_AWARDS,
 };
 
 /** A league's rules as its next season will play them, or as a season started with them. */
@@ -244,8 +253,9 @@ export type LeagueSeason = {
     rules: LeagueRulesSnapshot;
     seed: number | null;
     champion_team_id: string | null;
+    /** Null until the season is complete, here and in `summary`, or when the league gives none out. */
     awards: SeasonAwards | null;
-    /** Standings, leaders, postseason and awards so far - null until the first games are played. */
+    /** Standings, leaders and postseason so far - null until the first games are played. */
     summary: SeasonSimSummary | null;
     /** The last day with games played, 0 before the first. */
     last_day: number;
@@ -474,7 +484,11 @@ export type ReportVerdict = 'good_card' | 'good_luck' | 'even' | 'bad_luck' | 'b
 type ReportRuns = { runs: number; card_runs: number; luck_runs: number; verdict: ReportVerdict };
 
 /** A lineup position, the rotation ('SP') or the bullpen ('RP'). Ranks are among the league's teams, best and most points first. */
-export type ReportSpot = ReportRuns & { spot: string; rank: number; points: number; points_rank: number };
+export type ReportSpot = ReportRuns & { spot: string; rank: number; points: number; points_rank: number; players: ReportSpotPlayer[] };
+
+/** Someone the team used at a spot, most playing time there first. `share` (0-1) is of the team's time at the spot,
+ *  and `runs` is only what they did there, so a spot's players add up to it. */
+export type ReportSpotPlayer = { card_id: string; name: string; card_year: string | null; share: number; runs: number };
 
 /** The catcher's arm on steals, the infield on double plays and the outfield on runners trying for an extra base.
  *  `card_runs` is what the rating is worth over the league's average one, `luck_runs` the dice and how fast the runners were. */
@@ -612,7 +626,7 @@ export type LeagueAllTimeTeam = WinLoss & {
     division_titles: number;
     playoff_trips: number;
     /** Oldest first. */
-    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'manager'>[];
+    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'user_id' | 'manager'>[];
 };
 
 export type LeagueLeaderBoard = {
@@ -780,6 +794,10 @@ export const fetchLeagueHistory = (token: string, leagueId: string) =>
 // Reports
 
 /** All-time standings, leaders and records. */
+/** Just the all-time standings, best record first. Much quicker than all the totals. */
+export const fetchLeagueAllTimeStandings = (token: string, leagueId: string) =>
+    request<LeagueAllTimeTeam[]>(`${leaguePath(leagueId)}/history/standings`, token);
+
 export const fetchLeagueHistoryTotals = (token: string, leagueId: string) =>
     request<LeagueHistoryTotals>(`${leaguePath(leagueId)}/history/totals`, token);
 

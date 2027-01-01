@@ -19,6 +19,7 @@ from ..core.card.sets import Set
 from ..core.card.team_builder.player_filters import PlayerFilterSet
 from ..core.card.team_builder.team import BULLPEN_ROLES, FIELD_POSITIONS, ROTATION_ROLES, Team as BuilderTeam
 from ..core.database.postgres_db import PostgresDB
+from ..core.feature_flags import Feature
 from ..core.notifications import Notifier
 from ..core.mlb_stats_api import MLBStatsAPI
 from ..core.offseason import OffseasonWindow, UnsignedFreeAgents, UpcomingSeasonRosters
@@ -33,6 +34,7 @@ from ..core.simulation.schedule import normalized_team_abbr
 from ..core.simulation.season import ROSTER_NOTES_PREFIX, Season
 from ..core.simulation.summary import SeasonSummaryBuilder
 from ..core.simulation.takeover import TakeoverOptions
+from .feature_flags import feature_refusal, require_feature
 from .user_settings import optional_user_id, require_auth
 from .utils.join_code import JoinCode
 
@@ -1962,6 +1964,7 @@ def _start_live_faceoff(team_id: str, opponent_team_id: str, payload: dict, is_o
 
 @sim_bp.route('/sim/faceoff', methods=['POST'])
 @require_auth
+@require_feature(Feature.FACEOFFS)
 def start_faceoff():
     """Play the user's team against another and store the result.
 
@@ -1972,6 +1975,8 @@ def start_faceoff():
     """
     try:
         payload = request.get_json(silent=True) or {}
+        if payload.get('play_live') and (refusal := feature_refusal(Feature.LIVE_GAMES)):
+            return refusal
         team_id, opponent_team_id = payload.get('team_id'), payload.get('opponent_team_id')
         if not team_id or not opponent_team_id:
             return jsonify({'error': 'team_id and opponent_team_id are required'}), 400
@@ -2034,6 +2039,7 @@ def start_faceoff():
 
 
 @sim_bp.route('/sim/faceoff/<faceoff_id>', methods=['GET'])
+@require_feature(Feature.FACEOFFS)
 def get_faceoff(faceoff_id: str):
     """A stored Faceoff, for its shareable replay page."""
     try:
@@ -2050,6 +2056,7 @@ def get_faceoff(faceoff_id: str):
 
 
 @sim_bp.route('/sim/faceoff/<faceoff_id>/cards', methods=['GET'])
+@require_feature(Feature.FACEOFFS)
 def get_faceoff_cards(faceoff_id: str):
     """Every card in a Faceoff, keyed by card id. Resolved from the stored rosters so a viewer gets
     all card sources, including custom cards they couldn't fetch for themselves."""
@@ -2069,6 +2076,7 @@ def get_faceoff_cards(faceoff_id: str):
 
 @sim_bp.route('/sim/faceoffs/mine', methods=['GET'])
 @require_auth
+@require_feature(Feature.FACEOFFS)
 def get_my_faceoffs():
     """The signed-in user's Faceoffs, newest first."""
     try:
@@ -2082,6 +2090,7 @@ def get_my_faceoffs():
 
 
 @sim_bp.route('/sim/teams/<team_id>/faceoffs', methods=['GET'])
+@require_feature(Feature.FACEOFFS)
 def get_team_faceoffs(team_id: str):
     """A team's Faceoffs against other users' teams, newest first."""
     try:

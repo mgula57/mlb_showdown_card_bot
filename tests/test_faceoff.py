@@ -22,6 +22,7 @@ sys.path.append(str(Path(os.path.dirname(__file__)).parent))
 
 from flask import Flask, g
 
+import mlb_showdown_bot.api.feature_flags as flags_api
 import mlb_showdown_bot.api.sim as sim_api
 from mlb_showdown_bot.core.card.sets import Set
 from mlb_showdown_bot.core.card.showdown_player_card import ShowdownPlayerCard
@@ -29,6 +30,7 @@ from mlb_showdown_bot.core.card.stats.stats_period import StatsPeriod, StatsPeri
 from mlb_showdown_bot.core.card.team_builder.team import CardSource, Team, TeamRosterSlot
 from mlb_showdown_bot.core.data.replacement_season_averages import build_replacement_level_stats_for_card
 from mlb_showdown_bot.core.database.postgres_db import PostgresDB
+from mlb_showdown_bot.core.feature_flags import Feature, FeatureFlags
 from mlb_showdown_bot.core.shared.player_position import Position
 from mlb_showdown_bot.core.simulation.faceoff import FaceoffEntrant, FaceoffError, FaceoffSide, TeamMatchupSimulator
 from mlb_showdown_bot.core.simulation.postseason import top_seed_is_home
@@ -245,9 +247,16 @@ def post(body: dict, user: str = ME) -> tuple[int, dict]:
     return status, response.get_json()
 
 
+def release_features() -> None:
+    """Open every feature flag to everyone, so the routes can be tested without a DB."""
+    everyone = FeatureFlags([{'feature_key': feature.value, 'audience': 'everyone'} for feature in Feature])
+    flags_api.current_flags = lambda: everyone
+
+
 def test_api() -> None:
     print("\nAPI")
     sim_api.PostgresDB, sim_api.TeamMatchupSimulator = StubDB, OfflineSimulator
+    release_features()
     theirs = team_row(OPPONENT_ID, "BBB", "b", user_id=SOMEONE_ELSE)
     StubDB.teams = {CHALLENGER_ID: CHALLENGER, OPPONENT_ID: theirs}
     base = {"team_id": CHALLENGER_ID, "opponent_team_id": OPPONENT_ID}

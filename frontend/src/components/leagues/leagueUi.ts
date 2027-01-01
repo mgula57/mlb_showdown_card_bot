@@ -1,9 +1,9 @@
 import type { TeamIdentity } from '../../domain/team';
 import { showdownSets } from '../../functions/showdownSets';
-import type { LeagueCardTeamLimit, LeagueLook, LeaguePoolSource, LeagueSeason, LeagueSeasonStatus, LeagueSettings, LeagueSlot, LeagueState, LeagueTeam, LeagueTeamOverlap, MlbClub } from '../../api/leagues';
+import { DEFAULT_LEAGUE_AWARDS, type LeagueAward, type LeagueCardTeamLimit, type LeagueLook, type LeaguePoolSource, type LeagueSeason, type LeagueSeasonStatus, type LeagueSettings, type LeagueSlot, type LeagueState, type LeagueTeam, type LeagueTeamOverlap, type MlbClub } from '../../api/leagues';
 
 /** The container of a page about one league. Detail pages run the full width of the content area. */
-export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 py-4 px-4 sm:px-8 w-full';
+export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 pt-4 pb-16 px-4 sm:px-8 w-full';
 
 /** Whether teams are drafted, rather than brought from the Team Builder. */
 export const isDraftLeague = (settings: LeagueSettings): boolean => settings.roster_mode !== 'bring';
@@ -14,10 +14,25 @@ export const POOL_SOURCE_LABEL: Record<LeaguePoolSource, string> = { RELEASE: 'R
 
 export const TEAM_OVERLAP_LABEL: Record<LeagueTeamOverlap, string> = { allowed: 'Any card', card: 'No repeat cards', player: 'No repeat players' };
 
+/** Whether no season is under way, which is when the rules and teams can change. */
+export const isBetweenSeasons = ({ season }: Pick<LeagueState, 'season'>): boolean => !season || season.status === 'complete';
+
 /** Whether teams play a real MLB season's schedule as its clubs, rather than a round robin. */
 export const isMlbScheduleLeague = (settings: LeagueSettings): boolean => settings.schedule_source === 'mlb';
 
 export const CARD_TEAM_LIMIT_LABEL: Record<LeagueCardTeamLimit, string> = { none: 'Any club', club: 'Own franchise', custom: 'Set per team' };
+
+export const LEAGUE_AWARD_LABEL: Record<LeagueAward, string> = {
+    mvp: 'MVP',
+    cy_young: 'Cy Young',
+    rookie_of_year: 'Rookie of the Year',
+    silver_sluggers: 'Silver Slugger',
+    gold_gloves: 'Gold Glove',
+    series_mvps: 'Series MVP',
+};
+
+/** The awards a league gives out, none of them if they're off. */
+export const leagueAwards = (settings: LeagueSettings): LeagueAward[] => settings.awards ?? DEFAULT_LEAGUE_AWARDS;
 
 /** Where a league stands before its first season starts. */
 export const waitingLabel = (settings: LeagueSettings): string => (isDraftLeague(settings) ? 'Waiting for the draft' : 'Waiting for teams');
@@ -51,7 +66,7 @@ export const managersByTeam = (teams: Pick<LeagueTeam, 'abbreviation' | 'manager
     Object.fromEntries(teams.map(team => [team.abbreviation, team.manager]));
 
 /** The gold panel a season's champion (`SeasonChampion`) sits on. Padding is the caller's. */
-export const CHAMPION_PANEL_CLASS = 'rounded-card border border-(--gold)/40 bg-(--gold)/10';
+export const CHAMPION_PANEL_CLASS = 'rounded-card border border-(--gold)/40 bg-[color-mix(in_srgb,var(--gold)_10%,var(--background-primary))]';
 
 export const SEASON_STATUS_LABEL: Record<LeagueSeasonStatus, string> = {
     drafting: 'Drafting',

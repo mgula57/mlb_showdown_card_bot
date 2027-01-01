@@ -1,9 +1,9 @@
-import type { League, LeagueRulesSnapshot, LeagueSeason, LeagueSettings, LeagueVisibility } from '../../api/leagues';
+import { LEAGUE_AWARDS, type League, type LeagueRuleUpdate, type LeagueRulesSnapshot, type LeagueSeason, type LeagueSettings, type LeagueVisibility } from '../../api/leagues';
 import { cleanPlayerFilters } from '../../domain/playerFilters';
 import { setOptionsForSource } from '../../domain/teamSets';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
 import { playerRestrictionsLabel } from '../team_builder/sim/challengeLabels';
-import { CARD_TEAM_LIMIT_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leaguePoolSource, setName } from './leagueUi';
+import { CARD_TEAM_LIMIT_LABEL, LEAGUE_AWARD_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leagueAwards, leaguePoolSource, setName } from './leagueUi';
 
 export const LINEUP_SPOTS = 9;
 /** The real schedule has a place for exactly one team per club. */
@@ -47,11 +47,16 @@ export function leagueRulesProblems(
     ].filter(problem => problem !== false);
 }
 
+export const RULE_GROUPS = ['Format', 'Roster', 'Points', 'Player limits'] as const;
+
 export type LeagueRuleRow = {
+    group: (typeof RULE_GROUPS)[number];
     label: string;
     value: string;
     /** What to compare when two sets of rules can read the same. */
     key?: string;
+    /** How it reads in a list of changes, when `value` leaves too much out. */
+    changeValue?: string;
     /** Left out of the rule tiles, since the page already says it elsewhere. */
     isDetail?: boolean;
 };
@@ -64,29 +69,37 @@ export function leagueRuleRows({ settings, showdown_set: showdownSet, edition_id
     const { roster_size, num_starters, min_bench, min_bullpen, pts_cap, luxury_tax, divisions = [] } = settings;
     const isDraft = isDraftLeague(settings);
     const filters = cleanPlayerFilters(settings.player_filters);
+    const awards = leagueAwards(settings);
     return [
-        { label: 'Teams', value: isDraft ? 'Drafted' : 'Bring your own' },
-        { label: 'Number of teams', value: String(settings.team_count), isDetail: true },
-        { label: 'Card pool', value: POOL_SOURCE_LABEL[leaguePoolSource(settings)] },
-        { label: 'Showdown set', value: setName(showdownSet), isDetail: true },
-        { label: EDITIONS, value: String(editionIds.length), key: [...editionIds].sort().join(), isDetail: true },
-        { label: 'Schedule', value: isMlbScheduleLeague(settings) ? `${settings.schedule_year} MLB` : 'Round robin' },
-        ...(divisions.length > 0 ? [{ label: 'Divisions', value: String(divisions.length), key: divisions.join() }] : []),
-        { label: 'Roster', value: `${roster_size} cards` },
-        { label: 'Rotation', value: `${num_starters} starters` },
-        { label: 'Bench / bullpen', value: `${min_bench}+ / ${min_bullpen}+` },
-        { label: 'Points cap', value: pts_cap ? `${pts_cap} pts${luxury_tax ? ' (soft)' : ''}` : 'None' },
+        { group: 'Format', label: 'Teams', value: isDraft ? 'Drafted' : 'Bring your own' },
+        { group: 'Format', label: 'Number of teams', value: String(settings.team_count), isDetail: true },
+        { group: 'Format', label: 'Card pool', value: POOL_SOURCE_LABEL[leaguePoolSource(settings)] },
+        { group: 'Format', label: 'Showdown set', value: setName(showdownSet), isDetail: true },
+        { group: 'Format', label: EDITIONS, value: String(editionIds.length), key: [...editionIds].sort().join(), isDetail: true },
+        { group: 'Format', label: 'Schedule', value: isMlbScheduleLeague(settings) ? `${settings.schedule_year} MLB` : 'Round robin' },
+        ...(divisions.length > 0 ? [{ group: 'Format', label: 'Divisions', value: String(divisions.length), key: divisions.join() }] satisfies LeagueRuleRow[] : []),
+        { group: 'Roster', label: 'Roster', value: `${roster_size} cards` },
+        { group: 'Roster', label: 'Rotation', value: `${num_starters} starters` },
+        { group: 'Roster', label: 'Bench / bullpen', value: `${min_bench}+ / ${min_bullpen}+` },
+        { group: 'Points', label: 'Points cap', value: pts_cap ? `${pts_cap} pts${luxury_tax ? ' (soft)' : ''}` : 'None' },
         // The luxury tax and drafted cards per player only apply to a draft, the rest only to brought teams
         ...(isDraft ? [
-            { label: 'Luxury tax', value: luxury_tax ? `$${luxury_tax.buy_in} + ${luxury_tax.type}` : 'None' },
-            { label: 'Cards per player', value: settings.one_card_per_player ? 'One' : 'Any' },
-        ] : [
-            { label: 'Shared between teams', value: TEAM_OVERLAP_LABEL[settings.team_overlap ?? 'allowed'] },
-            { label: 'Cards from', value: CARD_TEAM_LIMIT_LABEL[settings.card_team_limit ?? 'none'] },
-            { label: 'Seasons per player', value: settings.one_version_per_player ? 'One' : 'Any' },
-            { label: 'Bench / two-way cost', value: `${settings.bench_pts_multiplier ?? 0.2}x / ${settings.two_way_pts_multiplier ?? 0.5}x` },
-        ]),
+            { group: 'Points', label: 'Luxury tax', value: luxury_tax ? `$${luxury_tax.buy_in} + ${luxury_tax.type}` : 'None' },
+            { group: 'Player limits', label: 'Cards per player', value: settings.one_card_per_player ? 'One' : 'Any' },
+        ] satisfies LeagueRuleRow[] : [
+            { group: 'Player limits', label: 'Shared between teams', value: TEAM_OVERLAP_LABEL[settings.team_overlap ?? 'allowed'] },
+            { group: 'Player limits', label: 'Cards from', value: CARD_TEAM_LIMIT_LABEL[settings.card_team_limit ?? 'none'] },
+            { group: 'Player limits', label: 'Seasons per player', value: settings.one_version_per_player ? 'One' : 'Any' },
+            { group: 'Points', label: 'Bench / two-way cost', value: `${settings.bench_pts_multiplier ?? 0.2}x / ${settings.two_way_pts_multiplier ?? 0.5}x` },
+        ] satisfies LeagueRuleRow[]),
         {
+            group: 'Format',
+            label: 'Awards',
+            value: awards.length === 0 ? 'None' : `${awards.length} of ${LEAGUE_AWARDS.length}`,
+            changeValue: awards.map(award => LEAGUE_AWARD_LABEL[award]).join(', ') || 'None',
+        },
+        {
+            group: 'Player limits',
             label: PLAYERS_ALLOWED,
             value: playerRestrictionsLabel(filters) ?? 'Anyone',
             key: JSON.stringify(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b))),
@@ -102,11 +115,34 @@ export function leagueRuleChanges(before: LeagueRulesSnapshot, after: LeagueRule
     const [old, current] = [before, after].map(rules => new Map(leagueRuleRows(rules).map(row => [row.label, row])));
     return [...new Set([...old.keys(), ...current.keys()])].flatMap(label => {
         const [from, to] = [old.get(label), current.get(label)];
-        if ((from?.key ?? from?.value) === (to?.key ?? to?.value)) return [];
-        const change = { label, from: from?.value ?? 'None', to: to?.value ?? 'None' };
+        const [fromValue, toValue] = [from, to].map(row => row?.changeValue ?? row?.value ?? 'None');
+        if ((from?.key ?? fromValue) === (to?.key ?? toValue)) return [];
+        const change = { label, from: fromValue, to: toValue };
         if (change.from !== change.to) return [change];
         // The same number of them, but not the same ones
         return [label === 'Divisions' ? { label, from: before.settings.divisions?.join(', ') ?? '', to: after.settings.divisions?.join(', ') ?? '' }
             : { ...change, to: `${change.to} different` }];
     });
+}
+
+/** Each time the rules changed and what was different, newest first. `updates` are the rules that were replaced, oldest first. */
+export function leagueRuleUpdates(rules: LeagueRulesSnapshot, updates: LeagueRuleUpdate[]): { changed_at: string; changes: LeagueRuleChange[] }[] {
+    return updates
+        .map(({ changed_at, rules: before }, i) => ({ changed_at, changes: leagueRuleChanges(before, updates[i + 1]?.rules ?? rules) }))
+        .filter(({ changes }) => changes.length > 0)
+        .reverse();
+}
+
+/** The rules a brought team has to fit, in one line. */
+export function teamRulesSummary({ settings, showdown_set: showdownSet }: LeagueRulesSnapshot): string {
+    const { roster_size, pts_cap, one_version_per_player, team_overlap = 'allowed', card_team_limit = 'none' } = settings;
+    return [
+        `${setName(showdownSet)} set`,
+        `${roster_size} cards`,
+        pts_cap ? `${pts_cap} pts` : 'No points cap',
+        one_version_per_player && 'One season per player',
+        team_overlap !== 'allowed' && `${TEAM_OVERLAP_LABEL[team_overlap]} between teams`,
+        card_team_limit !== 'none' && `Cards from: ${CARD_TEAM_LIMIT_LABEL[card_team_limit].toLowerCase()}`,
+        playerRestrictionsLabel(cleanPlayerFilters(settings.player_filters)),
+    ].filter(Boolean).join(' · ');
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaChartSimple, FaClipboardList, FaClockRotateLeft, FaGear, FaUsers, FaCalendarDays } from 'react-icons/fa6';
+import { FaChartSimple, FaClipboardList, FaClockRotateLeft, FaGear, FaScroll, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import { fetchLeague, type LeagueSeason, type LeagueState } from '../../api/leagues';
@@ -16,6 +16,7 @@ import { LeagueHeader, LeagueHeaderSkeleton } from './LeagueHeader';
 import { LeagueCommissionerTab } from './LeagueCommissionerTab';
 import { LeagueMembersTab } from './LeagueMembersTab';
 import { LeagueRostersTab } from './LeagueRostersTab';
+import { LeagueRulesTab } from './LeagueRulesTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
 import { LeagueRecapModal } from './season/LeagueRecapModal';
@@ -30,7 +31,7 @@ const POLL_MS = 10000;
 /** While games are being simmed, to keep the header's progress moving. */
 const RUNNING_POLL_MS = 3000;
 
-export type LeagueTab = 'members' | 'season' | 'rosters' | 'report' | 'history' | 'commissioner';
+export type LeagueTab = 'members' | 'rules' | 'season' | 'rosters' | 'report' | 'history' | 'commissioner';
 
 type Props = {
     leagueId: string;
@@ -52,7 +53,7 @@ type Props = {
 };
 
 /** One league: its header (the viewer's team, the league's status and its actions), then Season / Rosters / Team report /
- *  History / Members tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
+ *  History / Members / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  public league sees the same page read-only, with a Join button while it has seats. */
 export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onLeavePlayer, onBack }: Props) {
     const [isRunning, setIsRunning] = useState(false);
@@ -125,6 +126,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
             { id: 'history' as const, label: 'History', icon: <FaClockRotateLeft /> },
         ] : []),
         { id: 'members', label: 'Members', icon: <FaUsers /> },
+        { id: 'rules', label: 'Rules', icon: <FaScroll /> },
         ...(isCommissioner ? [{ id: 'commissioner' as const, label: waitingCount > 0 ? `Commissioner (${waitingCount})` : 'Commissioner', icon: <FaGear /> }] : []),
     ];
     const defaultTab: LeagueTab = !season || isDrafting ? 'members' : 'season';
@@ -157,7 +159,11 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 onOpenDraft={() => onNavigate(`${base}/draft`)}
                 onOpenSim={() => setSimSeasonId(season?.season_id ?? null)}
                 onBack={onBack}
-            />
+            >
+                {cardId === null && pastSeasonNumber === null && (
+                    <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} hideBorder className="px-4 sm:px-8" />
+                )}
+            </LeagueHeader>
 
             {cardId !== null ? (hidesResults ? <ReportSkeleton tiles={6} /> :
                 <LeaguePlayerPage key={cardId} leagueId={leagueId} cardId={cardId} token={token} onBack={onLeavePlayer} />
@@ -167,8 +173,6 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
             ) : (
                 <>
-                    <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} />
-
                     {activeTab === 'members' && (
                         <LeagueMembersTab
                             state={state}
@@ -178,6 +182,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onLeft={onBack}
                         />
                     )}
+                    {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} />}
                     {activeTab === 'season' && season && (
                         <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
                     )}
@@ -200,7 +205,8 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             token={token}
                             seasonNumber={Number(tabPath[0]) || null}
                             slotId={tabPath[1] ?? null}
-                            onSelect={(n, slotId) => onNavigate(`${base}/report/${n}/${slotId}`, true)}
+                            view={tabPath[2]}
+                            onSelect={(n, slotId, view) => onNavigate(`${base}/report/${n}/${slotId}/${view}`, true)}
                             onOpenPlayer={openPlayer}
                         />
                     )}
@@ -263,7 +269,6 @@ function LeagueDetailSkeleton() {
     return (
         <div aria-hidden className="flex flex-col gap-4 animate-pulse">
             <LeagueHeaderSkeleton />
-            <div className="h-10 w-full rounded-plate bg-(--background-tertiary)" />
             <div className="h-64 w-full rounded-card bg-(--background-tertiary)" />
         </div>
     );

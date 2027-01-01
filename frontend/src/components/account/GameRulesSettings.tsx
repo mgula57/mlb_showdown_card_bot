@@ -5,7 +5,8 @@
 import { useState } from "react";
 import { FaDiceD20 } from "react-icons/fa6";
 
-import { changedRuleKeys, defaultChoices, type RuleChoices } from "../../api/gameRules";
+import { changedRuleKeys, defaultChoices, rulesForKind, type RuleChoices } from "../../api/gameRules";
+import { useFeature } from "../../hooks/useFeature";
 import { useGameRules } from "../../hooks/useGameRules";
 import { useAuth } from "../auth/AuthContext";
 import { GameRulesFields, GameRulesFieldsSkeleton } from "../games/rules/GameRulesFields";
@@ -23,6 +24,11 @@ export default function GameRulesSettings() {
     const { catalog, savedChoices, ruleset, error, save, reset } = useGameRules(session?.access_token, reloadKey);
     // Unsaved edits over what's saved; null when there are none.
     const [edited, setEdited] = useState<RuleChoices | null>(null);
+    const hasLiveGames = useFeature("live_games");
+    const hasFaceoffs = useFeature("faceoffs");
+    // Without a tabletop game to play, every rule is for season sims: no need to say which.
+    const hasTabletopGames = hasLiveGames || hasFaceoffs;
+    const gameNames = [hasLiveGames && "live games", hasFaceoffs && "Faceoffs", "season sims"].filter((name) => name !== false);
     const draft = edited ?? savedChoices;
     const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -48,7 +54,7 @@ export default function GameRulesSettings() {
             id="game-rules"
             title="Game Rules"
             icon={<FaDiceD20 />}
-            description="The rules your live games, Faceoffs and season sims start with. You can still change them when you set one up."
+            description={`The rules your ${new Intl.ListFormat("en").format(gameNames)} start with. You can still change them when you set one up.`}
         >
             {error ? (
                 <RetryableError onRetry={() => setReloadKey((key) => key + 1)}>{error}</RetryableError>
@@ -56,7 +62,7 @@ export default function GameRulesSettings() {
                 <GameRulesFieldsSkeleton rows={5} />
             ) : (
                 <div className="flex flex-col gap-5">
-                    <GameRulesFields showScope catalog={catalog} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
+                    <GameRulesFields showScope={hasTabletopGames} catalog={hasTabletopGames ? catalog : rulesForKind(catalog, "season")} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
                     {saveError && <InlineError>{saveError}</InlineError>}
                     <div className="flex flex-wrap items-center gap-2">
                         <button

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { FaCalendarDays, FaClipboardList, FaFilter, FaLayerGroup, FaUsers } from 'react-icons/fa6';
+import { FaAward, FaCalendarDays, FaClipboardList, FaFilter, FaLayerGroup, FaUsers } from 'react-icons/fa6';
 import FormInput from '../customs/FormInput';
 import FormDropdown from '../customs/FormDropdown';
 import FormEnabler from '../customs/FormEnabler';
@@ -13,8 +13,8 @@ import { ChoiceRow } from '../shared/ChoiceRow';
 import { PlayerRestrictionFields } from '../team_builder/PlayerRestrictionFields';
 import { setOptionsForSource } from '../../domain/teamSets';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
-import { DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, type LeagueCardTeamLimit, type LeaguePoolSource, type LeagueRosterMode, type LeagueRulesSnapshot, type LeagueScheduleSource, type LeagueSettings, type LeagueTeamOverlap, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
-import { CARD_TEAM_LIMIT_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leaguePoolSource, setName as showdownSetName } from './leagueUi';
+import { DEFAULT_LEAGUE_AWARDS, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, LEAGUE_AWARDS, type LeagueCardTeamLimit, type LeaguePoolSource, type LeagueRosterMode, type LeagueRulesSnapshot, type LeagueScheduleSource, type LeagueSettings, type LeagueTeamOverlap, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
+import { CARD_TEAM_LIMIT_LABEL, LEAGUE_AWARD_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leagueAwards, leaguePoolSource, setName as showdownSetName } from './leagueUi';
 import { MLB_TEAMS, availableSet } from './ruleHelpers';
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
 
@@ -87,6 +87,7 @@ export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocke
     const isMlbSchedule = isMlbScheduleLeague(settings);
     const divisions = settings.divisions ?? [];
     const cardTeamLimit = settings.card_team_limit ?? 'none';
+    const awards = leagueAwards(settings);
     const fewestTeams = Math.max(MIN_TEAMS, minTeams);
     const teamCountOptions = Array.from({ length: MAX_TEAMS - fewestTeams + 1 }, (_, i) => ({ value: String(fewestTeams + i), label: `${fewestTeams + i} teams` }));
 
@@ -340,6 +341,28 @@ export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocke
                         </>
                     )}
                 </div>
+            </FormSection>
+
+            <FormSection
+                title="Awards"
+                icon={<FaAward />}
+                childrenWhenClosed={formSectionSummary(chips(...(awards.length > 0 ? awards.map(award => LEAGUE_AWARD_LABEL[award]) : ['None'])))}
+            >
+                <FormEnabler
+                    className="col-span-full"
+                    label="Give out awards"
+                    description="Winners are announced once the whole season is over, postseason included."
+                    isEnabled={awards.length > 0}
+                    onChange={wasEnabled => update({ awards: wasEnabled ? [] : DEFAULT_LEAGUE_AWARDS })}
+                />
+                {awards.length > 0 && LEAGUE_AWARDS.map(award => (
+                    <FormEnabler
+                        key={award}
+                        label={LEAGUE_AWARD_LABEL[award]}
+                        isEnabled={awards.includes(award)}
+                        onChange={wasEnabled => update({ awards: LEAGUE_AWARDS.filter(other => (other === award ? !wasEnabled : awards.includes(other))) })}
+                    />
+                ))}
             </FormSection>
         </>
     );

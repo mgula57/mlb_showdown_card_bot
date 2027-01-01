@@ -38,8 +38,9 @@ import { RecentSimsShelf } from './sim/RecentSimsShelf';
 import { ChallengeDetail } from './sim/ChallengeDetail';
 import { FaceoffView } from './faceoff/FaceoffView';
 import { RecentFaceoffsShelf } from './faceoff/RecentFaceoffsShelf';
-import { FACEOFFS_ENABLED } from '../../api/faceoff';
-import { LIVE_GAMES_ENABLED } from '../../api/liveGame';
+import { useFeature } from '../../hooks/useFeature';
+import GameDetailSkeleton from '../games/GameDetailSkeleton';
+import { FeatureGate } from '../shared/FeatureGate';
 import { LiveGameView } from './live/LiveGameView';
 import { LiveInviteAccept } from './live/LiveInviteAccept';
 import { LiveGamesShelf } from './live/LiveGamesShelf';
@@ -103,7 +104,6 @@ function parseChallengeInstanceId(pathname: string): string | null {
 // A Faceoff's replay has its own shareable URL (/teams/faceoffs/:faceoffId), independent of the team
 // editor/list state below, just like a challenge.
 function parseFaceoffId(pathname: string): string | null {
-    if (!FACEOFFS_ENABLED) return null;
     const parts = pathname.split('/').filter(Boolean);
     return parts[0] === 'teams' && parts[1] === 'faceoffs' && parts[2] ? parts[2] : null;
 }
@@ -111,7 +111,6 @@ function parseFaceoffId(pathname: string): string | null {
 // A live game (/teams/live/:liveGameId) and the invite link that leads to one (/teams/play/:code)
 // have their own shareable URLs, like a Faceoff.
 function parseLiveGamePath(pathname: string, segment: 'live' | 'play'): string | null {
-    if (!LIVE_GAMES_ENABLED) return null;
     const parts = pathname.split('/').filter(Boolean);
     return parts[0] === 'teams' && parts[1] === segment && parts[2] ? parts[2] : null;
 }
@@ -200,6 +199,8 @@ const TABS: TabItem<TabId>[] = [
 export default function TeamBuilder() {
     const { session, username, isAdmin, userSettings } = useAuth();
     const { userShowdownSet } = useSiteSettings();
+    const hasLiveGames = useFeature('live_games');
+    const hasFaceoffs = useFeature('faceoffs');
     const location = useLocation();
     const navigate = useNavigate();
     const token = session?.access_token;
@@ -586,13 +587,15 @@ export default function TeamBuilder() {
     if (faceoffId) {
         return (
             <GameOverlay>
-                <FaceoffView
-                    key={faceoffId}
-                    faceoffId={faceoffId}
-                    token={token}
-                    onBack={() => navigate('/teams')}
-                    onOpenFaceoff={id => navigate('/teams/faceoffs/' + id)}
-                />
+                <FeatureGate feature="faceoffs" name="Faceoffs" onBack={() => navigate('/teams')} loading={<GameDetailSkeleton onBack={() => navigate('/teams')} />}>
+                    <FaceoffView
+                        key={faceoffId}
+                        faceoffId={faceoffId}
+                        token={token}
+                        onBack={() => navigate('/teams')}
+                        onOpenFaceoff={id => navigate('/teams/faceoffs/' + id)}
+                    />
+                </FeatureGate>
             </GameOverlay>
         );
     }
@@ -601,20 +604,24 @@ export default function TeamBuilder() {
     if (liveGameId) {
         return (
             <GameOverlay>
-                <LiveGameView key={liveGameId} liveGameId={liveGameId} token={token} onBack={() => navigate('/teams')} />
+                <FeatureGate feature="live_games" name="Live games" onBack={() => navigate('/teams')} loading={<GameDetailSkeleton onBack={() => navigate('/teams')} />}>
+                    <LiveGameView key={liveGameId} liveGameId={liveGameId} token={token} onBack={() => navigate('/teams')} />
+                </FeatureGate>
             </GameOverlay>
         );
     }
     if (inviteCode) {
         return (
             <div className="@container w-full">
-                <LiveInviteAccept
-                    key={inviteCode}
-                    inviteCode={inviteCode}
-                    token={token}
-                    onBack={() => navigate('/teams')}
-                    onOpenGame={id => navigate('/teams/live/' + id)}
-                />
+                <FeatureGate feature="live_games" name="Live games" onBack={() => navigate('/teams')}>
+                    <LiveInviteAccept
+                        key={inviteCode}
+                        inviteCode={inviteCode}
+                        token={token}
+                        onBack={() => navigate('/teams')}
+                        onOpenGame={id => navigate('/teams/live/' + id)}
+                    />
+                </FeatureGate>
             </div>
         );
     }
@@ -880,12 +887,12 @@ export default function TeamBuilder() {
                             <RecentSimsShelf token={token} onOpenSeason={openSeason} />
                         </div>
                     )}
-                    {LIVE_GAMES_ENABLED && !loading && token && (
+                    {hasLiveGames && !loading && token && (
                         <div className={px}>
                             <LiveGamesShelf token={token} onOpenGame={id => navigate('/teams/live/' + id)} />
                         </div>
                     )}
-                    {FACEOFFS_ENABLED && !loading && token && (
+                    {hasFaceoffs && !loading && token && (
                         <div className={px}>
                             <RecentFaceoffsShelf token={token} onOpenFaceoff={id => navigate('/teams/faceoffs/' + id)} />
                         </div>

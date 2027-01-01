@@ -104,8 +104,21 @@ class LeagueTeamReport:
                 'points': round(my_points),
                 'points_rank': 1 + sum(round(value) > round(my_points) for value in points[spot].values()),
                 'verdict': self._verdict(mine, card_runs[spot][self.slot_id]),
+                'players': self._spot_players(spot),
             })
         return sorted(spots, key=lambda spot: spot['runs'])
+
+    def _spot_players(self, spot: str) -> list[dict]:
+        """Who this team used at a spot, most playing time there first. `share` is of the team's, and their runs add up to the spot's."""
+        played = sorted(((card, card.shares[spot] * card.pa) for card in self.cards if card.shares.get(spot)), key=lambda entry: entry[1], reverse=True)
+        total = sum(pa for _, pa in played)
+        return [{
+            'card_id': card.row['card_id'],
+            'name': card.row['name'],
+            'card_year': card.row['card_year'],
+            'share': round(pa / total, 3) if total else 0,
+            'runs': round(card.shares[spot] * card.runs, 1),
+        } for card, pa in played]
 
     def _defense(self) -> Optional[list[dict]]:
         """The catcher's arm, the infield and the outfield. None for a season played before fielding was kept."""

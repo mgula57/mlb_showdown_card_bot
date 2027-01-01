@@ -11,7 +11,8 @@ import { Modal } from '../../shared/Modal';
 import { TeamChip } from '../../shared/TeamChip';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
-import { buildReplayRounds, buildReplaySteps, seriesAfter, seriesLength, type ReplayStep } from './postseasonReplay';
+import { PostseasonOutPlate } from './PostseasonOutPlate';
+import { buildReplayRounds, buildReplaySteps, seriesAfter, seriesLength, teamAtStep, type ReplayStep } from './postseasonReplay';
 import { roundLabel } from './roundLabel';
 
 const INTRO_MS = 1500;
@@ -96,6 +97,21 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
                 <div className="flex flex-col items-center gap-1 text-center">
                     <Heading level="page" as="h3" className="roll-faceoff-vs">{roundLabel(round.round, null)}</Heading>
                     <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`} aria-live="polite">{progressLabel(step, round.series)}</span>
+                    {highlightKeys.length > 0 && (
+                        // Holds its height, so the series below don't shift as a team goes out
+                        <div className="mt-1 min-h-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[12px] text-(--text-secondary)">
+                            {highlightKeys.map(key => {
+                                const at = teamAtStep(summary, key, round.round, step);
+                                return at && (
+                                    <span key={`${key}-${at.out}`} className="fade-in flex items-center gap-1.5">
+                                        <span className="font-bold text-(--text-primary)">{teamFor(key).abbreviation}</span>
+                                        {at.out && <PostseasonOutPlate out={at.out} />}
+                                        {at.detail}
+                                    </span>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
 
                 {isFeature ? (

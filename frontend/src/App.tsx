@@ -36,6 +36,7 @@ import AppLayout from "./components/AppLayout";
 import CustomCardBuilder from "./components/customs/CustomCardBuilder";
 import { SiteSettingsProvider } from "./components/shared/SiteSettingsContext";
 import { AuthProvider } from "./components/auth/AuthContext";
+import { FeatureFlagsProvider } from "./components/shared/FeatureFlagsProvider";
 import CardExplorer from "./components/cards/CardExplorer";
 import Home from "./components/Home";
 import AccountPage from "./components/account/AccountPage";
@@ -292,9 +293,11 @@ function App() {
     return (
         <BrowserRouter>
             <AuthProvider>
-                <SiteSettingsProvider>
-                    <AppContent />
-                </SiteSettingsProvider>
+                <FeatureFlagsProvider>
+                    <SiteSettingsProvider>
+                        <AppContent />
+                    </SiteSettingsProvider>
+                </FeatureFlagsProvider>
             </AuthProvider>
         </BrowserRouter>
     );

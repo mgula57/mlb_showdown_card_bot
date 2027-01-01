@@ -5373,6 +5373,7 @@ class PostgresDB:
             ("user_settings",             self.build_user_settings_table),
             ("user_image_libraries",      self.build_user_image_libraries_table),
             ("game_rulesets",             self.build_game_rulesets_table),
+            ("feature_flags",             self.build_feature_flags_table),
             ("user_teams",                self.build_user_teams_table),
             ("asg_roster",                self.build_asg_roster_table),
             ("team_collection",           self.build_team_collection_table),
@@ -6141,6 +6142,48 @@ class PostgresDB:
                 (id, user_id),
             )
             return cur.rowcount > 0
+
+# ------------------------------------------------------------------------
+# FEATURE FLAGS
+# ------------------------------------------------------------------------
+
+    # Who can use each feature that's still being built (`core/feature_flags.py`). A feature with no row
+    # uses its default audience.
+    def build_feature_flags_table(self) -> None:
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute("CREATE SCHEMA IF NOT EXISTS internal;")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.feature_flags (
+                    feature_key TEXT PRIMARY KEY,
+                    audience    TEXT NOT NULL,
+                    updated_by  TEXT,
+                    updated_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                );
+            """)
+
+    def get_feature_flags(self) -> list[dict]:
+        """Every stored flag. Empty before the table is built."""
+        if not self.connection:
+            return []
+        with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("SELECT to_regclass('internal.feature_flags') IS NOT NULL AS is_built")
+            if not cur.fetchone()['is_built']:
+                return []
+            cur.execute("SELECT feature_key, audience, updated_at FROM internal.feature_flags")
+            return [{**row, 'updated_at': row['updated_at'].isoformat()} for row in cur.fetchall()]
+
+    def set_feature_flag(self, feature_key: str, audience: str, user_id: str) -> None:
+        if not self.connection:
+            raise ConnectionError('No database connection available.')
+        with self.connection.cursor() as cur:
+            cur.execute("""
+                INSERT INTO internal.feature_flags (feature_key, audience, updated_by)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (feature_key) DO UPDATE
+                   SET audience = EXCLUDED.audience, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+            """, (feature_key, audience, user_id))
 
 # ------------------------------------------------------------------------
 # GAME RULESETS

@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from ..core.card.showdown_player_card import ShowdownPlayerCard
 from ..core.database.postgres_db import PostgresDB
 from ..core.league import (
-    DraftConflict, DraftError, LeagueAlignment, LeagueCardPool, LeagueDraft, LeagueListItem, LeagueHistory, LeagueRecap, LeagueRosterMove, LeagueRules, LeagueSeasonCards, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
+    DraftConflict, DraftError, LeagueAlignment, LeagueCardPool, LeagueDraft, LeagueListItem, LeagueHistory, LeagueRecap, LeagueRosterMove, LeagueRules, LeagueSeasonAwards, LeagueSeasonCards, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
     LeagueTeamEntries, LeagueTeamReport, SeasonConfig, SimTarget,
 )
 from ..core.notifications import Notifier
@@ -281,7 +281,7 @@ class _LeagueContext:
             'mlb_clubs': self.mlb_clubs(),
             'join_requests': db.get_league_join_requests(self.league['league_id'])
                              if self.is_commissioner and self.league['status'] == 'open' else [],
-            'season': season,
+            'season': LeagueSeasonAwards(season).visible_season() if season else None,
             'teams': db.get_league_teams(season['season_id']) if season else [],
             # LEAGUES WITHOUT A DRAFT: WHO HAS A TEAM IN FOR THE NEXT SEASON
             'entries': db.get_league_entries(self.league['league_id']) if not self.settings.is_draft else [],
@@ -1037,7 +1037,7 @@ def start_with_entered_teams(league_id: str, season_number: int):
 
 def _season_payload(context: _LeagueContext, db: PostgresDB, season: dict) -> dict:
     return _jsonable({
-        'season': season,
+        'season': LeagueSeasonAwards(season).visible_season(),
         'teams': db.get_league_teams(season['season_id']),
         'is_commissioner': context.is_commissioner,
     })
@@ -1253,7 +1253,7 @@ def league_history(league_id: str):
     """Every season, newest first: champion, awards, status."""
     with PostgresDB() as db:
         _LeagueContext.load_for_viewer(db, league_id)
-        return jsonify(_jsonable(db.get_league_history(league_id))), 200
+        return jsonify(_jsonable([LeagueSeasonAwards(season).visible_season() for season in db.get_league_history(league_id)])), 200
 
 
 def _fill_missing_totals(db: PostgresDB, league: dict) -> None:
@@ -1262,8 +1262,22 @@ def _fill_missing_totals(db: PostgresDB, league: dict) -> None:
         LeagueSeasonRunner(db, league, db.get_league_season(league['league_id'], season_number)).rebuild_totals()
 
 
-def _awards_by_season(db: PostgresDB, league_id: str) -> dict[int, dict | None]:
-    return {season['season_number']: season['awards'] for season in db.get_league_history(league_id)}
+def _awards_by_season(db: PostgresDB, league_id: str, history: LeagueHistory, player_rows: list[dict]) -> dict[int, dict]:
+    """The awards each season shows, Gold Gloves included. `player_rows` are every season's regular-season ones."""
+    seasons = db.get_league_history(league_id)
+    awards = history.with_gold_gloves({season['season_number']: season['awards'] for season in seasons}, player_rows)
+    return {season['season_number']: LeagueSeasonAwards(season).visible(awards[season['season_number']]) or {} for season in seasons}
+
+
+@leagues_bp.route('/leagues/<league_id>/history/standings', methods=['GET'])
+@require_auth
+@_json_errors
+def league_history_standings(league_id: str):
+    """The all-time standings alone, without the player work behind the rest of `league_history_totals`."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load_for_viewer(db, league_id)
+        _fill_missing_totals(db, context.league)
+        return jsonify(_jsonable(LeagueHistory(db.get_league_team_seasons(league_id)).standings())), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/history/totals', methods=['GET'])
@@ -1276,7 +1290,7 @@ def league_history_totals(league_id: str):
         _fill_missing_totals(db, context.league)
         history = LeagueHistory(db.get_league_team_seasons(league_id))
         player_rows = db.get_league_player_seasons(league_id, stage='REG')
-        awards = history.with_gold_gloves(_awards_by_season(db, league_id), player_rows)
+        awards = _awards_by_season(db, league_id, history, player_rows)
         return jsonify(_jsonable({
             'standings': history.standings(),
             'leaders': {**history.leaders(player_rows), 'awards': history.award_leaders(awards, player_rows)},
@@ -1297,7 +1311,7 @@ def league_player(league_id: str, card_id: str):
             raise _ApiError("This card hasn't played in this league", 404)
         years = {season_id: int(db.get_league_season_calendar(season_id)['year']) for season_id in {row['season_id'] for row in rows}}
         history = LeagueHistory(db.get_league_team_seasons(league_id))
-        awards = history.with_gold_gloves(_awards_by_season(db, league_id), db.get_league_player_seasons(league_id, stage='REG'))
+        awards = _awards_by_season(db, league_id, history, db.get_league_player_seasons(league_id, stage='REG'))
         return jsonify(_jsonable({
             **history.card(rows, db.get_league_season_stat_sums(league_id), years, awards),
             'image_path': db.get_release_card_image_path(card_id) if rows[-1]['card_source'] == 'RELEASE' else None,

@@ -12,10 +12,6 @@ import type { ShowdownBotCardAPIResponse } from "./showdownBotCard";
 import type { ManagerPreference } from "./manager";
 import type { GameRules, RuleChoices } from "./gameRules";
 
-/** Live games are hidden in the UI until they're released. Flip to true to show the Play Live button
- * on a team page and the /teams/live and /teams/play pages. */
-export const LIVE_GAMES_ENABLED = true;
-
 const API_BASE = import.meta.env.PROD ? "/api" : "http://127.0.0.1:5000/api";
 
 export type LiveSide = "away" | "home";

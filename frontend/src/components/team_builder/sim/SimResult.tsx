@@ -27,6 +27,7 @@ import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } fro
 import { useClubSeason } from './simClubSeason';
 import { describePostseasonExit } from './postseasonExit';
 import { radixTabTriggerClass } from '../../shared/tabStyles';
+import { SetBadge } from '../../shared/SetBadge';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 
@@ -206,8 +207,9 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
             <div className="px-4 flex items-center justify-between gap-3">
                 <div >
                     <div className="flex items-center gap-1.5 flex-wrap">
+                        <SetBadge set={summary.set} size="sm" />
                         <p className="text-[10px] sm:text-[12px] text-(--text-tertiary)">
-                            {summary.year} · Set {summary.set}
+                            {summary.year}
                             {!isOpenSim && team.replaced_abbr ? ` · took over ${team.replaced_abbr}` : ''}
                             {summary.seed !== null ? ` · seed ${summary.seed}` : ''}
                             {isResumed ? ' · resumed mid-season' : ''}

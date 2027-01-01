@@ -148,23 +148,26 @@ export function SimSummaryTab({ summary, teamKey, managers }: Props) {
                 )}
             </SectionCard>
 
-            <SectionCard title="Awards">
-                {myAwards.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                        {myAwards.map((award, i) => (
-                            <div key={i} className="flex items-center gap-2 text-[12px] rounded-card bg-(--background-secondary) px-3 py-2">
-                                <FaTrophy className="text-(--secondary) shrink-0" />
-                                <span className="font-bold text-(--text-primary)">{award.player.name}</span>
-                                <span className="text-(--text-tertiary)">
-                                    won {award.league} {AWARD_LABELS[award.category]}{award.position ? ` (${award.position})` : ''} · {award.value_label}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-[13px] text-(--text-tertiary) py-2">No awards won.</p>
-                )}
-            </SectionCard>
+            {/* A league season has none until it's over, or ever if it doesn't give them out */}
+            {summary.awards && (
+                <SectionCard title="Awards">
+                    {myAwards.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                            {myAwards.map((award, i) => (
+                                <div key={i} className="flex items-center gap-2 text-[12px] rounded-card bg-(--background-secondary) px-3 py-2">
+                                    <FaTrophy className="text-(--secondary) shrink-0" />
+                                    <span className="font-bold text-(--text-primary)">{award.player.name}</span>
+                                    <span className="text-(--text-tertiary)">
+                                        won {award.league} {AWARD_LABELS[award.category]}{award.position ? ` (${award.position})` : ''} · {award.value_label}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-[13px] text-(--text-tertiary) py-2">No awards won.</p>
+                    )}
+                </SectionCard>
+            )}
 
             <SectionCard title="Top Performers">
                 <div className="flex flex-col gap-3">

@@ -16,4 +16,5 @@ from .season import LeagueSeasonError, LeagueSeasonRunner, SeasonConfig, SimTarg
 from .card_runs import LeagueCardPoints, LeagueCardRuns, LeagueDefense
 from .usage import LeagueTeamUsage
 from .report import LeagueTeamReport
+from .awards import LeagueSeasonAwards
 from .history import LeagueHistory

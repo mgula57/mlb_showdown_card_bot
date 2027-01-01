@@ -1,25 +1,41 @@
-import type { ReportVerdict } from '../../../api/leagues';
+import type { ReportSpotPlayer, ReportVerdict } from '../../../api/leagues';
 import { Plate } from '../../shared/Plate';
-import { VERDICT, runsColor, signedRuns } from './reportLabels';
+import { VERDICT, playerCardName, runsColor, signedRuns } from './reportLabels';
 
-export type RunBar = { key: string; label: string; detail: string; runs: number; verdict: ReportVerdict; title?: string; verdictLabel?: string };
+/** Runs are left out when they can't be told apart by player. `position` goes before the name when a bar covers several. */
+type RunBarPlayer = Pick<ReportSpotPlayer, 'card_id' | 'name' | 'card_year'> & Partial<Pick<ReportSpotPlayer, 'share' | 'runs'>> & { position?: string };
 
-/** Runs above or below the league's average, one line each: a bar out from the middle, the number, and what was behind it.
- *  `scale` is the runs that fill a side, so lists on one page can be compared. */
-export function RunBars({ bars, scale }: { bars: RunBar[]; scale: number }) {
+export type RunBar = {
+    key: string; label: string; detail: string; runs: number; verdict: ReportVerdict; title?: string; verdictLabel?: string;
+    /** Most used first. */
+    players: RunBarPlayer[];
+};
+
+type Props = { bars: RunBar[]; scale: number; onOpenPlayer: (cardId: string) => void };
+
+/** Enough for a full rotation. */
+const MAX_PLAYERS = 5;
+/** Fill-ins under this share of the playing time are only counted. */
+const MIN_SHARE = 0.1;
+
+/** Runs above or below the league's average, one line each: who it was, a bar out from the middle, the number, and what
+ *  was behind it. Below `lg` the names and the bar get lines of their own. `scale` is the runs that fill a side, so lists
+ *  on one page can be compared. */
+export function RunBars({ bars, scale, onOpenPlayer }: Props) {
     return (
         <ul className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
-            {bars.map(({ key, label, detail, runs, verdict, title, verdictLabel }) => (
+            {bars.map(({ key, label, detail, runs, verdict, title, verdictLabel, players }) => (
                 <li
                     key={key}
                     title={title}
-                    className="grid grid-cols-[minmax(0,1fr)_auto_auto] sm:grid-cols-[17rem_minmax(0,1fr)_3.5rem_6.5rem] items-center gap-x-3 gap-y-1.5 px-3 py-2 bg-(--background-secondary)"
+                    className="grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[15rem_minmax(0,1.2fr)_minmax(0,1fr)_3.5rem_6.5rem] items-center gap-x-3 gap-y-1.5 px-3 py-2 bg-(--background-secondary)"
                 >
                     <div className="min-w-0">
                         <div className="text-[13px] font-bold text-(--text-primary)">{label}</div>
                         <div className="text-[11px] tabular-nums text-(--text-tertiary)">{detail}</div>
                     </div>
-                    <div aria-hidden className="relative h-3 max-sm:order-last max-sm:col-span-3">
+                    <div className="min-w-0 max-lg:order-1 max-lg:col-span-3"><Players players={players} onOpenPlayer={onOpenPlayer} /></div>
+                    <div aria-hidden className="relative h-3 max-lg:order-2 max-lg:col-span-3">
                         <span className="absolute inset-y-0 left-1/2 w-px bg-(--rule-strong)" />
                         <span
                             className={`absolute inset-y-0 rounded-plate ${runs < 0 ? 'right-1/2 bg-(--error)' : 'left-1/2 bg-(--success)'}`}
@@ -31,5 +47,32 @@ export function RunBars({ bars, scale }: { bars: RunBar[]; scale: number }) {
                 </li>
             ))}
         </ul>
+    );
+}
+
+function Players({ players, onOpenPlayer }: { players: RunBarPlayer[]; onOpenPlayer: (cardId: string) => void }) {
+    // The most used one always shows, however the time was split
+    const shown = players.filter(({ share }, i) => i === 0 || share === undefined || share >= MIN_SHARE).slice(0, MAX_PLAYERS);
+    const rest = players.filter(player => !shown.includes(player));
+    return (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[13px]">
+            {shown.map(player => (
+                <button
+                    key={`${player.card_id}-${player.position ?? ''}`}
+                    type="button"
+                    onClick={() => onOpenPlayer(player.card_id)}
+                    title={player.share === undefined ? undefined : `${Math.round(player.share * 100)}% of the playing time here`}
+                    className="text-left text-(--text-primary) hover:underline cursor-pointer"
+                >
+                    {player.position && <span className="mr-1 text-[11px] text-(--text-tertiary)">{player.position}</span>}
+                    <span className="font-semibold">{playerCardName(player)}</span>
+                    {/* A lone player's runs are the bar's */}
+                    {player.runs !== undefined && players.length > 1 && (
+                        <span className={`ml-1 text-[11px] tabular-nums ${runsColor(player.runs)}`}>{signedRuns(player.runs)}</span>
+                    )}
+                </button>
+            ))}
+            {rest.length > 0 && <span title={rest.map(playerCardName).join(', ')} className="text-[11px] text-(--text-tertiary)">+{rest.length} more</span>}
+        </div>
     );
 }

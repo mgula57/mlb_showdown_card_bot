@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 sys.path.append(str(Path(os.path.dirname(__file__)).parent))
 
-from mlb_showdown_bot.core.league import LeagueCardPoints, LeagueCardRuns, LeagueHistory, LeagueTeamReport, LeagueTeamUsage
+from mlb_showdown_bot.core.league import LeagueCardPoints, LeagueCardRuns, LeagueHistory, LeagueSeasonAwards, LeagueTeamReport, LeagueTeamUsage
 from mlb_showdown_bot.core.league.season_totals import LeagueSeasonTotals
 from mlb_showdown_bot.core.shared.player_position import PlayerType
 from mlb_showdown_bot.core.simulation.fielding import FieldingGroup, FieldingLine, FieldingTally, RunExpectancy
@@ -185,6 +185,11 @@ check("runs at a spot add up to nothing across the league", abs(sum(card.runs fo
 check("a weak card is the card's fault", spots['CA']['verdict'] == 'bad_card' and spots['CA']['rank'] == 3, spots['CA'])
 check("a good card that slumped is bad luck", spots['SS']['verdict'] == 'bad_luck', spots['SS'])
 check("a good season from a good card", spots['SP']['verdict'] == 'good_card' and spots['SP']['rank'] == 1, spots['SP'])
+check("each spot names who played it", [player['card_id'] for player in spots['CA']['players']] == ['weak-c'] and spots['CA']['players'][0]['share'] == 1, spots['CA']['players'])
+split_time = [{**hitter_row('a', 'regular', 'LF', 300, 30, 30), 'positions_played': {'LF': 500, 'DH': 100}}, hitter_row('a', 'backup', 'LF', 50, 2, 5, pa=100)]
+left = next(spot for spot in LeagueTeamReport({'season_number': 1}, 'a', team_rows, players + split_time, season_games, {'year': 2001, 'start_date': None}).payload()['spots'] if spot['spot'] == 'LF')
+check("most used first, by time at the spot", [(player['card_id'], player['share']) for player in left['players']] == [('regular', 0.833), ('backup', 0.167)], left['players'])
+check("a spot's players add up to its runs", abs(sum(player['runs'] for player in left['players']) - left['runs']) < 0.11, left)
 check("ties share a points rank", spots['SS']['points_rank'] == 1 and spots['CA']['points_rank'] == 2, spots['CA'])
 check("card and luck make up the runs", all(abs(card.card_runs + card.luck_runs - card.runs) < 1e-9 for card in report.runs.cards))
 record = payload['record']
@@ -391,6 +396,22 @@ trophies = history.with_gold_gloves({1: {'mvp': [{'player': {'id': 'steady', 'te
 boards = {board['key']: board for board in history.award_leaders(trophies, gloves)}
 check("awards add up over seasons and teams", [(entry['card_id'], entry['value'], entry['seasons'], len(entry['teams'])) for entry in boards['gold_gloves']['entries']] == [('slick', 2, [1, 2], 2)], boards)
 check("only awards somebody won", list(boards) == ['mvp', 'gold_gloves'], list(boards))
+
+
+def award_season(status: str, **settings) -> dict:
+    won = {key: [key] for key in ('mvp', 'cy_young', 'rookie_of_year', 'silver_sluggers', 'series_mvps')}
+    return LeagueSeasonAwards({'status': status, 'rules': {'settings': settings}, 'awards': won, 'summary': {'year': 2001, 'awards': won}}).visible_season()
+
+
+for status in ('regular', 'postseason'):
+    shown = award_season(status)
+    check(f"no awards during the {status} stage", shown['awards'] is None and shown['summary'] == {'year': 2001, 'awards': None}, shown)
+shown = award_season('complete')
+check("awards once it's over, without rookies by default", shown['awards'] == shown['summary']['awards'] and [key for key, won in shown['awards'].items() if won] == ['mvp', 'cy_young', 'silver_sluggers', 'series_mvps'], shown)
+check("only the awards picked", [key for key, won in award_season('complete', awards=['rookie_of_year', 'mvp'])['awards'].items() if won] == ['mvp', 'rookie_of_year'])
+shown = award_season('complete', awards=[])
+check("a league can have none", shown['awards'] is None and shown['summary']['awards'] is None, shown)
+check("a season without results", LeagueSeasonAwards({'status': 'setup', 'rules': None, 'awards': None, 'summary': None}).visible_season()['summary'] is None)
 
 print(f"\n{len(failures)} failed: {failures}" if failures else "\nAll checks passed.")
 sys.exit(1 if failures else 0)

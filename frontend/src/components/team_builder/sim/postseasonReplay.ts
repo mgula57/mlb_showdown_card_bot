@@ -1,5 +1,5 @@
 import type { SeasonSimSummary, SimPostseasonGameLine, SimSeriesLine } from '../../../api/sim';
-import { ROUND_ORDER } from './roundLabel';
+import { ROUND_ORDER, roundLabel } from './roundLabel';
 
 /** One round to play back. */
 export type ReplayRound = {
@@ -79,4 +79,27 @@ export function seriesAfter(series: SimSeriesLine, game: number, isRoundOver: bo
         awayWins: winsFor(series.away_team, series.away_team_wins),
         winner: isRoundOver || (games.length > 0 && game >= games.length) ? series.winner : null,
     };
+}
+
+export type PostseasonOut = 'missed' | 'eliminated';
+
+/** Whether a team went without a seed. Never in a season that hasn't any. */
+export function missedPostseason(summary: SeasonSimSummary | null | undefined, teamKey: string): boolean {
+    const records = Object.values(summary?.standings.divisions ?? {}).flat();
+    const isSeeded = (name: string) => records.some(record => record.name === name && record.playoff_seeding != null);
+    return records.some(({ name }) => name === teamKey) && records.some(({ name }) => isSeeded(name)) && !isSeeded(teamKey);
+}
+
+/** How a team is doing as of a step in the replay, without giving away what's still to play. Null for the champion. */
+export function teamAtStep(summary: SeasonSimSummary, teamKey: string, round: string, step: ReplayStep): { out?: PostseasonOut; detail?: string } | null {
+    if (missedPostseason(summary, teamKey)) return { out: 'missed' };
+    const now = ROUND_ORDER.indexOf(round);
+    for (const series of summary.postseason) {
+        const when = ROUND_ORDER.indexOf(series.round);
+        if (when > now || (series.home_team !== teamKey && series.away_team !== teamKey)) continue;
+        const winner = when < now ? series.winner : seriesAfter(series, step.game, step.kind === 'result').winner;
+        if (winner && winner !== teamKey) return { out: 'eliminated', detail: `Lost the ${roundLabel(series.round, series.league)}` };
+        if (winner && series.round === 'WS') return null;
+    }
+    return { detail: 'Still in it' };
 }

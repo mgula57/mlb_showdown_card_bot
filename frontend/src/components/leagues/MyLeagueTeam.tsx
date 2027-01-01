@@ -1,11 +1,14 @@
 import { Link } from 'react-router-dom';
 import { FaUsers } from 'react-icons/fa6';
-import type { LeagueEntry, LeagueSeason, LeagueState, LeagueTeam } from '../../api/leagues';
+import { fetchLeagueAllTimeStandings, type LeagueAllTimeTeam, type LeagueEntry, type LeagueSeason, type LeagueState, type LeagueTeam } from '../../api/leagues';
+import { usePolling } from '../../hooks/usePolling';
 import { NEUTRAL_TEAM_COLOR } from '../../functions/colors';
 import { TeamLogo } from '../team_builder/TeamLogo';
 import CustomSelect from '../shared/CustomSelect';
 import { Heading } from '../shared/Heading';
 import { buttonClass } from '../shared/buttonStyles';
+import { AccoladeBanners, AccoladePlates } from './TeamAccolades';
+import { accoladesOf } from './accolades';
 import { teamStanding } from './season/seasonProgress';
 import { isDraftLeague, rosterPath } from './leagueUi';
 
@@ -14,17 +17,26 @@ type Props = {
     state: LeagueState;
     /** The season as far as it can be shown without spoiling a replay (`useRevealedSeason`). */
     shown: LeagueSeason | null;
+    token: string;
     onPick: (slotId: string) => void;
 };
 
 type Identity = Pick<LeagueTeam | LeagueEntry, 'name' | 'abbreviation' | 'primary_color' | 'logo_url'>;
 
 /** The viewer's team as the headline of a league's page: how it's doing, or what it still needs before the
- *  first season. Someone with several picks which one they're looking at. Nothing for someone looking in. */
-export function MyLeagueTeam({ state, shown, onPick }: Props) {
+ *  first season, and what they've won with it. Someone with several picks which one they're looking at. Nothing for someone looking in. */
+export function MyLeagueTeam({ state, shown, token, onPick }: Props) {
     const { league, season, teams, entries, slots, my_slot_ids: mySlotIds } = state;
     const [slotId, ...otherSlotIds] = mySlotIds;
+    // The last season whose result can be shown
+    const lastFinished = season ? season.season_number - (shown?.status === 'complete' ? 0 : 1) : 0;
+    const hasHistory = !!slotId && lastFinished > 0;
+    // A nice-to-have: without it, the header just has no accolades
+    const { data: standings } = usePolling<LeagueAllTimeTeam[]>(
+        () => (hasHistory ? fetchLeagueAllTimeStandings(token, league.league_id) : Promise.resolve([])), null, [league.league_id, hasHistory, lastFinished],
+    );
     if (!slotId) return null;
+    const accolades = standings && accoladesOf(standings, slotId, slots.find(slot => slot.slot_id === slotId)?.user_id ?? null, lastFinished);
 
     const isDraft = isDraftLeague(league.settings);
     const identityOf = (id: string): Identity | undefined => teams.find(team => team.slot_id === id) ?? entries.find(entry => entry.slot_id === id);
@@ -39,13 +51,16 @@ export function MyLeagueTeam({ state, shown, onPick }: Props) {
 
     const name = <Heading level="page" as="h2" fit>{identity?.name ?? 'Your team'}</Heading>;
     return (
-        <section aria-label="Your team" className="flex items-center gap-3 sm:gap-4 min-w-0">
+        <section aria-label="Your team" className="@container flex items-center gap-3 sm:gap-4 min-w-0">
             <TeamLogo logoUrl={identity?.logo_url ?? null} abbreviation={identity?.abbreviation ?? '?'} primaryColor={identity?.primary_color ?? NEUTRAL_TEAM_COLOR} size="lg" />
             <div className="flex-1 flex flex-col items-start gap-1.5 min-w-0">
                 <div className="w-full min-w-0">
                     {to ? <Link to={to} className="block hover:underline">{name}</Link> : name}
                 </div>
-                <div className="text-[13px] tabular-nums text-(--text-secondary)">{detail}</div>
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                    <span className="mr-1 text-[13px] tabular-nums text-(--text-secondary)">{detail}</span>
+                    {accolades && <AccoladePlates accolades={accolades} leagueId={league.league_id} bannerCountClass="@lg:hidden" />}
+                </div>
                 {(needsTeam || otherSlotIds.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2">
                         {needsTeam && (
@@ -73,6 +88,7 @@ export function MyLeagueTeam({ state, shown, onPick }: Props) {
                     </div>
                 )}
             </div>
+            {accolades && <AccoladeBanners accolades={accolades} color={identity?.primary_color ?? null} className="hidden @lg:flex self-start" />}
         </section>
     );
 }

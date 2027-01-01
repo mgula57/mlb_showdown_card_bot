@@ -5,7 +5,7 @@
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
  *   /leagues/:id[/members|season|rosters|report|history|commissioner]
  *   /leagues/:id/rosters/:slot       one team's roster, editable when it's mine
- *   /leagues/:id/report/:n/:slot     one team's report for a season
+ *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: overview, runs, cards or usage
  *   /leagues/:id/history/:view       all-time standings, leaders or records
  *   /leagues/:id/players/:card       one card's seasons in the league
  *   /leagues/:id/teams/:team         one team's roster, read-only
@@ -34,7 +34,7 @@ import { NewLeagueModal } from './NewLeagueModal';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
-const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'rosters', 'report', 'history', 'commissioner'];
+const LEAGUE_TABS: LeagueTab[] = ['members', 'rules', 'season', 'rosters', 'report', 'history', 'commissioner'];
 const px = 'px-4 sm:px-8';
 const GRID = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
 const TOUCH_TARGET = 'max-sm:min-h-11';
@@ -46,7 +46,7 @@ type Route =
     | { kind: 'board'; leagueId: string };
 
 function parseRoute(pathname: string): Route {
-    const [, root, first, second, third, fourth] = pathname.split('/');
+    const [, root, first, second, third, fourth, fifth] = pathname.split('/');
     if (root !== 'leagues' || !first) return { kind: 'list', joinCode: null };
     if (first === 'join') return { kind: 'list', joinCode: second ?? null };
     if (second === 'board') return { kind: 'board', leagueId: first };
@@ -55,7 +55,7 @@ function parseRoute(pathname: string): Route {
     if (second === 'seasons' && third && /^\d+$/.test(third)) return { ...league, pastSeasonNumber: Number(third) };
     if (second === 'players' && third) return { ...league, cardId: decodeURIComponent(third) };
     const tab = LEAGUE_TABS.includes(second as LeagueTab) ? second as LeagueTab : null;
-    return { ...league, tab, tabPath: [third, fourth].filter(Boolean), isDraftOpen: second === 'draft' };
+    return { ...league, tab, tabPath: [third, fourth, fifth].filter(Boolean), isDraftOpen: second === 'draft' };
 }
 
 export default function Leagues() {

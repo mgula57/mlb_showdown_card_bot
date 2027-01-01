@@ -779,6 +779,7 @@ def play_through_api(game_id: str, players: dict[str, str]) -> tuple[dict, int]:
 def test_api() -> None:
     print("\nAPI")
     live_api.PostgresDB = sim_api.PostgresDB = StubLiveDB
+    tf.release_features()
     live_api.optional_user_id = lambda: viewer["user"]
     broadcasts = []
     live_api._broadcast_seq = lambda game_id, seq: broadcasts.append(seq)

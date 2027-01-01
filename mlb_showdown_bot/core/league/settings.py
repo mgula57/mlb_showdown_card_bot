@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -27,6 +27,9 @@ ScheduleSource = Literal['round_robin', 'mlb']
 # WHICH TEAMS' CARDS A SLOT MAY USE: ANY, ITS MLB CLUB'S FRANCHISE, OR THE FRANCHISES THE COMMISSIONER GIVES IT
 CardTeamLimit = Literal['none', 'club', 'custom']
 MLB_CLUB_COUNT = 30
+LeagueAward = Literal['mvp', 'cy_young', 'rookie_of_year', 'silver_sluggers', 'gold_gloves', 'series_mvps']
+# NO ROOKIE OF THE YEAR: A LEAGUE'S CARDS COME FROM ANY POINT IN A CAREER, SO NOBODY IS REALLY A ROOKIE
+DEFAULT_AWARDS: tuple[LeagueAward, ...] = ('mvp', 'cy_young', 'silver_sluggers', 'gold_gloves', 'series_mvps')
 
 
 class LeaguePlayerFilters(BaseModel):
@@ -88,6 +91,8 @@ class LeagueSettings(BaseModel):
     divisions: list[str] = Field(default_factory=list, max_length=8)
     # BROUGHT TEAMS ONLY
     card_team_limit: CardTeamLimit = 'none'
+    # THE AWARDS GIVEN OUT ONCE A SEASON IS OVER. EMPTY = NONE
+    awards: list[LeagueAward] = Field(default_factory=lambda: list(DEFAULT_AWARDS))
 
     @property
     def is_mlb_schedule(self) -> bool:
@@ -107,6 +112,11 @@ class LeagueSettings(BaseModel):
     @property
     def is_draft(self) -> bool:
         return self.roster_mode == 'draft'
+
+    @model_validator(mode='after')
+    def _awards_in_order(self) -> 'LeagueSettings':
+        self.awards = [award for award in get_args(LeagueAward) if award in self.awards]
+        return self
 
     @model_validator(mode='after')
     def _brought_teams_need_a_set(self) -> 'LeagueSettings':

@@ -1,5 +1,5 @@
 import type { LeagueSlot, LeagueState } from '../../api/leagues';
-import { isDraftLeague, isMlbScheduleLeague } from './leagueUi';
+import { isBetweenSeasons as isLeagueBetweenSeasons, isDraftLeague, isMlbScheduleLeague } from './leagueUi';
 
 /** Whether the commissioner can start the first draft, or a season of brought teams, and what it's waiting on. */
 export type LeagueStart = {
@@ -18,7 +18,7 @@ export function leagueStart({ league, slots, entries, season }: LeagueState): Le
     const isOpen = league.status === 'open';
     const isDraft = isDraftLeague(settings);
     const isMlbSchedule = isMlbScheduleLeague(settings);
-    const isBetweenSeasons = !season || season.status === 'complete';
+    const isBetweenSeasons = isLeagueBetweenSeasons({ season });
     const isEnteringTeams = !isDraft && isBetweenSeasons;
     const openSeats = settings.team_count - slots.length;
     const cpuFill = !!settings.cpu_fill;

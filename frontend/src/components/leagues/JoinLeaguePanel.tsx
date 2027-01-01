@@ -10,6 +10,7 @@ import { LeagueRules } from './LeagueRules';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { SeatAvatar } from './SeatAvatar';
+import { SetBadge } from '../shared/SetBadge';
 import { buttonClass } from '../shared/buttonStyles';
 
 const JOIN_CODE_LENGTH = 6;
@@ -134,8 +135,9 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
                 <LeagueMark league={preview} />
                 <div className="flex-1 min-w-0">
                     <Heading level="section" as="h3" fit>{preview.name}</Heading>
-                    <p className="text-[12px] text-(--text-secondary)">
-                        {preview.commissioner_name ? `Run by ${preview.commissioner_name} · ` : ''}Set {preview.showdown_set}
+                    <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-(--text-secondary)">
+                        <SetBadge set={preview.showdown_set} size="sm" />
+                        {preview.commissioner_name && `Run by ${preview.commissioner_name}`}
                     </p>
                 </div>
             </div>

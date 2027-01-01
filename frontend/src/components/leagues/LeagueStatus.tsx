@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LeagueSeason, LeagueState } from '../../api/leagues';
 import { currentRound, postseasonProgress } from '../team_builder/sim/postseasonProgress';
+import { PostseasonOutPlate } from '../team_builder/sim/PostseasonOutPlate';
 import { Heading } from '../shared/Heading';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { PostseasonRounds } from './season/PostseasonRounds';
@@ -18,12 +19,19 @@ export function LeagueStatus({ state, shown }: { state: LeagueState; shown: Leag
     );
 }
 
-/** Where the viewer's team stands: "MON 2nd in NL EAST · 3 GB", or how its postseason is going. */
+/** Where the viewer's team stands: "MON 2nd in NL EAST · 3 GB", or how its postseason is going. Once its season is
+ *  over short of a title, a plate says so. */
 function MyTeamPlace({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {
     const team = state.teams.find(({ slot_id }) => slot_id === state.my_slot_ids[0]);
     const place = team && teamPlace(shown, team);
     if (!place) return null;
-    return <div className="text-[12px] tabular-nums text-(--text-secondary)"><span className="font-bold text-(--text-primary)">{team.abbreviation}</span> {place}</div>;
+    return (
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] tabular-nums text-(--text-secondary)">
+            <span className="font-bold text-(--text-primary)">{team.abbreviation}</span>
+            {place.out && <PostseasonOutPlate out={place.out} />}
+            <span>{place.detail}</span>
+        </div>
+    );
 }
 
 function SeasonStatus({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {

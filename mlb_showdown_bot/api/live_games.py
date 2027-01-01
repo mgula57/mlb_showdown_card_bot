@@ -29,6 +29,7 @@ from ..core.card.showdown_player_card import ShowdownPlayerCard
 from ..core.card.team_builder.synthetic_teams import SyntheticTeamError, SyntheticTeams
 from ..core.card.team_builder.team import Team as BuilderTeam
 from ..core.database.postgres_db import PostgresDB
+from ..core.feature_flags import Feature
 from ..core.notifications import Notifier
 from ..core.simulation.live_game import LiveAction, LiveActionKind, LiveMatch, LiveMatchError, LiveMatchSettings, LiveMatchState, LiveSide
 from ..core.simulation.live_card_images import LiveCardImages
@@ -37,11 +38,13 @@ from ..core.simulation.matchup import MatchupClub, MatchupError, load_club_cards
 from ..core.simulation.models import GameStuckError
 from ..core.simulation.rules import GameRules
 from ..core.simulation.team import SimTeam
+from .feature_flags import guard_blueprint
 from .image_libraries import UserImageLibraries
 from .sim import _faceoff_team_row, _is_uuid, _parse_manager_preference, _RequestError, _roster_error
 from .user_settings import optional_user_id, require_auth
 
 live_games_bp = Blueprint('live_games', __name__)
+guard_blueprint(live_games_bp, Feature.LIVE_GAMES)
 
 # THE IDLE TIMER CHOICES OFFERED WHEN A GAME IS CREATED. NONE (THE DEFAULT) IS "TAKE YOUR TIME".
 _IDLE_AUTOPILOT_CHOICES = (None, 2, 5, 15, 60)

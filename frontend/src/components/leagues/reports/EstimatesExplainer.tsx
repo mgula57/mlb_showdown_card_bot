@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
-import { FaChevronDown } from 'react-icons/fa6';
+import { useState, type ReactNode } from 'react';
+import { FaCircleQuestion } from 'react-icons/fa6';
 import type { LeagueTeamReport, ReportCard } from '../../../api/leagues';
-import { Heading } from '../../shared/Heading';
+import { Modal } from '../../shared/Modal';
+import { buttonClass } from '../../shared/buttonStyles';
 import { playerCardName, signedRuns } from './reportLabels';
 
 /** Playing time that runs are scaled to before they're priced. Matches `LeagueCardRuns.FULL_SEASON_PA`. */
@@ -11,50 +12,45 @@ type PointsPerRun = LeagueTeamReport['points_per_run'];
 
 const KIND_LABEL: Record<keyof PointsPerRun, string> = { hitter: 'hitters', SP: 'starters', RP: 'relievers' };
 
-/** How the report's run and point estimates are worked out, folded away until someone wants it. */
+/** How the report's run and point estimates are worked out: a small button that opens it. */
 export function EstimatesExplainer({ report: { cards, defense, points_per_run: pointsPerRun } }: { report: LeagueTeamReport }) {
     const [isOpen, setIsOpen] = useState(false);
-    const contentId = useId();
     const rates = (Object.keys(KIND_LABEL) as (keyof PointsPerRun)[]).filter(kind => pointsPerRun[kind] !== undefined);
     const example = exampleCard(cards, pointsPerRun);
 
     return (
-        <section className="rounded-card border border-(--divider) bg-(--background-secondary)">
-            <button
-                type="button"
-                onClick={() => setIsOpen(open => !open)}
-                aria-expanded={isOpen}
-                aria-controls={contentId}
-                className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left cursor-pointer"
-            >
-                <Heading level="panel" as="h3">How are runs and points estimated?</Heading>
-                <FaChevronDown aria-hidden className={`shrink-0 text-[11px] text-(--text-tertiary) transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <>
+            <button type="button" onClick={() => setIsOpen(true)} aria-haspopup="dialog" className={buttonClass('ghost', 'sm')}>
+                <FaCircleQuestion aria-hidden />
+                How estimates work
             </button>
             {isOpen && (
-                <dl id={contentId} className="flex flex-col gap-3 border-t border-(--divider) px-3 py-3">
-                    <Term name="Runs">
-                        How many runs better or worse than average the card was. Zero is an average card in the same role in this league.
-                        Hitters get credit for each hit, walk and steal{defense && ', plus their defense'}. Pitchers are measured by
-                        earned runs over the innings they threw{defense && ', leaving out what the defense behind them saved or cost'}.
-                    </Term>
-                    <Term name="Card">
-                        The runs its chart should have been worth against the teams in this league, with average dice.
-                        A hitter's steals{defense && ' and defense'} count here too.
-                    </Term>
-                    <Term name="Luck">
-                        Runs minus Card: how the dice fell. For pitchers it also covers when the hits came, since scattered hits score fewer runs than bunched ones.
-                    </Term>
-                    {rates.length > 0 && (
-                        <Term name="Sim PTS">
-                            What the card cost, plus or minus its luck. Luck is scaled to {FULL_SEASON_PA} plate appearances, then priced at what cards in this
-                            league cost for each extra run: {rates.map(kind => `${pointsPerRun[kind]} PTS for ${KIND_LABEL[kind]}`).join(', ')}.
-                            A card that did better than its chart lands above its cost, even if it was still below average. The lowest is 10.
-                            {example && <span className="mt-1.5 block">{exampleText(example)}</span>}
+                <Modal title="How are runs and points estimated?" size="md" onClose={() => setIsOpen(false)}>
+                    <dl className="flex flex-col gap-4 p-4">
+                        <Term name="Runs">
+                            How many runs better or worse than average the card was. Zero is an average card in the same role in this league.
+                            Hitters get credit for each hit, walk and steal{defense && ', plus their defense'}. Pitchers are measured by
+                            earned runs over the innings they threw{defense && ', leaving out what the defense behind them saved or cost'}.
                         </Term>
-                    )}
-                </dl>
+                        <Term name="Card">
+                            The runs its chart should have been worth against the teams in this league, with average dice.
+                            A hitter's steals{defense && ' and defense'} count here too.
+                        </Term>
+                        <Term name="Luck">
+                            Runs minus Card: how the dice fell. For pitchers it also covers when the hits came, since scattered hits score fewer runs than bunched ones.
+                        </Term>
+                        {rates.length > 0 && (
+                            <Term name="Sim PTS">
+                                What the card cost, plus or minus its luck. Luck is scaled to {FULL_SEASON_PA} plate appearances, then priced at what cards in this
+                                league cost for each extra run: {rates.map(kind => `${pointsPerRun[kind]} PTS for ${KIND_LABEL[kind]}`).join(', ')}.
+                                A card that did better than its chart lands above its cost, even if it was still below average. The lowest is 10.
+                                {example && <span className="mt-1.5 block">{exampleText(example)}</span>}
+                            </Term>
+                        )}
+                    </dl>
+                </Modal>
             )}
-        </section>
+        </>
     );
 }
 
