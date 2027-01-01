@@ -1,5 +1,6 @@
 import { FaChevronRight, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../shared/TeamChip';
+import { ManagerName } from '../shared/ManagerName';
 import { fetchLeagueHistory, fetchLeagueHistoryTotals, type LeagueHistoryEntry, type LeagueHistoryTotals } from '../../api/leagues';
 import { usePolling } from '../../hooks/usePolling';
 import { SEASON_STATUS_LABEL } from './leagueUi';
@@ -106,7 +107,7 @@ function SeasonList({ leagueId, token, onOpenSeason }: Pick<Props, 'leagueId' | 
                                         <span className="text-[13px] font-bold text-(--text-primary) truncate">{season.champion_name}</span>
                                     </div>
                                     <div className="text-[11px] text-(--text-tertiary) truncate">
-                                        {[season.champion_manager_name, mvp && `MVP ${mvp}`, cyYoung && `Cy Young ${cyYoung}`].filter(Boolean).join(' · ')}
+                                        <ManagerName manager={season.champion_manager} />{mvp && ` · MVP ${mvp}`}{cyYoung && ` · Cy Young ${cyYoung}`}
                                     </div>
                                 </>
                             ) : (

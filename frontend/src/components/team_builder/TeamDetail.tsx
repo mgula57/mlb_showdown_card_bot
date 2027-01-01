@@ -521,6 +521,13 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     }
     const handleBack = () => saveThenLeave(() => onBack?.());
 
+    // Inside another screen, a tab switch unmounts this without going through `saveThenLeave`
+    const flushOnUnmountRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        flushOnUnmountRef.current = embedded ? () => { flushPendingSave().catch(() => {}); } : null;
+    });
+    useEffect(() => () => flushOnUnmountRef.current?.(), []);
+
 
     // Set restrictions are per card source, so the draft panel's filters follow the active tab.
     const { allowed_sets, allowed_sets_by_source, player_filters } = draft;
@@ -810,7 +817,9 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         setDropCandidate(null);
     }
 
-    const isDrafting = isTeamDrafting(draft);
+    // A league decides its teams' cards: their owners only arrange them
+    const isRosterLocked = team.source === 'league';
+    const isDrafting = !isRosterLocked && isTeamDrafting(draft);
     // Blocks a second pick from firing while the last one is still local-only or mid-save —
     // the roster the search excludes/filters against (`draftedCardIds`, budget/position needs)
     // is only trustworthy once the in-flight save round-trips, so rapid-fire picks could
@@ -822,6 +831,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const rosterFull = draft.roster.length >= draft.roster_size;
     const teamMode: 'drafting' | 'editing' | 'complete' = readOnly ? 'complete' : isDrafting ? 'drafting' : editMode ? 'editing' : 'complete';
     const showEditControls = !readOnly && teamMode !== 'complete';
+    const canChangeCards = showEditControls && !isRosterLocked;
     // Real MLB/WBC rosters are synthesized read-only from the card archive — there's no draft history or editable settings to show
     const isMlbTeam = team.source === 'mlb';
     // A season needs a complete roster and a signed-in owner (the sim endpoint is authenticated).
@@ -1301,7 +1311,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     /** Start filling a specific slot by searching for it — leaves guided mode, since the drafter
      *  just asked for something other than the current round's need. */
     function openSlot(slot: PendingSlot) {
-        if (!showEditControls) return;
+        if (!canChangeCards) return;
         setDraftMode('search');
         setPendingSlot(slot);
     }
@@ -1315,7 +1325,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             onBullpenClick={current => openSlot({ kind: 'bullpen', current })}
             onRoleClick={(role, current) => openSlot({ kind: 'rotation', role, current })}
             // Guided Draft chooses each round's slot, so slots can't be picked to search for.
-            readOnly={!showEditControls || guidedActive}
+            readOnly={!canChangeCards || guidedActive}
             activePosition={activeFieldPosition}
             activeRole={activeRole}
             rosterData={rosterData}
@@ -1337,7 +1347,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
             onBenchClick={current => openSlot({ kind: 'bench', current })}
             onReorder={showEditControls ? updates => update(updates) : undefined}
             readOnly={!showEditControls}
-            slotPickingDisabled={guidedActive}
+            slotPickingDisabled={guidedActive || isRosterLocked}
             activePosition={activeFieldPosition}
             activeRole={activeRole}
             hoveredCardId={hoveredCardId}
@@ -1390,7 +1400,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                                 : <span className="text-[11px] text-(--text-tertiary)">{slot.card_id}</span>
                             }
                         </div>
-                        {showEditControls && (
+                        {canChangeCards && (
                             <button
                                 type="button"
                                 onClick={() => setDropCandidate(slot)}
@@ -1933,13 +1943,15 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                                         <FaShuffle className={reshuffling ? 'animate-spin' : ''} />
                                     </ModeBannerButton>
                                 )}
-                                <ModeBannerButton
-                                    onClick={() => setShowAutofill(true)}
-                                    title="Autofill"
-                                    tokens={bannerInk}
-                                >
-                                    <FaWandMagicSparkles className="text-[9px]" /> <span className="hidden sm:inline">Autofill</span>
-                                </ModeBannerButton>
+                                {canChangeCards && (
+                                    <ModeBannerButton
+                                        onClick={() => setShowAutofill(true)}
+                                        title="Autofill"
+                                        tokens={bannerInk}
+                                    >
+                                        <FaWandMagicSparkles className="text-[9px]" /> <span className="hidden sm:inline">Autofill</span>
+                                    </ModeBannerButton>
+                                )}
                             </>
                         )}
                         {teamMode === 'editing' && (
@@ -1986,8 +1998,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             </button>
                         </div>
                     </div>
-                ) : isSplit && teamMode === 'complete' ? (
-                    /* Filled + large screen: FieldView fixed on left, Depth/Draft/Settings tabs on right */
+                ) : isSplit && !canChangeCards ? (
+                    /* No cards to search for + large screen: FieldView fixed on left, Depth/Draft/Settings tabs on right */
                     <>
                         <div className="flex flex-col shrink-0 overflow-y-auto scrollbar-hide w-96 lg:w-124 xl:w-148 2xl:w-164 3xl:w-184 border-r border-(--divider)" onClick={() => setPendingSlot(null)}>
                             {fieldViewContent}
@@ -2089,7 +2101,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             )}
                         </Tabs.Root>
 
-                        {showEditControls && isSplit && (
+                        {canChangeCards && isSplit && (
                             <div className="hidden md:flex flex-col flex-1 min-w-0 min-h-0 border-l border-(--divider)">
                                 {draftPanel}
                             </div>
@@ -2098,7 +2110,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                 )}
             </div>
 
-            {showEditControls && !isSplit && setupStep === 'draft' && (
+            {canChangeCards && !isSplit && setupStep === 'draft' && (
                 <>
                     {/* Search FAB — hidden while the slideover is open, since the slideover's
                         own dismiss button occupies the same corner. The overlay shadow keeps it

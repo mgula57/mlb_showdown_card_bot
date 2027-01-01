@@ -1,6 +1,6 @@
 import type { TeamIdentity } from '../../domain/team';
 import { showdownSets } from '../../functions/showdownSets';
-import type { LeagueCardTeamLimit, LeagueLook, LeaguePoolSource, LeagueSeasonStatus, LeagueSettings, LeagueSlot, LeagueTeam, LeagueTeamOverlap, MlbClub } from '../../api/leagues';
+import type { LeagueCardTeamLimit, LeagueLook, LeaguePoolSource, LeagueSeason, LeagueSeasonStatus, LeagueSettings, LeagueSlot, LeagueState, LeagueTeam, LeagueTeamOverlap, MlbClub } from '../../api/leagues';
 
 /** The container of a page about one league. Detail pages run the full width of the content area. */
 export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 py-4 px-4 sm:px-8 w-full';
@@ -46,8 +46,12 @@ export function leagueTeamIdentity(team: Pick<LeagueTeam, 'team_id' | 'abbreviat
 /** Whether the CPU picks for a team: it has no manager, or its manager handed it over. Mirrors `LeagueDraft.is_cpu_seat`. */
 export const isCpuSeat = (team: Pick<LeagueTeam, 'user_id' | 'is_cpu_controlled'>): boolean => !team.user_id || team.is_cpu_controlled;
 
-/** Who runs a team. A CPU team's own name already is its club's, so it just reads "CPU". */
-export const managerLabel = (team: Pick<LeagueTeam, 'user_id' | 'display_name'>): string => (team.user_id ? team.display_name : 'CPU');
+/** Each team's manager by schedule key, which is its abbreviation, for the shared sim result views. */
+export const managersByTeam = (teams: Pick<LeagueTeam, 'abbreviation' | 'manager'>[]): Record<string, string> =>
+    Object.fromEntries(teams.map(team => [team.abbreviation, team.manager]));
+
+/** The gold panel a season's champion (`SeasonChampion`) sits on. Padding is the caller's. */
+export const CHAMPION_PANEL_CLASS = 'rounded-card border border-(--gold)/40 bg-(--gold)/10';
 
 export const SEASON_STATUS_LABEL: Record<LeagueSeasonStatus, string> = {
     drafting: 'Drafting',
@@ -56,6 +60,13 @@ export const SEASON_STATUS_LABEL: Record<LeagueSeasonStatus, string> = {
     postseason: 'Postseason',
     complete: 'Complete',
 };
+
+/** Whether managers can change their lineups right now. Mirrors `LeagueTeamGuard.update_error`. */
+export const canEditLeagueTeams = (season: Pick<LeagueSeason, 'status' | 'job_status'>): boolean =>
+    ['setup', 'regular', 'postseason'].includes(season.status) && season.job_status !== 'running';
+
+/** A team in the league page's Rosters tab. */
+export const rosterPath = (leagueId: string, slotId: string): string => `/leagues/${leagueId}/rosters/${slotId}`;
 
 export function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
@@ -77,4 +88,10 @@ export function seatsByDivision(clubs: MlbClub[], slots: LeagueSlot[]): { divisi
     }
     const codes = new Set(clubs.map(club => club.abbreviation));
     return { divisions: [...divisions.values()], withoutClub: slots.filter(slot => !slot.mlb_club || !codes.has(slot.mlb_club)) };
+}
+
+/** The team that won the league's current season, once that can be shown. */
+export function leagueChampion(state: LeagueState, shown: LeagueSeason | null): LeagueTeam | undefined {
+    if (state.season?.job_status === 'running' || shown?.status !== 'complete') return undefined;
+    return state.teams.find(team => team.team_id === shown.champion_team_id);
 }

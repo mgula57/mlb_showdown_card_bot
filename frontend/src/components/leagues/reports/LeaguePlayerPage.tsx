@@ -14,6 +14,7 @@ import { InlineError } from '../../shared/InlineError';
 import { Plate } from '../../shared/Plate';
 import { StatTile } from '../../shared/StatTile';
 import { TeamChip } from '../../shared/TeamChip';
+import { ManagerName } from '../../shared/ManagerName';
 import { COLUMN_LABELS, formatStat } from '../../team_builder/sim/simStatColumns';
 import { leagueTeamIdentity } from '../leagueUi';
 import { LeagueCardImage } from './LeagueCardImage';
@@ -104,7 +105,9 @@ function SeasonLines({ stage, playerType, seasons, total }: { stage: Stage; play
     }), [seasons, stage]);
     const columns = useMemo<ColumnDef<StatRow, unknown>[]>(() => [
         { id: 'season', accessorFn: row => row.season.season_number, header: 'Season', meta: { className: 'tabular-nums whitespace-nowrap' }, cell: ({ row }) => row.original.season.season_number },
-        { id: 'team', accessorFn: row => row.season.team.abbreviation, header: 'Team', cell: ({ row }) => <span title={row.original.season.manager}><TeamChip size="sm" team={leagueTeamIdentity(row.original.season.team)} /></span> },
+        { id: 'team', accessorFn: row => row.season.team.abbreviation, header: 'Team', meta: { className: 'whitespace-nowrap' }, cell: ({ row: { original: { season } } }) => (
+            <span className="flex items-center gap-1.5"><TeamChip size="sm" team={leagueTeamIdentity(season.team)} /><ManagerName manager={season.manager} className="max-w-32" /></span>
+        ) },
         ...statColumns(TABLE_STATS[playerType].filter(key => stage === 'regular' || !LEAGUE_RELATIVE_STATS.includes(key))),
     ], [playerType, stage]);
     if (rows.length === 0) return null;

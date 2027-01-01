@@ -72,7 +72,7 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_request_declined': return '/leagues';
             case 'league_team_assigned':
             case 'league_cpu_takeover':
-            case 'league_request': return `/leagues/${id}/members`;
+            case 'league_request': return `/leagues/${id}/commissioner`;
             default: return `/leagues/${id}`;
         }
         case 'live_game': return `/teams/live/${id}`;

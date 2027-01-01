@@ -11,9 +11,10 @@ import { InlineError } from '../../shared/InlineError';
 import { Plate } from '../../shared/Plate';
 import { StatTile } from '../../shared/StatTile';
 import { TeamChip } from '../../shared/TeamChip';
+import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { ViewTeamButton } from '../LeagueTeamLink';
-import { leagueTeamIdentity, managerLabel } from '../leagueUi';
+import { leagueTeamIdentity } from '../leagueUi';
 import { FINISH_LABEL, VERDICT, runsColor, signedPoints, signedRuns, winLoss } from './reportLabels';
 import { playerColumn } from './playerColumn';
 import { ReportSkeleton } from './ReportSkeleton';
@@ -87,7 +88,7 @@ function Report({ leagueId, report, onOpenPlayer }: { leagueId: string; report: 
                     <TeamChip team={leagueTeamIdentity(team)} />
                     <Heading level="section" as="h2">{team.name}</Heading>
                     {team.finish && <Plate size="sm" variant={team.finish === 'CHAMPION' ? 'navy' : 'outline'}>{FINISH_LABEL[team.finish]}</Plate>}
-                    <span className="text-[12px] text-(--text-tertiary)">{managerLabel(team)}</span>
+                    <ManagerName manager={team.manager} />
                     <div className="ml-auto"><ViewTeamButton leagueId={leagueId} team={team} /></div>
                 </div>
                 <p className="text-[13px] text-(--text-secondary)">{recordSummary(report)}</p>

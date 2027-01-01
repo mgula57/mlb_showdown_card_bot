@@ -8,6 +8,8 @@ import { DiffBadge } from './DiffIndicator';
 import { COLUMN_LABELS, computeDiff, formatStat, simVsReal, SIM_STATS_TOOLTIP } from './simStatColumns';
 import { StatBadgeTrend } from '../../cards/CardItemCompact';
 import { useCardLinks } from './useCardLinks';
+import type { SimManagers } from './simStandings';
+import { ManagerName } from '../../shared/ManagerName';
 
 // Columns ending in "_diff" (currently just SimOutliers' `ops_diff`) render as a colored up/down
 // arrow via DiffBadge instead of a plain signed number - see `computeDiff`.
@@ -23,13 +25,14 @@ function diffLowerIsBetter(row: SimStatLine, key: string): boolean {
     return key === 'ops_diff' && row.player_type === 'Pitcher';
 }
 
-type SortKey = 'name' | 'team' | 'position' | string;
+type SortKey = 'name' | 'team' | 'manager' | 'position' | string;
 type SortState = { key: SortKey; dir: 'asc' | 'desc' } | null;
 
-function sortValue(row: SimStatLine, key: SortKey): string | number {
+function sortValue(row: SimStatLine, key: SortKey, managers?: SimManagers): string | number {
     switch (key) {
         case 'name': return row.name;
         case 'team': return row.team ?? '';
+        case 'manager': return managers?.[row.team ?? ''] ?? '';
         case 'position': return row.position ?? '';
         default: return row.stats[key] ?? -Infinity;
     }
@@ -70,6 +73,8 @@ type Props = {
     /** Adds a green/red arrow beside each name: sim OPS (hitters) / ERA (pitchers) against the
      *  card's real-life season. Needs `cardsEnabled`, since the real stat comes off the card. */
     showRealTrend?: boolean;
+    /** Adds a Manager column with whoever runs each row's team. For tables that mix teams. */
+    managers?: SimManagers;
 };
 
 /**
@@ -77,7 +82,7 @@ type Props = {
  * additionally links each row to its real Showdown Bot card via the same (card_id, card_source)
  * pair `useCardMap` already fetches roster cards with in `TeamDetail.tsx` — no re-derivation.
  */
-export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false, identities, showRealTrend = false }: Props) {
+export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false, identities, showRealTrend = false, managers }: Props) {
     const [sort, setSort] = useState<SortState>(null);
     const showPosition = rows.some(row => row.position != null);
 
@@ -87,19 +92,19 @@ export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false,
         if (!sort) return rows;
         const dirMul = sort.dir === 'asc' ? 1 : -1;
         return [...rows].sort((a, b) => {
-            const av = sortValue(a, sort.key);
-            const bv = sortValue(b, sort.key);
+            const av = sortValue(a, sort.key, managers);
+            const bv = sortValue(b, sort.key, managers);
             if (typeof av === 'string' || typeof bv === 'string') {
                 return dirMul * String(av).localeCompare(String(bv));
             }
             return dirMul * (av - bv);
         });
-    }, [rows, sort]);
+    }, [rows, sort, managers]);
 
     const toggleSort = (key: SortKey) => {
         setSort(prev => {
             if (prev?.key === key) return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
-            return { key, dir: (key === 'name' || key === 'team' || key === 'position') ? 'asc' : 'desc' };
+            return { key, dir: ['name', 'team', 'manager', 'position'].includes(key) ? 'asc' : 'desc' };
         });
     };
 
@@ -114,6 +119,9 @@ export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false,
                     <tr className="text-(--text-tertiary) border-b border-(--divider)">
                         <SortHeader label="Player" align="left" sticky active={sort?.key === 'name'} dir={sort?.dir} onClick={() => toggleSort('name')} />
                         <SortHeader label="Team" align="left" active={sort?.key === 'team'} dir={sort?.dir} onClick={() => toggleSort('team')} />
+                        {managers && (
+                            <SortHeader label="Manager" align="left" active={sort?.key === 'manager'} dir={sort?.dir} onClick={() => toggleSort('manager')} />
+                        )}
                         {showPosition && (
                             <SortHeader label="Pos" align="left" active={sort?.key === 'position'} dir={sort?.dir} onClick={() => toggleSort('position')} />
                         )}
@@ -153,6 +161,9 @@ export function SimStatsTable({ rows, columns, emptyLabel, cardsEnabled = false,
                                     )}
                                 </td>
                                 <td className="text-left py-1.5 px-2 text-(--text-tertiary)">{row.team ?? '—'}</td>
+                                {managers && (
+                                    <td className="text-left py-1.5 px-2"><ManagerName manager={managers[row.team ?? '']} /></td>
+                                )}
                                 {showPosition && (
                                     <td className="text-left py-1.5 px-2 text-(--text-tertiary)">{row.position ?? '—'}</td>
                                 )}

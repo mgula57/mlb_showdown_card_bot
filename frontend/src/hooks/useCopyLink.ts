@@ -13,7 +13,7 @@ export function useCopyLink(url: string) {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch {
-            setError(`Couldn't copy. The link is ${url}`);
+            setError(`Couldn't copy it for you: ${url}`);
         }
     }
 

@@ -14,6 +14,7 @@ import { SimDiceRoll } from '../../team_builder/sim/SimDiceRoll';
 import { SimWinPctChart } from '../../team_builder/sim/SimWinPctChart';
 import { roundLabel } from '../../team_builder/sim/roundLabel';
 import { leagueTeamIdentity } from '../leagueUi';
+import { teamStanding } from './seasonProgress';
 
 /** About how long the regular-season games take to play back, however many there are. */
 const REGULAR_REPLAY_MS = 7000;
@@ -26,6 +27,8 @@ const RECENT_GAMES = 10;
 type Props = {
     /** One per team I manage. */
     recaps: LeagueRecap[];
+    /** Right after simming them, rather than on coming back to the league. */
+    isJustSimmed?: boolean;
     /** For where each team stands now. */
     summary: SeasonSimSummary | null;
     /** The last replay has played out. */
@@ -34,7 +37,7 @@ type Props = {
 };
 
 /** What my teams did in the games just simmed, played back game by game. Several teams play one after another. */
-export function LeagueRecapModal({ recaps, summary, onFinished, onClose }: Props) {
+export function LeagueRecapModal({ recaps, isJustSimmed = false, summary, onFinished, onClose }: Props) {
     const [index, setIndex] = useState(0);
     const [isSkipped, setIsSkipped] = useState(false);
     const prefersReduced = usePrefersReducedMotion();
@@ -104,7 +107,7 @@ export function LeagueRecapModal({ recaps, summary, onFinished, onClose }: Props
 
     return (
         <Modal
-            title="Since you were last here"
+            title={isJustSimmed ? 'The results' : 'Since you were last here'}
             subtitle={`${dateRange}${recaps.length > 1 ? ` · Team ${index + 1} of ${recaps.length}` : ''}`}
             onClose={onClose}
             footer={footer}
@@ -156,7 +159,7 @@ export function LeagueRecapModal({ recaps, summary, onFinished, onClose }: Props
 function RecapSummary({ recap, games, summary }: { recap: LeagueRecap; games: LeagueRecapGame[]; summary: SeasonSimSummary | null }) {
     const wins = games.filter(game => game.is_win).length;
     const runDiff = games.reduce((sum, game) => sum + game.runs_scored - game.runs_allowed, 0);
-    const place = divisionPlace(summary, recap.team.abbreviation);
+    const place = teamStanding(summary, recap.team.abbreviation);
     return (
         <div className="fade-in grid grid-cols-2 sm:grid-cols-4 gap-2">
             <StatTile label="Record" value={`${wins}-${games.length - wins}`} />
@@ -199,15 +202,6 @@ function longestWinStreak(games: LeagueRecapGame[]): number {
         best = Math.max(best, run);
     }
     return best;
-}
-
-function divisionPlace(summary: SeasonSimSummary | null, teamKey: string): { division: string; rank: number } | null {
-    const divisions = Object.entries(summary?.standings.divisions ?? {});
-    for (const [division, records] of divisions) {
-        const index = records.findIndex(record => record.name === teamKey);
-        if (index >= 0) return { division: divisions.length > 1 ? division : 'Standings', rank: index + 1 };
-    }
-    return null;
 }
 
 /** "Apr 3" from an ISO date, without shifting it to the viewer's time zone. */

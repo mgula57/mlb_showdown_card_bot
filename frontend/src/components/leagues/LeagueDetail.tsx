@@ -1,33 +1,36 @@
-import { useEffect, useState } from 'react';
-import { FaChartSimple, FaClockRotateLeft, FaListOl, FaUsers, FaCalendarDays, FaArrowRightToBracket, FaPalette, FaRightToBracket } from 'react-icons/fa6';
+import { useEffect, useMemo, useState } from 'react';
+import { FaChartSimple, FaClipboardList, FaClockRotateLeft, FaGear, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
-import { fetchLeague, type LeagueState } from '../../api/leagues';
+import { fetchLeague, type LeagueSeason, type LeagueState } from '../../api/leagues';
 import { useLeagueRecaps } from '../../hooks/useLeagueRecaps';
 import { usePostseasonReplay } from '../../hooks/usePostseasonReplay';
 import { usePolling } from '../../hooks/usePolling';
+import { useRevealedSeason } from '../../hooks/useRevealedSeason';
 import { leagueInSeason } from './ruleHelpers';
-import { currentRound } from '../team_builder/sim/postseasonProgress';
 import { PostseasonReplayModal } from '../team_builder/sim/PostseasonReplayModal';
-import { LEAGUE_PAGE_CLASS, SEASON_STATUS_LABEL, hasLeagueLook, isDraftLeague, waitingLabel } from './leagueUi';
-import { Heading } from '../shared/Heading';
+import { LEAGUE_PAGE_CLASS, isDraftLeague, rosterPath } from './leagueUi';
 import { InlineError } from '../shared/InlineError';
-import { buttonClass } from '../shared/buttonStyles';
-import { EditLookModal } from './EditLookModal';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
-import { LeagueColorRule, LeagueMark } from './LeagueLook';
+import { LeagueHeader, LeagueHeaderSkeleton } from './LeagueHeader';
+import { LeagueCommissionerTab } from './LeagueCommissionerTab';
 import { LeagueMembersTab } from './LeagueMembersTab';
+import { LeagueRostersTab } from './LeagueRostersTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
 import { LeagueRecapModal } from './season/LeagueRecapModal';
 import { LeagueSeasonTab } from './season/LeagueSeasonTab';
+import { SimSeasonModal } from './season/SimSeasonModal';
+import { PastSeason } from './season/PastSeason';
 import { LeaguePlayerPage } from './reports/LeaguePlayerPage';
 import { LeagueTeamReportTab } from './reports/LeagueTeamReportTab';
 import { ReportSkeleton } from './reports/ReportSkeleton';
 
 const POLL_MS = 10000;
+/** While games are being simmed, to keep the header's progress moving. */
+const RUNNING_POLL_MS = 3000;
 
-export type LeagueTab = 'members' | 'season' | 'report' | 'history';
+export type LeagueTab = 'members' | 'season' | 'rosters' | 'report' | 'history' | 'commissioner';
 
 type Props = {
     leagueId: string;
@@ -48,18 +51,32 @@ type Props = {
     onBack: () => void;
 };
 
-/** One league: header, then Season / Team report / History / Members tabs (just Members before the first season). The draft opens as its own
- *  full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
+/** One league: its header (the viewer's team, the league's status and its actions), then Season / Rosters / Team report /
+ *  History / Members tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  public league sees the same page read-only, with a Join button while it has seats. */
 export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onLeavePlayer, onBack }: Props) {
-    const { data: state, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), POLL_MS, [leagueId]);
+    const [isRunning, setIsRunning] = useState(false);
+    const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
+    const running = loaded?.season?.job_status === 'running';
+    if (running !== isRunning) setIsRunning(running);
+    // Which of my teams I'm looking at, when I have several. Opening one in Rosters picks it too
+    const [pickedSlotId, setPickedSlotId] = useState<string | null>(null);
+    const rosterSlotId = tab === 'rosters' ? tabPath[0] : undefined;
+    if (rosterSlotId && rosterSlotId !== pickedSlotId && loaded?.my_slot_ids.includes(rosterSlotId)) setPickedSlotId(rosterSlotId);
+    const [isJoinOpen, setIsJoinOpen] = useState(false);
+    // By season, so it's not still open when the next one starts. Stays open behind a replay, which takes its place
+    const [simSeasonId, setSimSeasonId] = useState<string | null>(null);
+    // The picked team comes first, which every tab takes as the one to start on
+    const state = useMemo(() => loaded && {
+        ...loaded, my_slot_ids: [...loaded.my_slot_ids].sort((a, b) => Number(b === pickedSlotId) - Number(a === pickedSlotId)),
+    }, [loaded, pickedSlotId]);
     const base = `/leagues/${leagueId}`;
     const season = state?.season ?? null;
     const openPlayer = (id: string) => onNavigate(`${base}/players/${encodeURIComponent(id)}`);
-    const [isJoinOpen, setIsJoinOpen] = useState(false);
-    const [isEditingLook, setIsEditingLook] = useState(false);
     const { recaps, markSeen: markRecapsWatched, close: closeRecaps, revealedDay: recapDay, isBehind } = useLeagueRecaps(state, token);
     const { replay, close: closeReplay, revealedDay } = usePostseasonReplay(season, recapDay, isBehind);
+    // New results wait for their replay
+    const { shown, hidesResults } = useRevealedSeason(season, revealedDay);
 
     // No draft to show until the commissioner starts one, or ever in a league of brought teams
     const hasNoDraft = isDraftOpen && !!state && (!season || !isDraftLeague(state.league.settings));
@@ -95,73 +112,59 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
         );
     }
 
+    const isSimOpen = !!season && simSeasonId === season.season_id;
+    const isSimmable = season?.status === 'regular' || season?.status === 'postseason' || running || hidesResults;
     const isDrafting = season?.status === 'drafting';
-    // New results wait for their replay. The season tab holds back its own
-    const hidesResults = !!season && season.last_day > revealedDay;
-    const roundName = season?.status === 'postseason' ? currentRound(season.summary)?.label : null;
+    // Requests to join the commissioner hasn't answered
+    const waitingCount = league.status === 'open' ? state.join_requests.filter(request => request.status !== 'declined').length : 0;
     const tabs: TabItem<LeagueTab>[] = [
         ...(season ? [
             { id: 'season' as const, label: 'Season', icon: <FaCalendarDays /> },
+            ...(!isDrafting ? [{ id: 'rosters' as const, label: 'Rosters', icon: <FaClipboardList /> }] : []),
             { id: 'report' as const, label: 'Team report', shortLabel: 'Report', icon: <FaChartSimple /> },
             { id: 'history' as const, label: 'History', icon: <FaClockRotateLeft /> },
         ] : []),
         { id: 'members', label: 'Members', icon: <FaUsers /> },
+        ...(isCommissioner ? [{ id: 'commissioner' as const, label: waitingCount > 0 ? `Commissioner (${waitingCount})` : 'Commissioner', icon: <FaGear /> }] : []),
     ];
     const defaultTab: LeagueTab = !season || isDrafting ? 'members' : 'season';
     const activeTab = tab && tabs.some(t => t.id === tab) ? tab : defaultTab;
 
+    /** The season tab shows the same season the header does, so both move together. */
+    const currentSeason = (current: LeagueSeason) => ({
+        league, season: current, teams: state.teams, shown, hidesResults, token, mySlotIds, canManage: isCommissioner, onChange: refresh,
+    });
+
+    function pickTeam(slotId: string) {
+        setPickedSlotId(slotId);
+        if (cardId !== null || pastSeasonNumber !== null) return;
+        if (activeTab === 'rosters') onNavigate(rosterPath(leagueId, slotId), true);
+        // Drops the team the report's URL names
+        else if (activeTab === 'report') onNavigate(`${base}/report`, true);
+    }
+
     return (
         <>
         <div className={LEAGUE_PAGE_CLASS}>
-            <div className="flex items-start gap-3">
-                <BackButton onBack={onBack} label="" />
-                <LeagueMark league={league} />
-                <div className="flex-1 min-w-0">
-                    <Heading level="page" fit>{league.name}</Heading>
-                    <p className="text-[12px] text-(--text-secondary)">
-                        Set {league.showdown_set}
-                        {season ? ` · Season ${season.season_number}${hidesResults ? '' : ` · ${roundName ?? SEASON_STATUS_LABEL[season.status]}`}` : ` · ${waitingLabel(league.settings)}`}
-                        {isCommissioner ? ' · You run this league' : isVisitor ? " · You're looking in on a public league" : ''}
-                    </p>
-                </div>
-                {isCommissioner && (
-                    <button type="button" onClick={() => setIsEditingLook(true)} className={buttonClass('secondary', 'sm')} title="Edit look" aria-label="Edit look">
-                        <FaPalette className="text-[11px]" /> <span className="hidden sm:inline">Edit look</span>
-                    </button>
-                )}
-                {canJoin && (
-                    <button type="button" onClick={() => setIsJoinOpen(true)} className={buttonClass('primary', 'sm')}>
-                        <FaRightToBracket className="text-[11px]" /> Join
-                    </button>
-                )}
-                {/* Joinable once the commissioner starts the draft; the finished board stays viewable */}
-                {isDrafting ? (
-                    <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('primary', 'sm')}>
-                        <FaArrowRightToBracket className="text-[11px]" /> {isVisitor ? 'Watch draft' : 'Join draft'}
-                    </button>
-                ) : season && isDraft && (
-                    <button type="button" onClick={() => onNavigate(`${base}/draft`)} className={buttonClass('secondary', 'sm')}>
-                        <FaListOl className="text-[11px]" /> <span><span className="hidden sm:inline">Draft </span>results</span>
-                    </button>
-                )}
-            </div>
-            {hasLeagueLook(league) && <LeagueColorRule league={league} />}
+            <LeagueHeader
+                state={state}
+                shown={shown}
+                onJoin={canJoin ? () => setIsJoinOpen(true) : undefined}
+                onPickTeam={pickTeam}
+                token={token}
+                onChange={refresh}
+                onStarted={async () => { await refresh(); onNavigate(`${base}/${isDraft ? 'draft' : 'season'}`, !isDraft); }}
+                onOpenDraft={() => onNavigate(`${base}/draft`)}
+                onOpenSim={() => setSimSeasonId(season?.season_id ?? null)}
+                onBack={onBack}
+            />
 
             {cardId !== null ? (hidesResults ? <ReportSkeleton tiles={6} /> :
                 <LeaguePlayerPage key={cardId} leagueId={leagueId} cardId={cardId} token={token} onBack={onLeavePlayer} />
+            ) : pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
+                <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} onBack={() => onNavigate(`${base}/history`)} />
             ) : pastSeasonNumber !== null ? (
-                <LeagueSeasonTab
-                    key={pastSeasonNumber}
-                    league={league}
-                    seasonNumber={pastSeasonNumber}
-                    token={token}
-                    mySlotIds={mySlotIds}
-                    isCommissioner={isCommissioner}
-                    readOnly={!season || pastSeasonNumber !== season.season_number}
-                    revealedDay={pastSeasonNumber === season?.season_number ? revealedDay : undefined}
-                    onLeagueChange={refresh}
-                    onBack={() => onNavigate(`${base}/history`)}
-                />
+                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
             ) : (
                 <>
                     <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} />
@@ -172,22 +175,23 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             token={token}
                             userId={userId}
                             onStateChange={setData}
-                            onStarted={async () => { await refresh(); onNavigate(`${base}/${isDraft ? 'draft' : 'season'}`, !isDraft); }}
                             onLeft={onBack}
                         />
                     )}
                     {activeTab === 'season' && season && (
-                        <LeagueSeasonTab
-                            key={season.season_number}
-                            league={league}
-                            seasonNumber={season.season_number}
+                        <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
+                    )}
+                    {activeTab === 'rosters' && season && (
+                        <LeagueRostersTab
+                            state={state}
+                            season={season}
                             token={token}
-                            mySlotIds={mySlotIds}
-                            isCommissioner={isCommissioner}
-                            revealedDay={revealedDay}
-                            onLeagueChange={refresh}
+                            slotId={rosterSlotId}
+                            onSelect={slotId => onNavigate(rosterPath(leagueId, slotId), true)}
+                            onSaved={refresh}
                         />
                     )}
+                    {activeTab === 'commissioner' && <LeagueCommissionerTab state={state} token={token} onStateChange={setData} />}
                     {hidesResults && (activeTab === 'report' || activeTab === 'history') && <ReportSkeleton tiles={8} />}
                     {activeTab === 'report' && season && !hidesResults && (
                         <LeagueTeamReportTab
@@ -213,17 +217,35 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 </>
             )}
         </div>
-        {recaps && <LeagueRecapModal recaps={recaps} summary={season?.summary ?? null} onFinished={markRecapsWatched} onClose={closeRecaps} />}
+        {recaps && (
+            <LeagueRecapModal
+                recaps={recaps}
+                isJustSimmed={isSimOpen}
+                summary={season?.summary ?? null}
+                onFinished={markRecapsWatched}
+                onClose={() => { closeRecaps(); setSimSeasonId(null); }}
+            />
+        )}
         {!recaps && replay && (
             <PostseasonReplayModal
                 key={replay.fromGame}
                 summary={replay.summary}
                 fromGame={replay.fromGame}
                 highlightKeys={state.teams.filter(team => mySlotIds.includes(team.slot_id)).map(team => team.abbreviation)}
-                onClose={closeReplay}
+                onClose={() => { closeReplay(); setSimSeasonId(null); }}
             />
         )}
-        {isEditingLook && <EditLookModal league={league} token={token} onSaved={setData} onClose={() => setIsEditingLook(false)} />}
+        {!recaps && !replay && isSimOpen && isSimmable && (
+            <SimSeasonModal
+                state={state}
+                season={season}
+                shown={shown}
+                isWaitingForReplay={hidesResults}
+                token={token}
+                onChange={refresh}
+                onClose={() => setSimSeasonId(null)}
+            />
+        )}
         {isVisitor && (
             <JoinLeaguePanel
                 isOpen={isJoinOpen}
@@ -240,8 +262,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
 function LeagueDetailSkeleton() {
     return (
         <div aria-hidden className="flex flex-col gap-4 animate-pulse">
-            <div className="h-7 w-64 rounded-plate bg-(--background-tertiary)" />
-            <div className="h-4 w-48 rounded-plate bg-(--background-tertiary)" />
+            <LeagueHeaderSkeleton />
             <div className="h-10 w-full rounded-plate bg-(--background-tertiary)" />
             <div className="h-64 w-full rounded-card bg-(--background-tertiary)" />
         </div>

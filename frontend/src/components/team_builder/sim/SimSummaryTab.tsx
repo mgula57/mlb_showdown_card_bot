@@ -3,8 +3,9 @@ import { FaTrophy } from 'react-icons/fa6';
 import type { AwardWinner, SeasonSimSummary } from '../../../api/sim';
 import Standings from '../../seasons/Standings';
 import { TeamChip } from '../../shared/TeamChip';
+import { ManagerName } from '../../shared/ManagerName';
 import { fromSimTeamIdentity, fallbackIdentity } from '../../../domain/adapters/fromSim';
-import { useStandingsEntries, useIdentity, hashId, computePtsEfficiency } from './simStandings';
+import { useStandingsEntries, useIdentity, hashId, computePtsEfficiency, type SimManagers } from './simStandings';
 import { useClubSeason } from './simClubSeason';
 import { SectionCard } from './SectionCard';
 import { SimWinPctChart } from './SimWinPctChart';
@@ -26,12 +27,13 @@ type Props = {
     summary: SeasonSimSummary;
     /** Schedule key the takeover team runs under (the club it replaced). */
     teamKey: string;
+    managers?: SimManagers;
 };
 
-export function SimSummaryTab({ summary, teamKey }: Props) {
+export function SimSummaryTab({ summary, teamKey, managers }: Props) {
     const { team, games, players } = useClubSeason(summary, teamKey);
     const identityFor = useIdentity(summary);
-    const standingsEntries = useStandingsEntries(summary);
+    const standingsEntries = useStandingsEntries(summary, managers);
 
     const divisionEntries = useMemo(
         () => standingsEntries.filter(([, groups]) => groups[0]?.division?.name === team?.division),
@@ -136,6 +138,7 @@ export function SimSummaryTab({ summary, teamKey }: Props) {
                                     <span className={`font-bold ${won ? 'text-(--showdown-blue)' : 'text-(--text-tertiary)'}`}>{won ? 'W' : 'L'}</span>
                                     <span className="text-(--text-primary)">{myWins}–{oppWins} vs</span>
                                     <TeamChip team={opponentIdentity ? fromSimTeamIdentity(opponentIdentity) : fallbackIdentity(opponentKey)} size="sm" />
+                                    <ManagerName manager={managers?.[opponentKey]} />
                                 </div>
                             );
                         })}

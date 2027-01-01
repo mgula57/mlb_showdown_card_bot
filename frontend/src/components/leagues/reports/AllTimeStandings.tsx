@@ -5,8 +5,9 @@ import type { LeagueAllTimeTeam } from '../../../api/leagues';
 import { BasicDataTable } from '../../shared/BasicDataTable';
 import { Heading } from '../../shared/Heading';
 import { TeamChip } from '../../shared/TeamChip';
+import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
-import { leagueTeamIdentity, managerLabel } from '../leagueUi';
+import { leagueTeamIdentity } from '../leagueUi';
 import { FINISH_LABEL, winLoss } from './reportLabels';
 
 const NUMBER = 'text-right tabular-nums whitespace-nowrap';
@@ -53,7 +54,7 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
                             {season.finish === 'CHAMPION' && <FaTrophy role="img" aria-label="Champion" className="text-[11px] text-(--gold)" />}
                         </div>
                         <div className="text-[11px] text-(--text-tertiary)">{season.finish ? FINISH_LABEL[season.finish] : season.status === 'complete' ? 'Missed playoffs' : 'In progress'}</div>
-                        <div className="text-[11px] text-(--text-tertiary)">{managerLabel(season)}</div>
+                        <div className="flex"><ManagerName manager={season.manager} /></div>
                     </div>
                 );
             },
@@ -79,6 +80,7 @@ const TEAM_COLUMN: ColumnDef<LeagueAllTimeTeam, unknown> = {
         <div className="flex items-center gap-2">
             <TeamChip size="sm" team={leagueTeamIdentity(latest)} />
             <span className="hidden sm:block max-w-44 truncate font-semibold text-(--text-primary)">{latest.name}</span>
+            <ManagerName manager={latest.manager} className="max-w-32" />
         </div>
     ),
 };

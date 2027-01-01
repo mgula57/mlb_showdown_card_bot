@@ -10,6 +10,8 @@ import { Modal } from '../../shared/Modal';
 import { useCardDetailModal } from '../../../hooks/useCardDetailModal';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 import { EmptyState } from '../../shared/EmptyState';
+import { ManagerName } from '../../shared/ManagerName';
+import type { SimManagers } from './simStandings';
 
 /** Groups a league's series by round, in play order — however many rounds that league's format actually used. */
 function groupByRound(seriesList: SimSeriesLine[]): [string, SimSeriesLine[]][] {
@@ -33,9 +35,10 @@ const isUndetermined = (series: SimSeriesLine) => series.home_team === 'TBD' || 
 
 type IdentityLookup = (abbr: string | null) => SimTeamIdentity | null;
 
-function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
+function Matchup({ series, identityFor, managers, highlightAbbr, isSelected, onSelect }: {
     series: SimSeriesLine;
     identityFor: IdentityLookup;
+    managers?: SimManagers;
     highlightAbbr?: string | null;
     isSelected?: boolean;
     onSelect?: () => void;
@@ -51,7 +54,7 @@ function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
             role={onSelect ? 'button' : undefined}
             onClick={onSelect}
             className={`
-                flex flex-col gap-1 rounded-control border bg-(--background-tertiary) px-2.5 py-1.5 min-w-24 max-w-48
+                flex flex-col gap-1 rounded-control border bg-(--background-tertiary) px-2.5 py-1.5 min-w-24 ${managers ? 'max-w-56' : 'max-w-48'}
                 ${onSelect ? 'cursor-pointer hover:bg-(--background-quaternary)' : ''}
                 ${isSelected ? 'border-(--showdown-blue) ring-1 ring-(--showdown-blue)' : isHighlighted ? 'border-(--showdown-blue)' : 'border-(--divider)'}
             `}
@@ -61,7 +64,10 @@ function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
                 const isWinner = series.winner === row.abbr;
                 return (
                     <div key={i} className={`flex items-center justify-between gap-3 ${isWinner ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}`}>
-                        <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(row.abbr)} size="sm" />
+                        <span className="flex items-center gap-1.5 min-w-0">
+                            <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(row.abbr)} size="sm" className="shrink-0" />
+                            <ManagerName manager={managers?.[row.abbr]} />
+                        </span>
                         <span className={`text-[12px] tabular-nums ${isWinner ? 'font-bold' : ''}`}>{row.wins}</span>
                     </div>
                 );
@@ -70,11 +76,12 @@ function Matchup({ series, identityFor, highlightAbbr, isSelected, onSelect }: {
     );
 }
 
-function LeagueColumns({ league, rounds, identityFor, highlightAbbr, selectedKey, onSelectSeries }: {
+function LeagueColumns({ league, rounds, identityFor, managers, highlightAbbr, selectedKey, onSelectSeries }: {
     /** Null for a single bracket with no leagues. */
     league: string | null;
     rounds: [string, SimSeriesLine[]][];
     identityFor: IdentityLookup;
+    managers?: SimManagers;
     highlightAbbr?: string | null;
     selectedKey: string | null;
     onSelectSeries?: (series: SimSeriesLine) => void;
@@ -89,7 +96,7 @@ function LeagueColumns({ league, rounds, identityFor, highlightAbbr, selectedKey
                     <div className="flex flex-1 flex-col justify-around gap-4">
                         {seriesList.map((series, i) => (
                             <Matchup
-                                key={i} series={series} identityFor={identityFor} highlightAbbr={highlightAbbr}
+                                key={i} series={series} identityFor={identityFor} managers={managers} highlightAbbr={highlightAbbr}
                                 isSelected={selectedKey === seriesKey(series)}
                                 onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
                             />
@@ -101,10 +108,11 @@ function LeagueColumns({ league, rounds, identityFor, highlightAbbr, selectedKey
     );
 }
 
-function WorldSeriesPanel({ series, champion, identityFor, highlightAbbr, selectedKey, onSelectSeries }: {
+function WorldSeriesPanel({ series, champion, identityFor, managers, highlightAbbr, selectedKey, onSelectSeries }: {
     series: SimSeriesLine | null;
     champion: string | null;
     identityFor: IdentityLookup;
+    managers?: SimManagers;
     highlightAbbr?: string | null;
     selectedKey: string | null;
     onSelectSeries?: (series: SimSeriesLine) => void;
@@ -114,7 +122,7 @@ function WorldSeriesPanel({ series, champion, identityFor, highlightAbbr, select
         <div className="flex flex-col items-center justify-center gap-2 self-stretch px-2">
             <p className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>World Series</p>
             <Matchup
-                series={series} identityFor={identityFor} highlightAbbr={highlightAbbr}
+                series={series} identityFor={identityFor} managers={managers} highlightAbbr={highlightAbbr}
                 isSelected={selectedKey === seriesKey(series)}
                 onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
             />
@@ -122,6 +130,7 @@ function WorldSeriesPanel({ series, champion, identityFor, highlightAbbr, select
                 <p className="flex items-center gap-1.5 text-[12px] font-bold text-(--text-primary) whitespace-nowrap">
                     <FaTrophy className="text-(--secondary)" />
                     {identityFor(champion)?.abbreviation ?? champion} won the World Series
+                    <ManagerName manager={managers?.[champion]} />
                 </p>
             )}
         </div>
@@ -291,6 +300,8 @@ type Props = {
     summary: SeasonSimSummary;
     /** Schedule key of the sim'd team, so its matchups can be picked out of the bracket. */
     highlightAbbr?: string | null;
+    /** Shown beside each team. */
+    managers?: SimManagers;
     /** Renders a per-game results table below the bracket, filterable by clicking a matchup. */
     showGameResults?: boolean;
 };
@@ -303,7 +314,7 @@ type Props = {
  * pre-1969's LCS-less single World Series, etc.) without hardcoding a team count. A bracket with
  * no leagues (a user-run league's postseason) reads left to right into the World Series instead.
  */
-export function SimBracket({ summary, highlightAbbr, showGameResults = false }: Props) {
+export function SimBracket({ summary, highlightAbbr, managers, showGameResults = false }: Props) {
     const identityFor: IdentityLookup = abbr => (abbr ? summary.identities[abbr] ?? null : null);
     const [selectedKey, setSelectedKey] = useState<string | null>(null);
     const onSelectSeries = showGameResults
@@ -323,7 +334,7 @@ export function SimBracket({ summary, highlightAbbr, showGameResults = false }: 
         />
     );
 
-    const columnProps = { identityFor, highlightAbbr, selectedKey, onSelectSeries };
+    const columnProps = { identityFor, managers, highlightAbbr, selectedKey, onSelectSeries };
     const worldSeriesPanel = <WorldSeriesPanel series={worldSeries} champion={summary.champion} {...columnProps} />;
 
     if (leagues.length === 0 && leagueSeries.length > 0 && leagueSeries.every(series => ROUND_ORDER.includes(series.round))) {
@@ -361,9 +372,9 @@ export function SimBracket({ summary, highlightAbbr, showGameResults = false }: 
                             >
                                 <span className="text-(--text-tertiary) w-24 shrink-0 font-semibold">{roundLabel(series.round, series.league)}</span>
                                 <span className="text-(--text-primary)">
-                                    {identityFor(series.away_team)?.abbreviation ?? series.away_team} ({series.away_team_wins})
+                                    {identityFor(series.away_team)?.abbreviation ?? series.away_team} <ManagerName manager={managers?.[series.away_team]} /> ({series.away_team_wins})
                                     {' @ '}
-                                    {identityFor(series.home_team)?.abbreviation ?? series.home_team} ({series.home_team_wins})
+                                    {identityFor(series.home_team)?.abbreviation ?? series.home_team} <ManagerName manager={managers?.[series.home_team]} /> ({series.home_team_wins})
                                 </span>
                                 {series.winner && (
                                     <span className="ml-auto font-bold text-(--showdown-blue)">

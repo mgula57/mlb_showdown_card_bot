@@ -1,6 +1,7 @@
 import type { OutlierEntry, OutlierGroup, SimStatLine, SimTeamIdentity } from '../../../api/sim';
 import { SectionCard } from './SectionCard';
 import { SimStatsTable } from './SimStatsTable';
+import type { SimManagers } from './simStandings';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 
 const OUTLIER_COLUMNS = ['ops', 'real_ops', 'ops_diff'];
@@ -22,6 +23,7 @@ type Props = {
     /** Keyed by PlayerType value ('Hitter'/'Pitcher') — `SeasonSimSummary.outliers`. */
     outliers: Record<string, OutlierGroup>;
     identities: Record<string, SimTeamIdentity>;
+    managers?: SimManagers;
 };
 
 /**
@@ -29,7 +31,7 @@ type Props = {
  * equivalent of the CLI's `--show_outliers`. Reuses `SimStatsTable` (each entry reshaped into a
  * `SimStatLine`) so these rows get the same card-linking/team-branding as every other sim table.
  */
-export function SimOutliers({ outliers, identities }: Props) {
+export function SimOutliers({ outliers, identities, managers }: Props) {
     const hitters = outliers['Hitter'];
     const pitchers = outliers['Pitcher'];
     const hasAny = [hitters?.positive, hitters?.negative, pitchers?.positive, pitchers?.negative]
@@ -39,7 +41,7 @@ export function SimOutliers({ outliers, identities }: Props) {
     const subTable = (label: string, entries: OutlierEntry[] | undefined) => (entries?.length ?? 0) > 0 && (
         <div className='w-full'>
             <p className="text-[11px] text-(--text-tertiary) mb-1">{label}</p>
-            <SimStatsTable rows={entries!.map(toStatLine)} columns={OUTLIER_COLUMNS} emptyLabel="" cardsEnabled identities={identities} />
+            <SimStatsTable rows={entries!.map(toStatLine)} columns={OUTLIER_COLUMNS} emptyLabel="" cardsEnabled identities={identities} managers={managers} />
         </div>
     );
 

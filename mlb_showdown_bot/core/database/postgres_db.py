@@ -14732,9 +14732,14 @@ class PostgresDB:
         )
         return [self._stringify_uuid_fields(dict(row), ('slot_id', 'league_id')) for row in rows]
 
-    # Who managed slot `ls` in season `s`: whoever had it when the season ended, or has it now if it hasn't
+    # Who managed slot `ls` in season `s`: whoever had it when the season ended, or has it now if it hasn't.
+    # `manager` is how they're shown. The CPU stepping in only counts for a season under way, since past ones don't record it
     _LEAGUE_SLOT_SEASON_MANAGER = """LATERAL (
-        SELECT sm.user_id, sm.display_name FROM internal.league_slot_manager sm
+        SELECT sm.user_id, sm.display_name,
+               CASE WHEN sm.user_id IS NULL OR (ls.is_cpu_controlled AND s.completed_at IS NULL) THEN 'CPU'
+                    ELSE COALESCE('@' || p.username, sm.display_name) END AS manager
+          FROM internal.league_slot_manager sm
+          LEFT JOIN public.profiles p ON p.id::text = sm.user_id
          WHERE sm.slot_id = ls.slot_id AND sm.started_at <= COALESCE(s.completed_at, 'infinity')
          ORDER BY sm.started_at DESC LIMIT 1
     )"""
@@ -15376,7 +15381,7 @@ class PostgresDB:
         columns = ', '.join(f'ts.{column}' for column in self._LEAGUE_TEAM_SEASON_COLUMNS)
         rows = self.execute_query(
             f"""
-            SELECT s.season_id, s.season_number, s.status, {columns}, manager.user_id, manager.display_name,
+            SELECT s.season_id, s.season_number, s.status, {columns}, manager.user_id, manager.display_name, manager.manager,
                    t.team_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_season s
               JOIN internal.league_team_season ts ON ts.season_id = s.season_id
@@ -15610,7 +15615,7 @@ class PostgresDB:
             SELECT s.season_id, s.season_number, s.status, s.awards, s.rules, s.completed_at, s.champion_team_id,
                    t.name AS champion_name, t.abbreviation AS champion_abbreviation,
                    t.primary_color AS champion_primary_color, t.secondary_color AS champion_secondary_color,
-                   CASE WHEN ls.slot_id IS NOT NULL AND manager.user_id IS NULL THEN 'CPU' ELSE manager.display_name END AS champion_manager_name
+                   manager.manager AS champion_manager
               FROM internal.league_season s
               LEFT JOIN internal.user_teams t ON t.team_id = s.champion_team_id
               LEFT JOIN internal.league_team lt ON lt.team_id = s.champion_team_id
@@ -15713,7 +15718,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             f"""
-            SELECT lt.season_id, lt.slot_id, lt.team_id, manager.user_id, manager.display_name, ls.draft_slot, ls.is_cpu_controlled,
+            SELECT lt.season_id, lt.slot_id, lt.team_id, manager.user_id, manager.display_name, manager.manager, ls.draft_slot, ls.is_cpu_controlled,
                    t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_team lt
               JOIN internal.league_season s ON s.season_id = lt.season_id

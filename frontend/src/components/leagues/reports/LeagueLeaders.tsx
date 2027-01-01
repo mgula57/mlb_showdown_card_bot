@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { LeagueHistoryTotals, LeagueLeaderBoard } from '../../../api/leagues';
 import { choiceClass } from '../../shared/choiceStyles';
 import { EmptyState } from '../../shared/EmptyState';
 import { Heading } from '../../shared/Heading';
+import { ManagerName } from '../../shared/ManagerName';
 import { SectionCard } from '../../team_builder/sim/SectionCard';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { playerCardName } from './reportLabels';
@@ -64,9 +65,13 @@ function Board({ board, showsSeasons, showsPerSeason, onOpenPlayer }: BoardProps
                             className="flex w-full items-center gap-2 rounded-control px-1 py-1 text-left text-[12px] hover:bg-(--background-tertiary) transition-colors cursor-pointer"
                         >
                             <span className="w-4 shrink-0 text-right tabular-nums text-(--text-tertiary)">{i + 1}</span>
-                            <span className="flex-1 min-w-0 truncate">
-                                <span className="font-semibold text-(--text-primary)">{playerCardName(entry)}</span>
-                                <span className="text-(--text-tertiary)"> {entry.teams.join('/')}{showsSeasons && ` · ${entry.seasons.map(n => `S${n}`).join(', ')}`}</span>
+                            <span className="flex-1 min-w-0 flex flex-col">
+                                <span className="truncate font-semibold text-(--text-primary)">{playerCardName(entry)}</span>
+                                <span className="truncate text-[11px] text-(--text-tertiary)">
+                                    {entry.teams.join('/')} ·{' '}
+                                    {entry.managers.map((manager, i) => <Fragment key={manager}>{i > 0 && ', '}<ManagerName manager={manager} /></Fragment>)}
+                                    {showsSeasons && ` · ${entry.seasons.map(n => `S${n}`).join(', ')}`}
+                                </span>
                             </span>
                             <span className="shrink-0 font-display-upright text-[15px] leading-none tabular-nums text-(--text-primary)">{formatStat(board.key, entry.value)}</span>
                             {hasPerSeason && (

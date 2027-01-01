@@ -12,7 +12,7 @@ type LeagueLookFieldsProps = {
     disabled?: boolean;
 };
 
-/** A league's logo and colors, for the New league form and the commissioner's Edit look. */
+/** A league's logo and colors, for the New league form and the Commissioner tab. */
 export function LeagueLookFields({ draft, name, disabled = false }: LeagueLookFieldsProps) {
     return (
         <fieldset disabled={disabled} className="flex flex-col gap-2 min-w-0">

@@ -264,6 +264,8 @@ export type LeagueTeam = {
     team_id: string;
     user_id: string | null;
     display_name: string;
+    /** Who runs it, as shown: "@username", "CPU", or their name here when they have no username. */
+    manager: string;
     draft_slot: number | null;
     /** The CPU drafts for this team's manager until it's switched off. */
     is_cpu_controlled: boolean;
@@ -435,7 +437,7 @@ export type LeagueHistoryEntry = {
     champion_abbreviation: string | null;
     champion_primary_color: string | null;
     champion_secondary_color: string | null;
-    champion_manager_name: string | null;
+    champion_manager: string | null;
     /** The rules it was played by. */
     rules: LeagueRulesSnapshot;
 };
@@ -444,7 +446,7 @@ export type LeagueHistoryEntry = {
 export type LeagueFinish = 'WC' | 'DIV' | 'CS' | 'WS' | 'CHAMPION' | null;
 
 /** One team's results in one season. */
-export type LeagueTeamSeason = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'user_id' | 'display_name' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
+export type LeagueTeamSeason = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'user_id' | 'display_name' | 'manager' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
     season_number: number;
     status: LeagueSeasonStatus;
     /** Its key in the schedule. */
@@ -610,7 +612,7 @@ export type LeagueAllTimeTeam = WinLoss & {
     division_titles: number;
     playoff_trips: number;
     /** Oldest first. */
-    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'user_id' | 'display_name'>[];
+    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'manager'>[];
 };
 
 export type LeagueLeaderBoard = {
@@ -618,6 +620,8 @@ export type LeagueLeaderBoard = {
     label: string;
     player_type: 'Hitter' | 'Pitcher';
     entries: { card_id: string; card_year: string | null; name: string; value: number; teams: string[]; seasons: number[];
+        /** Everyone who managed it, one per person. */
+        managers: string[];
         /** Average over finished regular seasons. Null for rates and awards. */
         per_season: number | null }[];
 };
@@ -625,7 +629,7 @@ export type LeagueLeaderBoard = {
 export type LeagueRecord = {
     label: string;
     value: string;
-    holders: { season_number: number; slot_id: string; abbreviation: string; name: string; opponent?: string }[];
+    holders: { season_number: number; slot_id: string; abbreviation: string; name: string; manager: string; opponent?: string }[];
 };
 
 export type LeagueHistoryTotals = {

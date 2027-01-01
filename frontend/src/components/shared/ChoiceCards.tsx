@@ -14,13 +14,13 @@ type ChoiceCardsProps<T extends string> = {
     disabled?: boolean;
 };
 
-/** Pick one of two or three options that each need a line of explanation, side by side: who can find
- *  a release, who can join a league. Options that explain themselves use plain `choiceClass` chips. */
+/** Pick one of a few options that each need a line of explanation, side by side: who can find a
+ *  release, who can join a league, how far to sim. Options that explain themselves use plain `choiceClass` chips. */
 export function ChoiceCards<T extends string>({ label, options, value, onChange, savingValue, disabled = false }: ChoiceCardsProps<T>) {
     return (
         <div className="flex flex-col gap-1.5">
             <span className={FIELD_LABEL_CLASS}>{label}</span>
-            <div className={`grid gap-2 ${options.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`} role="radiogroup" aria-label={label}>
+            <div className={`grid gap-2 ${options.length === 2 ? 'grid-cols-2' : options.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`} role="radiogroup" aria-label={label}>
                 {options.map(option => (
                     <button
                         key={option.value}

@@ -12,8 +12,11 @@ export function hashId(value: string): number {
     return hash;
 }
 
+/** Schedule key -> who runs that team, as shown. Only a league has them. */
+export type SimManagers = Record<string, string>;
+
 /** Maps a sim standings record into the shared `TeamRecords` shape Standings.tsx renders. */
-function toTeamRecord(summary: SeasonSimSummary, record: SimTeamRecord): TeamRecords {
+function toTeamRecord(summary: SeasonSimSummary, record: SimTeamRecord, managers?: SimManagers): TeamRecords {
     return {
         team: {
             id: hashId(record.name),
@@ -21,6 +24,7 @@ function toTeamRecord(summary: SeasonSimSummary, record: SimTeamRecord): TeamRec
             abbreviation: record.identity?.abbreviation ?? record.name,
             primary_color: record.identity?.primary_color ?? undefined,
         },
+        manager: managers?.[record.name],
         season: summary.year,
         league_record: { wins: record.wins, losses: record.losses },
         games_back: record.games_back === null ? undefined : String(record.games_back),
@@ -51,7 +55,7 @@ const formatWildCardGb = (halfGames: number): string => {
 /** Builds a "Wild Card" standings group per league from the sim's division standings: every
  *  non-division-winner ranked by record, with a cutoff line after the era-correct number of spots.
  *  Emits nothing for a league in an era / format with no wild card, or with fewer than two divisions. */
-function buildWildCardEntries(summary: SeasonSimSummary): [string, StandingsGroup[]][] {
+function buildWildCardEntries(summary: SeasonSimSummary, managers?: SimManagers): [string, StandingsGroup[]][] {
     const flat: { record: SimTeamRecord; divisionKey: string }[] = [];
     for (const [divisionKey, records] of Object.entries(summary.standings.divisions)) {
         for (const record of records) flat.push({ record, divisionKey });
@@ -97,7 +101,7 @@ function buildWildCardEntries(summary: SeasonSimSummary): [string, StandingsGrou
 
         const lead = contenders[0];
         const teamRecords: TeamRecords[] = contenders.map(record => ({
-            ...toTeamRecord(summary, record),
+            ...toTeamRecord(summary, record, managers),
             // Stored games_back is the division deficit — recompute it against the top wild card.
             games_back: formatWildCardGb(((lead.wins - record.wins) + (record.losses - lead.losses)) / 2),
         }));
@@ -114,20 +118,20 @@ function buildWildCardEntries(summary: SeasonSimSummary): [string, StandingsGrou
 
 /** Reshapes sim standings into the [leagueAbbr, Standings[]][] shape the shared Standings component
  *  expects: every division card first, then both leagues' wild-card cards. */
-export function useStandingsEntries(summary: SeasonSimSummary): [string, StandingsGroup[]][] {
+export function useStandingsEntries(summary: SeasonSimSummary, managers?: SimManagers): [string, StandingsGroup[]][] {
     return useMemo(() => {
         const divisionEntries: [string, StandingsGroup[]][] = Object.entries(summary.standings.divisions).map(([division, records]) => {
             const league = records[0]?.league ?? division;
             const standing: StandingsGroup = {
                 standingsType: 'regularSeason',
                 division: { id: hashId(division), name: division },
-                team_records: records.map(record => toTeamRecord(summary, record)),
+                team_records: records.map(record => toTeamRecord(summary, record, managers)),
             };
             return [league, [standing]];
         });
 
-        return [...divisionEntries, ...buildWildCardEntries(summary)];
-    }, [summary]);
+        return [...divisionEntries, ...buildWildCardEntries(summary, managers)];
+    }, [summary, managers]);
 }
 
 /** Resolve a schedule key to its branding. The takeover team's key is the club it replaced. */

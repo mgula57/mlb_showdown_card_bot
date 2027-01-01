@@ -23,7 +23,7 @@ import { SimOutliers } from './SimOutliers';
 import { SimClubRosterView } from './SimClubRosterView';
 import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
-import { useStandingsEntries, useIdentity, hashId, label } from './simStandings';
+import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
 import { useClubSeason } from './simClubSeason';
 import { describePostseasonExit } from './postseasonExit';
 import { radixTabTriggerClass } from '../../shared/tabStyles';
@@ -86,9 +86,11 @@ type Props = {
     inProgressLabel?: string;
     /** Fill the host's width instead of the centered page column, inside a detail page that stretches. */
     fullWidth?: boolean;
+    /** Shown beside each team in the standings and the league-wide stat tables. */
+    managers?: SimManagers;
 };
 
-export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, inProgressLabel, fullWidth = false }: Props) {
+export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, inProgressLabel, fullWidth = false, managers }: Props) {
     const identityFor = useIdentity(summary);
     const isOpenSim = (summary.season_games?.length ?? 0) > 0;
     const isResumed = Object.keys(summary.seeded_records ?? {}).length > 0;
@@ -103,7 +105,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     const hitterKpis = useMemo(() => buildHitterTeamKpis(hitters, summary.league_totals['Hitter'], teamCount), [hitters, summary.league_totals, teamCount]);
     const pitcherKpis = useMemo(() => buildPitcherTeamKpis(pitchers, summary.league_totals['Pitcher'], teamCount), [pitchers, summary.league_totals, teamCount]);
     const leagueStatsKpis = useMemo(() => buildLeagueStatsKpis(summary.league_totals), [summary.league_totals]);
-    const standingsEntries = useStandingsEntries(summary);
+    const standingsEntries = useStandingsEntries(summary, managers);
     const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
     const [isReplayOpen, setIsReplayOpen] = useState(false);
     const postseasonExit = useMemo(() => describePostseasonExit(summary, teamKey), [summary, teamKey]);
@@ -328,7 +330,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
 
                 {/* Summary */}
                 <Tabs.Content value="summary" className="focus:outline-none px-4 pt-3">
-                    <SimSummaryTab summary={summary} teamKey={teamKey} />
+                    <SimSummaryTab summary={summary} teamKey={teamKey} managers={managers} />
                 </Tabs.Content>
 
                 {/* Schedule */}
@@ -429,7 +431,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                     )}
                     <SimRealLifeComparison leagueTotals={summary.league_totals} realLeagueAverages={summary.real_league_averages} />
                     <SimRecordComparison summary={summary} focusAbbr={teamKey} />
-                    <SimOutliers outliers={summary.outliers ?? {}} identities={summary.identities} />
+                    <SimOutliers outliers={summary.outliers ?? {}} identities={summary.identities} managers={managers} />
                 </Tabs.Content>
 
                 {/* Standings */}
@@ -444,15 +446,15 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                 <Tabs.Content value="leaders" className="focus:outline-none px-4 pt-3 flex flex-col gap-4">
                     <div className="flex flex-col gap-2 min-w-0">
                         <p className="text-[12px] font-bold text-(--text-primary)">Top Hitters (OPS)</p>
-                        <SimStatsTable rows={summary.top_players?.position_player ?? []} columns={HITTER_COLUMNS} emptyLabel="No qualified hitters." cardsEnabled identities={summary.identities} />
+                        <SimStatsTable rows={summary.top_players?.position_player ?? []} columns={HITTER_COLUMNS} emptyLabel="No qualified hitters." cardsEnabled identities={summary.identities} managers={managers} />
                     </div>
                     <div className="flex flex-col gap-2 min-w-0">
                         <p className="text-[12px] font-bold text-(--text-primary)">Top Starting Pitchers (ERA)</p>
-                        <SimStatsTable rows={summary.top_players?.starting_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified starters." cardsEnabled identities={summary.identities} />
+                        <SimStatsTable rows={summary.top_players?.starting_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified starters." cardsEnabled identities={summary.identities} managers={managers} />
                     </div>
                     <div className="flex flex-col gap-2 min-w-0">
                         <p className="text-[12px] font-bold text-(--text-primary)">Top Relief Pitchers (ERA)</p>
-                        <SimStatsTable rows={summary.top_players?.relief_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified relievers." cardsEnabled identities={summary.identities} />
+                        <SimStatsTable rows={summary.top_players?.relief_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified relievers." cardsEnabled identities={summary.identities} managers={managers} />
                     </div>
                 </Tabs.Content>
 
@@ -485,7 +487,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                                 <FaPlay className="text-[10px]" /> Watch the postseason
                             </button>
                         )}
-                        <SimBracket summary={summary} highlightAbbr={teamKey} showGameResults />
+                        <SimBracket summary={summary} highlightAbbr={teamKey} managers={managers} showGameResults />
                     </Tabs.Content>
                 )}
             </Tabs.Root>

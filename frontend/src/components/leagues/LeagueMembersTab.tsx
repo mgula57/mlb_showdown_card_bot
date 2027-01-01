@@ -1,29 +1,24 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaArrowRotateRight, FaCheck, FaCopy, FaLink, FaListCheck, FaPenToSquare, FaPlay, FaPlus, FaRobot, FaSpinner, FaUserMinus, FaUserPen, FaXmark } from 'react-icons/fa6';
+import { FaArrowRotateRight, FaListCheck, FaPenToSquare, FaPlus, FaRobot, FaSpinner, FaUserMinus, FaUserPen } from 'react-icons/fa6';
 import {
-    addLeagueSlot, answerLeagueRequest, checkLeagueEntries, removeLeagueSlot, setCpuTeam, setSlotCpuControl, setSlotManager, startDraft, startWithEnteredTeams, updateLeague, updateLeagueSlot,
-    type LeagueAccess, type LeagueJoinRequest, type LeagueSlot, type LeagueSlotPlacement, type LeagueState,
+    addLeagueSlot, checkLeagueEntries, removeLeagueSlot, setCpuTeam, setSlotCpuControl, setSlotManager, updateLeagueSlot,
+    type LeagueSlot, type LeagueSlotPlacement, type LeagueState,
 } from '../../api/leagues';
 import { errorMessage, isDraftLeague, isMlbScheduleLeague, leagueTeamIdentity, seatsByDivision } from './leagueUi';
-import { CpuFillField } from './CpuFillField';
 import { CpuTeamPicker } from './CpuTeamPicker';
-import { EditRulesModal } from './EditRulesModal';
-import { LeagueAccessFields } from './LeagueAccessFields';
+import { leagueStart } from './leagueStart';
 import { LeagueRules } from './LeagueRules';
 import { LeagueTeamEntry } from './LeagueTeamEntry';
 import { LeagueTeamLink, ViewTeamButton } from './LeagueTeamLink';
 import { ManagerPicker } from './ManagerPicker';
 import { SeatAvatar } from './SeatAvatar';
 import { SlotPlacement } from './SlotPlacement';
-import { relativeTime } from '../../functions/formatters';
 import { Eyebrow } from '../shared/Eyebrow';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { ProblemList } from '../shared/ProblemList';
-import { SoftNotice } from '../shared/SoftNotice';
 import { TeamChip } from '../shared/TeamChip';
-import { UserAvatar } from '../shared/UserAvatar';
 import { buttonClass } from '../shared/buttonStyles';
 
 const SECONDARY_SM = buttonClass('secondary', 'sm');
@@ -33,34 +28,27 @@ type Props = {
     token: string;
     userId?: string;
     onStateChange: (state: LeagueState) => void;
-    /** The draft (or, without one, the season) started - the caller refetches and moves to it. */
-    onStarted: () => void;
     /** The caller gave up their last team. */
     onLeft: () => void;
 };
 
-/** The league's teams and who runs each, how to invite more, and (commissioner) who can join, answering
- *  requests, changing who runs a team, CPU teams and starting the draft. Without a draft, managers enter their teams here before each
- *  season instead, and the commissioner starts it. Visitors to a public league just see who's in and the rules. */
-export function LeagueMembersTab({ state, token, userId, onStateChange, onStarted, onLeft }: Props) {
-    const { league, slots, join_requests: joinRequests, is_commissioner: isCommissioner } = state;
+/** The league's teams and who runs each, and (commissioner) changing who runs a team and CPU teams. Without a draft, managers enter their teams here before each season. Visitors to a public
+ *  league just see who's in and the rules. Inviting people, answering requests
+ *  and the league's own settings are in the Commissioner tab. */
+export function LeagueMembersTab({ state, token, userId, onStateChange, onLeft }: Props) {
+    const { league, slots, is_commissioner: isCommissioner } = state;
     const navigate = useNavigate();
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [copied, setCopied] = useState<'code' | 'link' | null>(null);
     // The slot whose manager is being changed, or 'new' for an extra team
     const [pickingFor, setPickingFor] = useState<string | null>(null);
     // The CPU team whose roster is being picked, or 'new' to fill open seats
     const [pickingCpuTeamFor, setPickingCpuTeamFor] = useState<LeagueSlot | 'new' | null>(null);
-    const [isEditingRules, setIsEditingRules] = useState(false);
-    const [savingAccess, setSavingAccess] = useState<Partial<LeagueAccess> | null>(null);
 
     const isOpen = league.status === 'open';
     const openSeats = league.settings.team_count - slots.length;
     const cpuFill = !!league.settings.cpu_fill;
-    // An MLB schedule needs a team for every club
     const isMlbSchedule = isMlbScheduleLeague(league.settings);
-    const hasEnoughTeams = (isOpen && cpuFill && openSeats > 0) || (isMlbSchedule ? openSeats <= 0 : slots.length >= 2);
     // Without a draft, every season starts from the teams entered here
     const isDraft = isDraftLeague(league.settings);
     const isBetweenSeasons = !state.season || state.season.status === 'complete';
@@ -72,44 +60,10 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
     const mySlots = slots.filter(slot => state.my_slot_ids.includes(slot.slot_id));
     const people = new Map(slots.flatMap(slot => (slot.user_id ? [[slot.user_id, slot.display_name] as const] : [])));
     const isLastTeam = (slot: LeagueSlot) => slots.filter(other => other.user_id === slot.user_id).length === 1;
-    const waitingOn = isEnteringTeams
-        ? slots.filter(slot => slot.user_id && !slot.is_cpu_controlled && !entryBySlot.has(slot.slot_id))
-        : [];
-    const waitingOnClub = isMlbSchedule && isBetweenSeasons ? slots.filter(slot => slot.user_id && !slot.mlb_club) : [];
-    // Entered, but the rules or the team changed since
-    const misfits = isEnteringTeams ? slots.filter(slot => entryBySlot.get(slot.slot_id)?.problems.length) : [];
-    const canStart = hasEnoughTeams && waitingOn.length === 0 && misfits.length === 0 && waitingOnClub.length === 0;
-    const nextSeasonNumber = (state.season?.season_number ?? 0) + 1;
-    const cpuFillNote = `${openSeats === 1 ? 'A CPU team takes' : 'CPU teams take'} the ${openSeats === 1 ? 'open seat' : `${openSeats} open seats`} when you start.`;
+    const { misfits } = leagueStart(state);
 
     // Playing a real schedule, each seat is a club's. Without the clubs (MLB couldn't be reached) they're one list
     const { divisions, withoutClub } = seatsByDivision(isMlbSchedule ? state.mlb_clubs : [], slots);
-
-    const names = (waiting: LeagueSlot[]) => [...new Set(waiting.map(slot => slot.display_name))].join(', ');
-
-    function startNote(): string {
-        if (!hasEnoughTeams && isMlbSchedule) return `The MLB schedule needs all ${league.settings.team_count} teams. Invite more people, or turn on CPU teams.`;
-        if (!hasEnoughTeams) return `You need at least 2 teams to ${isDraft ? 'draft' : 'play'}. Invite someone, or turn on CPU teams.`;
-        if (waitingOnClub.length > 0) return `Waiting on an MLB club for ${names(waitingOnClub)}. You can pick one for them.`;
-        if (waitingOn.length > 0) return `Waiting on a team from ${names(waitingOn)}. You can have the CPU build one for anyone who can't make it.`;
-        if (misfits.length > 0) return `${misfits.length === 1 ? "A team doesn't" : `${misfits.length} teams don't`} fit the rules anymore: ${names(misfits)}. ${misfits.every(slot => !slot.user_id) ? 'Pick another roster for the CPU to play.' : 'They can edit or swap theirs, or you can have the CPU build one.'}`;
-        const lockNote = isDraft ? 'The draft order is random, and nobody new can join after this.' : 'The season gets its own copy of each team, and nobody new can join after this.';
-        if (!isOpen || openSeats <= 0) return lockNote;
-        if (cpuFill) return `${cpuFillNote} ${lockNote}`;
-        return `${openSeats} seat${openSeats === 1 ? ' is' : 's are'} still open - the ${isDraft ? 'draft' : 'season'} runs with the ${slots.length} teams here. Turn on CPU teams if you want ${league.settings.team_count}.`;
-    }
-
-    const start = () => run('start', async () => {
-        if (isDraft) await startDraft(token, league.league_id, 1);
-        else await startWithEnteredTeams(token, league.league_id, nextSeasonNumber);
-        onStarted();
-    });
-    // Only members get the code
-    const joinCode = league.join_code;
-    const inviteLink = `${window.location.origin}/leagues/join/${joinCode}`;
-    const leagueLink = `${window.location.origin}/leagues/${league.league_id}`;
-
-    const hasInvite = (isOpen && !!joinCode) || isCommissioner;
 
     async function run(key: string, action: () => Promise<void>) {
         setBusy(key);
@@ -121,13 +75,6 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
         } finally {
             setBusy(null);
         }
-    }
-
-    function copy(text: string, which: 'code' | 'link') {
-        navigator.clipboard?.writeText(text).then(() => {
-            setCopied(which);
-            window.setTimeout(() => setCopied(null), 1500);
-        });
     }
 
     const handleRemove = (slot: LeagueSlot) => run(`remove-${slot.slot_id}`, async () => {
@@ -159,20 +106,6 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
     });
 
     const checkEntries = () => run('check', async () => onStateChange(await checkLeagueEntries(token, league.league_id)));
-
-    async function saveAccess(patch: Partial<LeagueAccess>) {
-        setSavingAccess(patch);
-        await run('access', async () => onStateChange(await updateLeague(token, league.league_id, patch)));
-        setSavingAccess(null);
-    }
-
-    const saveCpuFill = (cpuFill: boolean) => run('cpu-fill', async () => {
-        onStateChange(await updateLeague(token, league.league_id, { settings: { cpu_fill: cpuFill } }));
-    });
-
-    const answerRequest = (request: LeagueJoinRequest, approve: boolean) => run(`request-${request.user_id}`, async () => {
-        onStateChange(await answerLeagueRequest(token, league.league_id, request.user_id, approve));
-    });
 
     const renderSlot = (slot: LeagueSlot) => {
         const isMe = slot.user_id === userId;
@@ -280,53 +213,11 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
 
     return (
         <div className="flex flex-col gap-5">
-            {isCommissioner && isOpen && joinRequests.length > 0 && (
-                <JoinRequests requests={joinRequests} hasSeat={openSeats > 0} busy={busy} onAnswer={answerRequest} />
-            )}
+            {error && <InlineError size="md">{error}</InlineError>}
 
-            {/* On a wide screen the teams take the main column, with everything about running the league beside them */}
-            <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:items-start lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
-                {hasInvite && (
-                    <div className="flex flex-col gap-5 min-w-0 lg:col-start-2 lg:row-start-1">
-                        {isOpen && joinCode && (
-                            <section className="flex flex-col gap-2">
-                                <Heading level="panel" as="h2">Invite</Heading>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <div className="flex items-center gap-2 rounded-card border border-(--divider) bg-(--background-secondary) pl-3 pr-1 py-1">
-                                        <span className="font-display-upright text-[22px] leading-none tracking-[0.2em] text-(--text-primary) tabular-nums">{joinCode}</span>
-                                        <button type="button" onClick={() => copy(joinCode, 'code')} className={SECONDARY_SM} title="Copy code" aria-label="Copy code">
-                                            {copied === 'code' ? <FaCheck /> : <FaCopy />}
-                                        </button>
-                                    </div>
-                                    <button type="button" onClick={() => copy(inviteLink, 'link')} className={SECONDARY_SM}>
-                                        {copied === 'link' ? <FaCheck /> : <FaLink />}
-                                        {copied === 'link' ? 'Link copied' : 'Copy invite link'}
-                                    </button>
-                                </div>
-                            </section>
-                        )}
-
-                        {isCommissioner && (
-                            <section className="flex flex-col items-start gap-2">
-                                <div className="w-full max-w-xl">
-                                    <LeagueAccessFields access={league} onChange={saveAccess} saving={savingAccess} showApproval={isOpen} />
-                                </div>
-                                {league.visibility === 'public' && (league.is_pool_shared ? (
-                                    !isOpen && (
-                                        <button type="button" onClick={() => copy(leagueLink, 'link')} className={SECONDARY_SM}>
-                                            {copied === 'link' ? <FaCheck /> : <FaLink />}
-                                            {copied === 'link' ? 'Link copied' : 'Copy league link'}
-                                        </button>
-                                    )
-                                ) : (
-                                    <SoftNotice>A release in the card pool is private or unpublished now, so only members can see this league.</SoftNotice>
-                                ))}
-                            </section>
-                        )}
-                    </div>
-                )}
-
-                <div className="flex flex-col gap-5 min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-2">
+            {/* On a wide screen the teams take the main column, with the rules beside them */}
+            <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <div className="flex flex-col gap-5 min-w-0">
                     {isEnteringTeams && mySlots.map((slot, index) => (
                         <LeagueTeamEntry
                             key={slot.slot_id}
@@ -345,10 +236,10 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
 
                     <section className="flex flex-col gap-2">
                         <Heading level="panel" as="h2">Teams <span className="tabular-nums text-(--text-tertiary)">{slots.length}/{league.settings.team_count}</span></Heading>
-                        {isCommissioner && isOpen && (
-                            <div className="w-full max-w-xl">
-                                <CpuFillField isEnabled={cpuFill} onChange={saveCpuFill} isDisabled={busy !== null} />
-                            </div>
+                        {isCommissioner && misfits.length > 0 && (
+                            <button type="button" onClick={checkEntries} disabled={busy !== null} className={`${SECONDARY_SM} self-start`}>
+                                <FaArrowRotateRight className={busy === 'check' ? 'animate-spin' : ''} /> Check teams again
+                            </button>
                         )}
                         {divisions.length > 0 ? (
                             <div className="flex flex-col gap-4 mt-2">
@@ -392,43 +283,10 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
                     </section>
                 </div>
 
-                <div className={`flex flex-col gap-5 min-w-0 lg:col-start-2 ${hasInvite ? 'lg:row-start-2' : 'lg:row-start-1 lg:row-span-2'}`}>
-                    <section className="flex flex-col gap-2">
-                        <div className="flex items-center justify-between gap-3">
-                            <Heading level="panel" as="h2">Rules</Heading>
-                            {isCommissioner && isBetweenSeasons && (
-                                <button type="button" onClick={() => setIsEditingRules(true)} disabled={busy !== null} className={SECONDARY_SM}>
-                                    <FaPenToSquare /> Edit rules
-                                </button>
-                            )}
-                        </div>
-                        <LeagueRules rules={league} updates={isBetweenSeasons ? league.rule_changes : undefined} className="grid-cols-2 sm:grid-cols-4 lg:grid-cols-2" />
-                    </section>
-
-                    {error && <div className="lg:-order-2"><InlineError size="md">{error}</InlineError></div>}
-
-                    {isCommissioner && (isOpen || isEnteringTeams) && (
-                        <section className="flex flex-col items-start gap-1 lg:-order-1">
-                            <button
-                                type="button"
-                                onClick={start}
-                                disabled={busy !== null || !canStart}
-                                className={buttonClass('feature', 'md')}
-                            >
-                                {busy === 'start' ? <FaSpinner className="animate-spin" /> : <FaPlay className="text-[12px]" />}
-                                {isDraft ? 'Start draft' : `Start season ${nextSeasonNumber}`}
-                            </button>
-                            <span className="text-[11px] text-(--text-tertiary)">
-                                {startNote()}
-                            </span>
-                            {misfits.length > 0 && (
-                                <button type="button" onClick={checkEntries} disabled={busy !== null} className={SECONDARY_SM}>
-                                    <FaArrowRotateRight className={busy === 'check' ? 'animate-spin' : ''} /> Check teams again
-                                </button>
-                            )}
-                        </section>
-                    )}
-                </div>
+                <section className="flex flex-col gap-2 min-w-0">
+                    <Heading level="panel" as="h2">Rules</Heading>
+                    <LeagueRules rules={league} updates={isBetweenSeasons ? league.rule_changes : undefined} className="grid-cols-2 sm:grid-cols-4 lg:grid-cols-2" />
+                </section>
             </div>
             {pickingCpuTeamFor && (
                 <CpuTeamPicker
@@ -439,7 +297,6 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onStarte
                     onClose={() => setPickingCpuTeamFor(null)}
                 />
             )}
-            {isEditingRules && <EditRulesModal state={state} token={token} onSaved={onStateChange} onClose={() => setIsEditingRules(false)} />}
         </div>
     );
 }
@@ -465,54 +322,5 @@ function OpenSeats({ names, note }: { names: string[]; note: ReactNode }) {
                 </div>
             ))}
         </div>
-    );
-}
-
-type JoinRequestsProps = {
-    requests: LeagueJoinRequest[];
-    hasSeat: boolean;
-    /** The action in flight, `request-<user id>` for an answer here. */
-    busy: string | null;
-    onAnswer: (request: LeagueJoinRequest, approve: boolean) => void;
-};
-
-/** People waiting on the commissioner. Declined ones stay listed, so a no can be taken back. */
-function JoinRequests({ requests, hasSeat, busy, onAnswer }: JoinRequestsProps) {
-    return (
-        <section className="flex flex-col gap-2">
-            <Heading level="panel" as="h2">Requests to join</Heading>
-            <div className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
-                {requests.map(request => {
-                    const isDeclined = request.status === 'declined';
-                    const showsUsername = request.username && request.username !== request.display_name;
-                    return (
-                        <div key={request.user_id} className="flex items-center gap-3 px-3 py-2 bg-(--background-secondary)">
-                            <UserAvatar name={request.display_name} avatarUrl={request.avatar_url} size={32} />
-                            <div className="flex-1 min-w-0">
-                                <div className="text-[13px] font-bold text-(--text-primary) truncate">{request.display_name}</div>
-                                <div className="text-[11px] text-(--text-tertiary) truncate">
-                                    {[showsUsername && request.username, isDeclined ? 'Declined' : `Asked ${relativeTime(request.requested_at)}`].filter(Boolean).join(' · ')}
-                                </div>
-                            </div>
-                            {!isDeclined && (
-                                <button type="button" onClick={() => onAnswer(request, false)} disabled={busy !== null} className={SECONDARY_SM} title="Decline">
-                                    <FaXmark /> <span className="hidden sm:inline">Decline</span>
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => onAnswer(request, true)}
-                                disabled={busy !== null || !hasSeat}
-                                className={buttonClass(isDeclined ? 'secondary' : 'primary', 'sm')}
-                                title={hasSeat ? 'Approve' : 'No open seats'}
-                            >
-                                {busy === `request-${request.user_id}` ? <FaSpinner className="animate-spin" /> : <FaCheck />} Approve
-                            </button>
-                        </div>
-                    );
-                })}
-            </div>
-            {!hasSeat && <span className="text-[11px] text-(--text-tertiary)">The league is full. Remove a member to approve someone else.</span>}
-        </section>
     );
 }

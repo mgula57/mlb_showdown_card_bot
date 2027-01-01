@@ -16,7 +16,7 @@ type LeagueAccessFieldsProps = {
     showApproval?: boolean;
 };
 
-/** Who can find and join a league, for the New league form and the commissioner's Members tab. */
+/** Who can find and join a league, for the New league form and the Commissioner tab. */
 export function LeagueAccessFields({ access, onChange, saving = null, showApproval = true }: LeagueAccessFieldsProps) {
     return (
         <div className="flex flex-col gap-2">

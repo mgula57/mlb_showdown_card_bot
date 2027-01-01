@@ -88,7 +88,7 @@ class LeagueHistory:
     @staticmethod
     def _season_line(row: dict) -> dict:
         return {key: row[key] for key in ('season_number', 'status', 'wins', 'losses', 'finish', 'playoff_seed', 'is_division_winner',
-                                          'name', 'abbreviation', 'user_id', 'display_name')}
+                                          'name', 'abbreviation', 'user_id', 'manager')}
 
     # MARK: Leaders
 
@@ -143,10 +143,12 @@ class LeagueHistory:
 
     def _leader(self, value: float, rows: list[dict]) -> dict:
         seasons = sorted({row['season_number'] for row in rows})
-        teams = {row['slot_id']: self.team_by_season[(row['season_number'], row['slot_id'])]['abbreviation'] for row in rows}
+        team_rows = [self.team_by_season[(row['season_number'], row['slot_id'])] for row in rows]
+        teams = {team['slot_id']: team['abbreviation'] for team in team_rows}
         return {
             'card_id': rows[-1]['card_id'], 'card_year': rows[-1]['card_year'], 'name': rows[-1]['name'], 'value': round(value, 3),
-            'teams': list(teams.values()), 'seasons': seasons,
+            'teams': list(teams.values()), 'managers': list(dict.fromkeys(team['manager'] for team in team_rows)),
+            'seasons': seasons,
         }
 
     # MARK: Awards
@@ -225,7 +227,8 @@ class LeagueHistory:
                 continue
             holders = [row for row in rows if amount(row) == value]
             records.append({'label': label, 'value': f"{value:+d}" if 'differential' in label else str(value), 'holders': [
-                {'season_number': row['season_number'], 'slot_id': row['slot_id'], 'abbreviation': row['abbreviation'], 'name': row['name']} for row in holders
+                {'season_number': row['season_number'], 'slot_id': row['slot_id'], 'abbreviation': row['abbreviation'], 'name': row['name'],
+                 'manager': row['manager']} for row in holders
             ]})
         for key, label in (('margin', 'Biggest blowout'), ('runs', 'Most runs in a game')):
             game = extreme_games.get(key)
@@ -237,7 +240,8 @@ class LeagueHistory:
             team = next((row for row in self.teams if row['season_number'] == game['season_number'] and row['team_key'] == winner), None)
             if team is not None:
                 records.append({'label': label, 'value': f'{high}-{low}', 'holders': [{
-                    'season_number': game['season_number'], 'slot_id': team['slot_id'], 'abbreviation': winner, 'name': team['name'], 'opponent': loser,
+                    'season_number': game['season_number'], 'slot_id': team['slot_id'], 'abbreviation': winner, 'name': team['name'],
+                    'manager': team['manager'], 'opponent': loser,
                 }]})
         return records
 
@@ -263,7 +267,7 @@ class LeagueHistory:
                 'season_number': season_number,
                 'slot_id': slot_id,
                 'team': {key: team[key] for key in ('team_id', 'name', 'abbreviation', 'primary_color', 'secondary_color')},
-                'manager': team['display_name'],
+                'manager': team['manager'],
                 'regular': LeaguePlayerLines.values(LeaguePlayerLines.stats(regular), league.get((row['season_id'], row['player_type'])), weights) if regular else None,
                 'postseason': LeaguePlayerLines.values(LeaguePlayerLines.stats(postseason)) if postseason else None,
             })

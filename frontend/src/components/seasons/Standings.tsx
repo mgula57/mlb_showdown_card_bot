@@ -7,6 +7,7 @@ import { getContrastTextColor } from "../../functions/colors";
 
 import { Eyebrow } from '../shared/Eyebrow';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
+import { ManagerName } from '../shared/ManagerName';
 type StandingsProps = {
 	standingsEntries: [string, Standings[]][];
 	selectedSportId?: number;
@@ -50,14 +51,17 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 		return <StandingsSkeleton />;
 	}
 
+	// Managers need room beside the abbreviation: wider cards, tighter number columns
+	const hasManagers = divisionStandings.some(({ standing }) => standing.team_records?.some(record => record.manager));
+
 	return (
-		<div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4 sm:mt-0">
+		<div className={`grid gap-4 sm:mt-0 ${hasManagers ? 'grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(300px,1fr))]'}`}>
 			{divisionStandings.map(({ leagueAbbreviation, standing }, index) => {
 				const showPoints = standing.team_records?.[0]?.showdown_points !== undefined;
 				const title = standing.division?.name_short || standing.division?.name || leagueAbbreviation;
-				const rowTemplate = showPoints
-					? "grid-cols-[minmax(0,1fr)_4.5rem_3rem_3.5rem]"
-					: "grid-cols-[minmax(0,1fr)_4.5rem_3rem]";
+				const rowTemplate = hasManagers
+					? (showPoints ? "grid-cols-[minmax(0,1fr)_4.25rem_2.25rem_2.75rem]" : "grid-cols-[minmax(0,1fr)_4.25rem_2.25rem]")
+					: (showPoints ? "grid-cols-[minmax(0,1fr)_4.5rem_3rem_3.5rem]" : "grid-cols-[minmax(0,1fr)_4.5rem_3rem]");
 				return (
 					<div key={`${leagueAbbreviation}-${index}`} className="rounded-card border border-(--divider) bg-(--background-secondary) p-3">
 						<Eyebrow className="px-1 pb-2">
@@ -102,7 +106,7 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 											color: getContrastTextColor(backgroundColor),
 										}}
 									>
-										<span className="flex items-center gap-1.5 font-display-upright uppercase truncate">
+										<span className="flex items-center gap-1.5 min-w-0">
 											{isoCountryCode && (
 												<ReactCountryFlag
 													countryCode={isoCountryCode}
@@ -113,9 +117,10 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 													}}
 												/>
 											)}
-											{record.team.abbreviation || record.team.name}
+											<span className={`font-display-upright uppercase truncate ${record.manager ? 'shrink-0' : ''}`}>{record.team.abbreviation || record.team.name}</span>
+											<ManagerName manager={record.manager} onField />
 										</span>
-										<span className="text-center font-bold tabular-nums">
+										<span className="text-center font-bold tabular-nums whitespace-nowrap">
 											{record.league_record.wins}-{record.league_record.losses}
 										</span>
 										<span className="text-right font-bold tabular-nums">

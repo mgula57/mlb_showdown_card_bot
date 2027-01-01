@@ -164,7 +164,7 @@ def pitcher_row(slot: str, card_id: str, role: str, earned: int, expected_hr: fl
 
 
 def team_row(slot: str, wins: int, scored: int, allowed: int, number: int = 1, **more) -> dict:
-    return {'season_number': number, 'season_id': 's', 'slot_id': slot, 'team_id': f't{slot}', 'team_key': slot.upper(), 'abbreviation': slot.upper(), 'name': f'Team {slot}', 'user_id': 'u', 'display_name': slot,
+    return {'season_number': number, 'season_id': 's', 'slot_id': slot, 'team_id': f't{slot}', 'team_key': slot.upper(), 'abbreviation': slot.upper(), 'name': f'Team {slot}', 'user_id': 'u', 'display_name': slot, 'manager': f'@{slot}',
             'primary_color': None, 'secondary_color': None, 'status': 'complete', 'wins': wins, 'losses': 162 - wins, 'runs_scored': scored, 'runs_allowed': allowed, 'is_division_winner': False,
             'playoff_seed': None, 'finish': None, 'postseason_wins': 0, 'postseason_losses': 0, 'longest_win_streak': 5, 'longest_losing_streak': 4, **more}
 
@@ -361,6 +361,7 @@ check("two cards of one player are two careers", [(entry['card_id'], entry['valu
 moved = {**rows[0], 'slot_id': 'b', 'season_number': 2, 'season_id': 's2'}
 careers = {board['key']: board for board in history.leaders([*rows, moved])['career']}
 check("a career adds up a card's seasons and teams", (careers['hr']['entries'][0]['value'], len(careers['hr']['entries'][0]['teams'])) == (80, 2), careers['hr'])
+check("with everyone who managed it", careers['hr']['entries'][0]['managers'] == ['@a', '@b'], careers['hr'])
 check("a season is one line", leaders['season']['hr']['entries'][0]['value'] == 40)
 check("a few at bats don't win a batting title", [entry['card_id'] for entry in leaders['season']['ba']['entries']] == ['x-1998', 'x-2001'])
 awards = {1: {'mvp': [{'player': {'id': 'x-1998'}}, {'player': {'id': 'x-2001'}}], 'series_mvps': [{'round': 'WS', 'player': {'id': 'x-1998'}}]}, 2: None}

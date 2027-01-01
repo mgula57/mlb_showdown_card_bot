@@ -3,7 +3,8 @@
  * page. URL shape:
  *   /leagues                         list
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
- *   /leagues/:id[/members|season|report|history]
+ *   /leagues/:id[/members|season|rosters|report|history|commissioner]
+ *   /leagues/:id/rosters/:slot       one team's roster, editable when it's mine
  *   /leagues/:id/report/:n/:slot     one team's report for a season
  *   /leagues/:id/history/:view       all-time standings, leaders or records
  *   /leagues/:id/players/:card       one card's seasons in the league
@@ -33,7 +34,7 @@ import { NewLeagueModal } from './NewLeagueModal';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
-const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'report', 'history'];
+const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'rosters', 'report', 'history', 'commissioner'];
 const px = 'px-4 sm:px-8';
 const GRID = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
 const TOUCH_TARGET = 'max-sm:min-h-11';

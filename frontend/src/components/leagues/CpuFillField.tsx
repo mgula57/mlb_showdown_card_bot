@@ -6,7 +6,7 @@ type CpuFillFieldProps = {
     isDisabled?: boolean;
 };
 
-/** Whether CPU teams take the seats nobody joined, for the New league form and the commissioner's Members tab. */
+/** Whether CPU teams take the seats nobody joined, for the New league form and the Commissioner tab. */
 export function CpuFillField({ isEnabled, onChange, isDisabled = false }: CpuFillFieldProps) {
     return (
         <FormEnabler

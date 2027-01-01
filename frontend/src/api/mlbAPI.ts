@@ -585,6 +585,8 @@ export interface Record {
 export interface TeamRecords {
 
     team: Team;
+    /** Who manages it, in a league of users. Never set for real clubs. */
+    manager?: string;
     season: number;
 
     league_record: Record;

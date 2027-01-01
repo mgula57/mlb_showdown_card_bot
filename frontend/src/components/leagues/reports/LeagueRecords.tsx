@@ -1,5 +1,6 @@
 import type { LeagueRecord } from '../../../api/leagues';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
+import { ManagerName } from '../../shared/ManagerName';
 import { EmptyState } from '../../shared/EmptyState';
 
 /** The league's record book: the number, then whoever holds it. */
@@ -12,9 +13,10 @@ export function LeagueRecords({ records }: { records: LeagueRecord[] }) {
                     <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>{label}</span>
                     <span className="font-display-upright text-[30px] leading-none tabular-nums text-(--text-primary)">{value}</span>
                     <ul className="flex flex-col text-[12px] text-(--text-secondary)">
-                        {holders.slice(0, 3).map(({ season_number, slot_id, name, opponent }) => (
-                            <li key={`${season_number}:${slot_id}`} className="truncate" title={name}>
-                                <span className="font-semibold">{name}</span>{opponent && ` over ${opponent}`}, S{season_number}
+                        {holders.slice(0, 3).map(({ season_number, slot_id, name, manager, opponent }) => (
+                            <li key={`${season_number}:${slot_id}`} className="flex flex-col" title={name}>
+                                <span className="truncate"><span className="font-semibold">{name}</span>{opponent && ` over ${opponent}`}, S{season_number}</span>
+                                <ManagerName manager={manager} />
                             </li>
                         ))}
                         {holders.length > 3 && <li className="text-(--text-tertiary)">and {holders.length - 3} more</li>}

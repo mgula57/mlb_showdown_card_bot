@@ -9,6 +9,7 @@ import { InlineError } from '../shared/InlineError';
 import { Modal } from '../shared/Modal';
 import { ProblemList } from '../shared/ProblemList';
 import { TeamChip } from '../shared/TeamChip';
+import { ManagerName } from '../shared/ManagerName';
 import { buttonClass } from '../shared/buttonStyles';
 import { checkBoxClass } from '../shared/fieldStyles';
 import { TeamSearchInput } from '../team_builder/TeamSearchInput';
@@ -194,7 +195,7 @@ export function CpuTeamPicker({ state, slot, token, onStateChange, onClose }: Cp
                                                 <TeamChip team={leagueTeamIdentity(team)} className="shrink-0" />
                                                 <span className="flex-1 min-w-0 flex flex-col">
                                                     <span className="text-[13px] font-bold text-(--text-primary) truncate">{team.name}</span>
-                                                    {source !== MY_TEAMS && team.creator_username && <span className="text-[11px] text-(--text-tertiary) truncate">@{team.creator_username}</span>}
+                                                    {source !== MY_TEAMS && team.creator_username && <ManagerName manager={`@${team.creator_username}`} />}
                                                 </span>
                                                 {option.points !== null && <span className="shrink-0 text-[12px] text-(--text-secondary) tabular-nums">{Math.round(option.points)} pts</span>}
                                             </button>
