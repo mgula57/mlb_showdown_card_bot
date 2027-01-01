@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from ..core.card.showdown_player_card import ShowdownPlayerCard
 from ..core.database.postgres_db import PostgresDB
 from ..core.league import (
-    DraftConflict, DraftError, LeagueAlignment, LeagueCardPool, LeagueClubLooks, LeagueCommissioners, LeagueDraft, LeagueListItem, LeagueHistory, LeagueRecap, LeagueRosterMove, LeagueRules, LeagueSeasonAwards, LeagueSeasonCards, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
+    DraftConflict, DraftError, LeagueAlignment, LeagueCardPool, LeagueClubLooks, LeagueCommissioners, LeagueDraft, LeagueListItem, LeagueHistory, LeagueReadiness, LeagueRecap, LeagueRosterMove, LeagueRules, LeagueSeasonAwards, LeagueSeasonCards, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
     LeagueTeamEntries, LeagueTeamPreviews, LeagueTeamReport, SeasonConfig, SimTarget,
 )
 from ..core.notifications import NotificationKind, Notifier
@@ -1369,6 +1369,49 @@ def update_season_config(league_id: str, season_number: int):
         if not db.update_league_season_config(season['season_id'], config.model_dump()):
             raise _ApiError('The schedule is locked once the season starts', 409)
         return jsonify(_season_payload(context, db, context.season(db, season_number))), 200
+
+
+def _parse_ready_by(value) -> Optional[datetime]:
+    if value is None:
+        return None
+    try:
+        ready_by = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except ValueError:
+        raise _ApiError('ready_by must be a date and time')
+    if ready_by.tzinfo is None:
+        raise _ApiError('ready_by needs a time zone')
+    return ready_by
+
+
+@leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/ready_by', methods=['PUT'])
+@require_auth
+@_json_errors
+def set_season_ready_by(league_id: str, season_number: int):
+    """`{"ready_by": ISO time with its zone, or null for none}`: when every team counts as ready."""
+    ready_by = _parse_ready_by((request.get_json(silent=True) or {}).get('ready_by'))
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        LeagueReadiness(db, context.season(db, season_number)).set_deadline(ready_by)
+        payload = _season_payload(context, db, context.season(db, season_number))
+        if ready_by is not None:
+            Notifier(db).league_lineups_due(context.league, payload['teams'], g.user_id)
+        return jsonify(payload), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/teams/<slot_id>/ready', methods=['PUT'])
+@require_auth
+@_json_errors
+def set_team_ready(league_id: str, season_number: int, slot_id: str):
+    """`{"ready": true | false}`: a manager's own lineup is set, or isn't after all."""
+    is_ready = (request.get_json(silent=True) or {}).get('ready')
+    if not isinstance(is_ready, bool):
+        raise _ApiError('ready must be true or false')
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id)
+        season = context.season(db, season_number)
+        if LeagueReadiness(db, season).set_ready(context.my_slot(slot_id)['slot_id'], is_ready):
+            Notifier(db).league_all_ready(context.league, g.user_id)
+        return jsonify(_season_payload(context, db, season)), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/start', methods=['POST'])

@@ -82,6 +82,11 @@ export function formatShortDate(iso: string): string {
     return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** "Fri, Jan 2, 8:00 PM" in the viewer's locale and time zone. */
+export function formatDateTime(iso: string): string {
+    return new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 /** Up to two initials from a username or email - split on the separators those usually carry. */
 export function userInitials(name: string | null | undefined): string {
     return (name ?? '')

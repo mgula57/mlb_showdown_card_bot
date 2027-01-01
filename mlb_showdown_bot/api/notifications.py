@@ -15,18 +15,24 @@ notifications_bp = Blueprint('notifications', __name__)
 _PAGE_SIZE = 20
 # Enough for any one click in the panel
 _MAX_IDS_PER_READ = 100
+# `status` values, and the read state each one lists. The panel calls unread "open" and read "cleared"
+_STATUS_IS_READ = {'open': False, 'cleared': True}
 
 
 @notifications_bp.route('/notifications', methods=['GET'])
 @require_auth
 def get_notifications():
-    """A page of notifications, newest first, plus the unread count. `cursor` is a previous page's `next_cursor`."""
+    """A page of notifications, newest first, plus the unread count. `cursor` is a previous page's `next_cursor`.
+    `status` lists only the `open` (unread) or `cleared` (read) ones; without it, both."""
     try:
+        status = request.args.get('status')
+        if status is not None and status not in _STATUS_IS_READ:
+            return jsonify({'error': 'Invalid status'}), 400
         before, error = CommentRequest.cursor(request.args.get('cursor'))
         if error:
             return jsonify({'error': error}), 400
         with PostgresDB() as db:
-            page = db.get_notifications(g.user_id, limit=_PAGE_SIZE, before=before)
+            page = db.get_notifications(g.user_id, limit=_PAGE_SIZE, before=before, is_read=_STATUS_IS_READ.get(status))
             page['unread_count'] = db.count_unread_notifications(g.user_id)
         return jsonify(page), 200
     except Exception as exc:

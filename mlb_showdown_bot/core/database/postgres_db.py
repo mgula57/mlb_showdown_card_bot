@@ -9890,13 +9890,14 @@ class PostgresDB:
             """, (list(user_ids),))
             return {row[0]: row[1] for row in cur.fetchall()}
 
-    def get_notifications(self, user_id: str, limit: int = 20, before: tuple[str, str] | None = None) -> dict:
+    def get_notifications(self, user_id: str, limit: int = 20, before: tuple[str, str] | None = None, is_read: bool | None = None) -> dict:
         """A page of a user's notifications, newest first, with who did it, what it's about and, for a
         comment, the start of it. `before` is the (created_at, id) of the last one on the previous page.
-        Returns `notifications` and `next_cursor`."""
+        `is_read` keeps only the read or only the unread ones. Returns `notifications` and `next_cursor`."""
         if not self.connection:
             return {'notifications': [], 'next_cursor': None}
         cursor_clause = "AND (n.created_at, n.id) < (%(before_at)s::timestamptz, %(before_id)s::uuid)" if before else ""
+        read_clause = "" if is_read is None else f"AND n.read_at IS {'NOT NULL' if is_read else 'NULL'}"
         with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(f"""
                 SELECT n.id, n.kind, n.subject_type, n.subject_id, n.comment_id, n.created_at, n.read_at,
@@ -9908,6 +9909,7 @@ class PostgresDB:
                   LEFT JOIN public.profiles p ON p.id::text = n.actor_id
                   LEFT JOIN internal.user_settings us ON us.user_id = n.actor_id
                   {self._NOTIFICATION_WHERE}
+                  {read_clause}
                   {cursor_clause}
                  ORDER BY n.created_at DESC, n.id DESC
                  LIMIT %(limit)s
@@ -14322,6 +14324,10 @@ class PostgresDB:
             # THE TEAM'S OWN `{abbreviation, primary_color, secondary_color}` WHILE IT SHOWS ITS MLB CLUB'S. NULL = IT SHOWS ITS OWN
             cur.execute("ALTER TABLE internal.league_team ADD COLUMN IF NOT EXISTS own_look JSONB;")
 
+            # WHILE LINEUPS ARE BEING SET (`LeagueReadiness`): WHEN A MANAGER SAID THEIRS IS, AND WHEN EVERY TEAM COUNTS AS READY
+            cur.execute("ALTER TABLE internal.league_team ADD COLUMN IF NOT EXISTS ready_at TIMESTAMP WITH TIME ZONE;")
+            cur.execute("ALTER TABLE internal.league_season ADD COLUMN IF NOT EXISTS ready_by TIMESTAMP WITH TIME ZONE;")
+
             # `card_data` freezes the full card at pick time, so it plays the same all season even
             # if the archive card behind the release snapshot is rebuilt. No FK on release_card_id:
             # the card may later leave its edition, and the pick must survive that.
@@ -14610,6 +14616,10 @@ class PostgresDB:
              LIMIT %(limit)s
         """, limit=limit)
 
+    # WHETHER A TEAM IS READY FOR ITS SEASON TO START (`LeagueReadiness`), OF `league_team lt`, ITS `league_slot ls` AND
+    # ITS `league_season s`
+    _LEAGUE_TEAM_IS_READY = "(ls.user_id IS NULL OR ls.is_cpu_controlled OR lt.ready_at IS NOT NULL OR COALESCE(s.ready_by <= NOW(), FALSE))"
+
     def _list_leagues(self, user_id: str, where: str, **params) -> list[dict]:
         """List rows for the leagues matching `where` (conditions on `l`, then any ORDER BY / LIMIT): the
         commissioner's name, slot count (`member_count`), `user_id`'s own join request, and the latest season's
@@ -14635,12 +14645,13 @@ class PostgresDB:
                                   json_build_object(
                                       'team_id', t.team_id, 'user_id', t.user_id, 'name', t.name, 'abbreviation', t.abbreviation,
                                       'primary_color', t.primary_color, 'secondary_color', t.secondary_color,
-                                      'logo_url', t.logo_url, 'avatar_url', tus.avatar_url
-                                  ) ORDER BY tm.draft_slot NULLS LAST
+                                      'logo_url', t.logo_url, 'avatar_url', tus.avatar_url,
+                                      'is_ready', {self._LEAGUE_TEAM_IS_READY}
+                                  ) ORDER BY ls.draft_slot NULLS LAST
                               )
                          FROM internal.league_team lt
                          JOIN internal.user_teams t ON t.team_id = lt.team_id
-                         JOIN internal.league_slot tm ON tm.slot_id = lt.slot_id
+                         JOIN internal.league_slot ls ON ls.slot_id = lt.slot_id
                          LEFT JOIN internal.user_settings tus ON tus.user_id = t.user_id
                         WHERE lt.season_id = s.season_id
                    ), '[]'::json) AS teams,
@@ -14661,7 +14672,7 @@ class PostgresDB:
                    ) AS unwatched_games
               FROM internal.league l
               LEFT JOIN LATERAL (
-                  SELECT season_id, season_number, status, config, summary, champion_team_id, last_day FROM internal.league_season
+                  SELECT season_id, season_number, status, config, summary, champion_team_id, last_day, ready_by FROM internal.league_season
                    WHERE league_id = l.league_id ORDER BY season_number DESC LIMIT 1
               ) s ON TRUE
              WHERE {where}
@@ -15109,6 +15120,11 @@ class PostgresDB:
                     """,
                     (user_id, slot_id, [str(season['season_id']) for season in seasons]),
                 )
+                # THE OLD MANAGER SAID IT WAS READY, NOT THE NEW ONE
+                cur.execute(
+                    "UPDATE internal.league_team SET ready_at = NULL WHERE slot_id = %s::uuid AND season_id = ANY(%s::uuid[])",
+                    (slot_id, [str(season['season_id']) for season in seasons]),
+                )
                 if inherited_fields is not None:
                     self._enter_inherited_team(cur, slot_id, user_id, inherited_fields)
                 self._drop_departed_commissioners(cur, league_id)
@@ -15205,7 +15221,7 @@ class PostgresDB:
     # `state` (the sim carry-over) is deliberately left out - only the season runner reads it, via
     # `get_league_season_state`.
     _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, status, config, rules, seed, champion_team_id, awards, summary,
-        created_at, completed_at, last_day, job_status, job_progress, job_total, job_error, job_started_at"""
+        created_at, completed_at, last_day, ready_by, job_status, job_progress, job_total, job_error, job_started_at"""
     _LEAGUE_SEASON_UUID_FIELDS = ('season_id', 'league_id', 'champion_team_id')
 
     def start_league_season(self, league_id: str, season_number: int, status: str, draft_slots: dict[str, int],
@@ -15466,6 +15482,32 @@ class PostgresDB:
             cur.execute(
                 "UPDATE internal.league_season SET config = %s WHERE season_id = %s::uuid AND status IN ('drafting', 'setup')",
                 (extras.Json(config), season_id),
+            )
+            return cur.rowcount > 0
+
+    def set_league_season_ready_by(self, season_id: str, ready_by: datetime | None) -> bool:
+        """Set or clear when every team counts as ready. False if the season isn't in `setup`."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                "UPDATE internal.league_season SET ready_by = %s WHERE season_id = %s::uuid AND status = 'setup'",
+                (ready_by, season_id),
+            )
+            return cur.rowcount > 0
+
+    def set_league_team_ready(self, season_id: str, slot_id: str, is_ready: bool) -> bool:
+        """Record that a team's manager is ready, or isn't anymore. False if the season isn't in `setup`."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE internal.league_team lt SET ready_at = CASE WHEN %s THEN COALESCE(lt.ready_at, NOW()) END
+                  FROM internal.league_season s
+                 WHERE s.season_id = lt.season_id AND s.status = 'setup' AND lt.season_id = %s::uuid AND lt.slot_id = %s::uuid
+                """,
+                (is_ready, season_id, slot_id),
             )
             return cur.rowcount > 0
 
@@ -16031,7 +16073,8 @@ class PostgresDB:
         rows = self.execute_query(
             f"""
             SELECT lt.season_id, lt.slot_id, lt.team_id, manager.user_id, manager.display_name, manager.manager, ls.draft_slot, ls.is_cpu_controlled,
-                   t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url, lt.own_look IS NOT NULL AS has_club_look
+                   t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url, lt.own_look IS NOT NULL AS has_club_look,
+                   {self._LEAGUE_TEAM_IS_READY} AS is_ready
               FROM internal.league_team lt
               JOIN internal.league_season s ON s.season_id = lt.season_id
               JOIN internal.league_slot ls ON ls.slot_id = lt.slot_id

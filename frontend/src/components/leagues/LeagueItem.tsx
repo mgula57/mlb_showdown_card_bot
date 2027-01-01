@@ -8,7 +8,7 @@ import { Heading } from '../shared/Heading';
 import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { LeagueColorRule, LeagueMark } from './LeagueLook';
-import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, waitingLabel } from './leagueUi';
+import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, readyCount, waitingLabel } from './leagueUi';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
  *  row needs the width of a full league. */
@@ -89,7 +89,7 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
                 </div>
                 <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-1 min-w-0">
-                        {isJoinable ? requestPlate(league) : <SeasonPlate league={league} isMyPick={!!myTeam?.is_on_the_clock} />}
+                        {isJoinable ? requestPlate(league) : <SeasonPlate league={league} isMyPick={!!myTeam?.is_on_the_clock} needsMyLineup={teams.some(team => team.user_id === userId && !team.is_ready)} />}
                     </div>
                     <SeasonProgress league={league} />
                 </div>
@@ -260,10 +260,11 @@ function PennantEmblem({ team, isMine }: { team: LeagueListTeam; isMine: boolean
     return null;
 }
 
-function SeasonPlate({ league, isMyPick }: { league: LeagueListItem; isMyPick: boolean }) {
+function SeasonPlate({ league, isMyPick, needsMyLineup }: { league: LeagueListItem; isMyPick: boolean; needsMyLineup: boolean }) {
     const status = league.current_season_status;
     if (!status) return <Plate variant="outline" size="sm">{waitingLabel(league.settings)}</Plate>;
     if (isMyPick) return <Plate variant="navy" size="sm">Your pick</Plate>;
+    if (status === 'setup' && needsMyLineup) return <Plate variant="navy" size="sm">Finalize your roster</Plate>;
     if (status === 'drafting') {
         return (
             <Plate variant="red" size="sm">
@@ -275,13 +276,14 @@ function SeasonPlate({ league, isMyPick }: { league: LeagueListItem; isMyPick: b
     return <Plate variant={status === 'regular' || status === 'postseason' ? 'ink' : 'outline'} size="sm">{SEASON_STATUS_LABEL[status]}</Plate>;
 }
 
-/** How far along things are, opposite the status plate: picks, games, or who won it all. */
+/** How far along things are, opposite the status plate: picks, teams ready, games, or who won it all. */
 function SeasonProgress({ league }: { league: LeagueListItem }) {
     const { teams, draft_pick, draft_total_picks, games_played, games_per_team, current_season_status: status } = league;
     const champion = teams.find(team => team.is_champion);
     const text = league.has_replay ? 'New games to watch'
         : !status ? `${league.member_count}/${league.settings.team_count} teams`
         : draft_pick !== null ? `Pick ${draft_pick} of ${draft_total_picks}`
+        : status === 'setup' ? `${readyCount(teams).join(' of ')} ready`
         : champion ? `${champion.abbreviation} won it all`
         : status === 'regular' && games_per_team ? `${games_played} of ${games_per_team} games`
         : null;

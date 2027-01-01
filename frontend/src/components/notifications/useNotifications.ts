@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    NOTIFICATIONS_EVENT, fetchNotifications, fetchUnreadNotificationCount, markNotificationsRead, type AppNotification,
+    NOTIFICATIONS_EVENT, fetchNotifications, fetchUnreadNotificationCount, markNotificationsRead,
+    type AppNotification, type NotificationStatus,
 } from '../../api/notifications';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 
@@ -10,11 +11,13 @@ const REALTIME_POLL_INTERVAL_MS = 5 * 60_000;
 
 /**
  * The signed-in user's notifications: the unread count, refreshed on each Realtime ping (when the server
- * has a channel for this user), polled while the tab is visible and on coming back to it, and the list,
- * loaded each time `isOpen` turns on (and on a ping while it's open). Marking read is optimistic.
+ * has a channel for this user), polled while the tab is visible and on coming back to it, and the list
+ * for one `status` (open or cleared), loaded each time `isOpen` turns on or the status changes (and on a
+ * ping while it's open). Clearing (marking read) is optimistic.
  */
 export function useNotifications(token: string | undefined, isOpen: boolean) {
     const [unreadCount, setUnreadCount] = useState(0);
+    const [status, setStatus] = useState<NotificationStatus>('open');
     const [notifications, setNotifications] = useState<AppNotification[]>([]);
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -64,22 +67,38 @@ export function useNotifications(token: string | undefined, isOpen: boolean) {
         };
     }, [token, refreshCount]);
 
+    // Each load of the list replaces the last; an answer to an earlier one (another status) is ignored
+    const loadIdRef = useRef(0);
+
     const load = useCallback(async () => {
         if (!token) return;
+        const loadId = ++loadIdRef.current;
         setLoading(true);
+        setLoadingMore(false);
         setError(null);
         try {
-            const page = await fetchNotifications(token);
-            if (tokenRef.current !== token) return;
+            const page = await fetchNotifications(token, status);
+            if (tokenRef.current !== token || loadIdRef.current !== loadId) return;
             setNotifications(page.notifications);
             setNextCursor(page.next_cursor);
             setUnreadCount(page.unread_count);
         } catch (e) {
-            setError(e instanceof Error ? e.message : "Couldn't load notifications.");
+            if (loadIdRef.current === loadId) setError(e instanceof Error ? e.message : "Couldn't load notifications.");
         } finally {
-            setLoading(false);
+            if (loadIdRef.current === loadId) setLoading(false);
         }
-    }, [token]);
+    }, [token, status]);
+
+    /** Shows the other list, emptied first so its skeleton shows while it loads. */
+    const changeStatus = useCallback((next: NotificationStatus) => {
+        if (next === status) return;
+        loadIdRef.current++;
+        setStatus(next);
+        setNotifications([]);
+        setNextCursor(null);
+        setError(null);
+        setLoading(true);
+    }, [status]);
 
     useEffect(() => {
         if (isOpen) load();
@@ -95,38 +114,47 @@ export function useNotifications(token: string | undefined, isOpen: boolean) {
 
     const loadMore = useCallback(async () => {
         if (!token || !nextCursor) return;
+        const loadId = loadIdRef.current;
         setLoadingMore(true);
+        setError(null);
         try {
-            const page = await fetchNotifications(token, nextCursor);
-            if (tokenRef.current !== token) return;
+            const page = await fetchNotifications(token, status, nextCursor);
+            if (tokenRef.current !== token || loadIdRef.current !== loadId) return;
             setNotifications(current => [...current, ...page.notifications]);
             setNextCursor(page.next_cursor);
             setUnreadCount(page.unread_count);
         } catch (e) {
-            setError(e instanceof Error ? e.message : "Couldn't load notifications.");
+            if (loadIdRef.current === loadId) setError(e instanceof Error ? e.message : "Couldn't load notifications.");
         } finally {
-            setLoadingMore(false);
+            if (loadIdRef.current === loadId) setLoadingMore(false);
         }
-    }, [token, nextCursor]);
+    }, [token, status, nextCursor]);
 
-    const markRead = useCallback(async (ids?: string[]) => {
+    // Clearing every loaded row one at a time brings in the next page
+    useEffect(() => {
+        if (isOpen && notifications.length === 0 && nextCursor && !loading && !loadingMore && !error) loadMore();
+    }, [isOpen, notifications.length, nextCursor, loading, loadingMore, error, loadMore]);
+
+    /** Clears the given notifications, or every open one (loaded or not) without `ids`. */
+    const clear = useCallback(async (ids?: string[]) => {
         if (!token) return;
-        const now = new Date().toISOString();
         const isTarget = (n: AppNotification) => !n.read_at && (!ids || ids.includes(n.id));
         const newlyRead = notifications.filter(isTarget).length;
         if (ids && newlyRead === 0) return;
-        setNotifications(current => current.map(n => isTarget(n) ? { ...n, read_at: now } : n));
+        setNotifications(current => current.filter(n => !isTarget(n)));
+        if (!ids) setNextCursor(null);
         setUnreadCount(count => ids ? Math.max(0, count - newlyRead) : 0);
         try {
             const { unread_count } = await markNotificationsRead(token, ids);
             if (tokenRef.current === token) setUnreadCount(unread_count);
         } catch {
-            // Shown read here either way; the next poll brings back the server's count
+            // Brings back what wasn't cleared. With the panel closed, the next poll corrects the count
+            if (isOpenRef.current) load();
         }
-    }, [token, notifications]);
+    }, [token, notifications, load]);
 
     return {
-        unreadCount, notifications, hasMore: !!nextCursor, loading, loadingMore, error,
-        retry: load, loadMore, markRead,
+        status, changeStatus, unreadCount, notifications, hasMore: !!nextCursor, loading, loadingMore, error,
+        retry: load, loadMore, clear,
     };
 }

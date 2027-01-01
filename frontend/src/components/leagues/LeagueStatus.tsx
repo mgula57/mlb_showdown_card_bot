@@ -2,13 +2,14 @@ import type { ReactNode } from 'react';
 import type { LeagueSeason, LeagueState } from '../../api/leagues';
 import { currentRound, postseasonProgress } from '../team_builder/sim/postseasonProgress';
 import { PostseasonOutPlate } from '../team_builder/sim/PostseasonOutPlate';
+import { formatDateTime } from '../../functions/formatters';
 import { Heading } from '../shared/Heading';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { PostseasonRounds } from './season/PostseasonRounds';
 import { SeasonChampion } from './season/SeasonChampion';
 import { gamesPlayed, teamPlace } from './season/seasonProgress';
 import { leaguePhase } from './leaguePhase';
-import { isDraftLeague, leagueChampion } from './leagueUi';
+import { isDraftLeague, isPastDeadline, leagueChampion, readyCount } from './leagueUi';
 
 /** Filling up, drafting, how far into the season or the postseason it is, a sim under way, or who won it all. */
 export function LeagueStatus({ state, shown }: { state: LeagueState; shown: LeagueSeason | null }) {
@@ -67,11 +68,15 @@ export function SeasonStatus({ state, shown }: { state: LeagueState; shown: Leag
         const total = shown.config.games_per_team;
         return <StatusLine label={label} title={title} progress={progress}>{total ? `${played} of ${total} games` : `${played} games played`}</StatusLine>;
     }
-    return (
-        <StatusLine label={label} title={title}>
-            {shown.status === 'drafting' ? 'The draft is under way' : shown.status === 'setup' && !state.is_commissioner && 'The commissioner starts the season'}
-        </StatusLine>
-    );
+    if (shown.status === 'setup') {
+        const [ready, total] = readyCount(state.teams);
+        return (
+            <StatusLine label={label} title={title} progress={progress}>
+                {ready} of {total} ready{shown.ready_by && !isPastDeadline(shown) && ` · Due ${formatDateTime(shown.ready_by)}`}
+            </StatusLine>
+        );
+    }
+    return <StatusLine label={label} title={title}>{shown.status === 'drafting' && 'The draft is under way'}</StatusLine>;
 }
 
 function StatusLabel({ children }: { children: ReactNode }) {

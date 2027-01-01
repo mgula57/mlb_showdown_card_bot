@@ -170,6 +170,8 @@ export type LeagueListTeam = {
     win_pct: number;
     is_champion: boolean;
     is_on_the_clock: boolean;
+    /** Only means something while the season is in `setup`, as on `LeagueTeam`. */
+    is_ready: boolean;
 };
 
 export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared' | 'uses_club_looks'> & {
@@ -269,6 +271,8 @@ export type LeagueSeason = {
     summary: SeasonSimSummary | null;
     /** The last day with games played, 0 before the first. */
     last_day: number;
+    /** When every team counts as ready to start. Null without a deadline. */
+    ready_by: string | null;
     created_at: string;
     completed_at: string | null;
     job_status: LeagueJobStatus;
@@ -296,6 +300,8 @@ export type LeagueTeam = {
     logo_url: string | null;
     /** Its abbreviation and colors are its MLB club's, so its manager can't change them. */
     has_club_look: boolean;
+    /** While rosters are being finalized: its manager said so, the deadline passed, or the CPU runs it. */
+    is_ready: boolean;
 };
 
 /** The team a manager has in for the next season of a league without a draft. */
@@ -967,6 +973,14 @@ export const fetchSeason = (token: string, leagueId: string, seasonNumber: numbe
 
 export const updateSeasonConfig = (token: string, leagueId: string, seasonNumber: number, config: SeasonConfig) =>
     request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/config`, token, { method: 'PUT', body: config });
+
+/** Whether my team's lineup is set for the season to start. */
+export const setTeamReady = (token: string, leagueId: string, seasonNumber: number, slotId: string, ready: boolean) =>
+    request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/teams/${slotId}/ready`, token, { method: 'PUT', body: { ready } });
+
+/** Commissioner: when every team counts as ready (an ISO time), or null for no deadline. */
+export const setReadyBy = (token: string, leagueId: string, seasonNumber: number, readyBy: string | null) =>
+    request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/ready_by`, token, { method: 'PUT', body: { ready_by: readyBy } });
 
 export const startSeason = (token: string, leagueId: string, seasonNumber: number) =>
     request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/start`, token, { method: 'POST' });

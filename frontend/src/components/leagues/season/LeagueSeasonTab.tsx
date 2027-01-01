@@ -7,6 +7,7 @@ import type { League, LeagueSeason, LeagueTeam } from '../../../api/leagues';
 import { CHAMPION_PANEL_CLASS, isMlbScheduleLeague, rosterPath, managersByTeam } from '../leagueUi';
 import { Heading } from '../../shared/Heading';
 import { ManagerName } from '../../shared/ManagerName';
+import { Plate } from '../../shared/Plate';
 import { EmptyState } from '../../shared/EmptyState';
 import { buttonClass } from '../../shared/buttonStyles';
 import { LeagueRules } from '../LeagueRules';
@@ -110,6 +111,7 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                                             <div className="text-[13px] font-bold text-(--text-primary) truncate">{team.name}</div>
                                             <div className="flex"><ManagerName manager={team.manager} /></div>
                                         </div>
+                                        {team.is_ready ? <Plate variant="success" size="sm">Ready</Plate> : <Plate variant="outline" size="sm">Not ready</Plate>}
                                         <ViewTeamButton leagueId={league.league_id} team={team} />
                                         {isMine(team) && (
                                             <button type="button" onClick={() => navigate(rosterPath(league.league_id, team.slot_id))} className={buttonClass('secondary', 'sm')}>

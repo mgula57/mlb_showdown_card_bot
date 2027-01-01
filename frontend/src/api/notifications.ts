@@ -10,7 +10,7 @@ export type NotificationKind =
     | 'comment_reply' | 'subject_comment' | 'release_remix'
     | 'league_join' | 'league_full' | 'league_request' | 'league_request_approved' | 'league_request_declined'
     | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_invite' | 'league_co_commissioner' | 'league_head_commissioner' | 'league_cpu_takeover'
-    | 'league_rules_changed' | 'league_season_start' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
+    | 'league_rules_changed' | 'league_season_start' | 'league_lineups_due' | 'league_all_ready' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
     | 'live_game_accepted' | 'live_game_final'
     | 'lobby_join' | 'lobby_start' | 'lobby_finished';
 
@@ -39,6 +39,9 @@ export type AppNotification = {
     actor_primary_color: string | null;
 };
 
+/** The panel's two lists: `open` is unread, `cleared` is read. */
+export type NotificationStatus = 'open' | 'cleared';
+
 export type NotificationPage = {
     notifications: AppNotification[];
     /** Pass back as `cursor` for the next page, or null at the end. */
@@ -56,7 +59,7 @@ export type NotificationPrefs = Partial<Record<NotificationGroup, boolean>>;
 export const NOTIFICATION_GROUPS: { group: NotificationGroup; label: string; description: string; /** Only listed for viewers with this feature. */ feature?: FeatureKey }[] = [
     { group: 'comments', label: 'Comments', description: 'Replies to your comments, and comments on your releases and teams' },
     { group: 'remixes', label: 'Remixes', description: 'Someone remixes one of your releases' },
-    { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, games simmed, and seasons ending' },
+    { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, roster deadlines, games simmed, and seasons ending' },
     { group: 'games', label: 'Live games', description: 'Your invite is accepted, or a game you play in is final', feature: 'live_games' },
     { group: 'lobbies', label: 'Sim lobbies', description: 'Joins to your lobby, and lobby seasons starting and finishing' },
 ];
@@ -78,6 +81,7 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_co_commissioner':
             case 'league_head_commissioner':
             case 'league_request': return `/leagues/${id}/commissioner`;
+            case 'league_lineups_due': return `/leagues/${id}/rosters`;
             default: return `/leagues/${id}`;
         }
         case 'league_invite': return notification.invite_code ? `/leagues/join/${notification.invite_code}` : '/leagues';
@@ -90,9 +94,9 @@ export function notificationPath(notification: AppNotification): string {
 // MARK: - REQUESTS
 // =============================================================================
 
-/** A page of the signed-in user's notifications, newest first, with their unread count. */
-export function fetchNotifications(token: string, cursor?: string | null): Promise<NotificationPage> {
-    return request(withCursor('/notifications', cursor), { headers: authHeaders(token) }, "Couldn't load notifications.");
+/** A page of the signed-in user's open or cleared notifications, newest first, with their unread count. */
+export function fetchNotifications(token: string, status: NotificationStatus, cursor?: string | null): Promise<NotificationPage> {
+    return request(withCursor(`/notifications?status=${status}`, cursor), { headers: authHeaders(token) }, "Couldn't load notifications.");
 }
 
 /** The unread count, and the Realtime topic that pings when it changes (null when the server only supports polling). */

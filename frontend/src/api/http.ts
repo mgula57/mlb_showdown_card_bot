@@ -18,5 +18,5 @@ export function authHeaders(token?: string): Record<string, string> {
 
 /** `path` with a page's `next_cursor` as `?cursor=`. */
 export function withCursor(path: string, cursor?: string | null): string {
-    return cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path;
+    return cursor ? `${path}${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(cursor)}` : path;
 }

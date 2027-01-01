@@ -59,6 +59,10 @@ class NotificationKind(str, Enum):
     LEAGUE_HEAD_COMMISSIONER = 'league_head_commissioner'
     # The commissioner started a season with the teams everyone brought (leagues without a draft)
     LEAGUE_SEASON_START = 'league_season_start'
+    # The commissioner set or moved the deadline for lineups (managers who aren't ready). At most one unread per league
+    LEAGUE_LINEUPS_DUE = 'league_lineups_due'
+    # The last manager got ready, so the season can start (commissioner). At most one unread per league
+    LEAGUE_ALL_READY = 'league_all_ready'
     # The commissioner had the CPU take over your drafting
     LEAGUE_CPU_TAKEOVER = 'league_cpu_takeover'
     # The commissioner simmed games. At most one unread per league, however many batches they play
@@ -102,6 +106,8 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_CO_COMMISSIONER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_HEAD_COMMISSIONER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_SEASON_START: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_LINEUPS_DUE: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_ALL_READY: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_CPU_TAKEOVER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_GAMES_PLAYED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_RULES_CHANGED: NotificationGroup.LEAGUES,
@@ -228,6 +234,15 @@ class Notifier:
     def league_season_started(self, league: dict, league_slots: list[dict], actor_id: str) -> None:
         """A season started without a draft: everyone can set their lineup."""
         self._send_league(league, actor_id, [m.get('user_id') for m in league_slots], NotificationKind.LEAGUE_SEASON_START)
+
+    @_best_effort
+    def league_lineups_due(self, league: dict, teams: list[dict], actor_id: str) -> None:
+        waiting_on = [team.get('user_id') for team in teams if not team['is_ready']]
+        self._send_league(league, actor_id, waiting_on, NotificationKind.LEAGUE_LINEUPS_DUE, skip_if_unread=True)
+
+    @_best_effort
+    def league_all_ready(self, league: dict, actor_id: str) -> None:
+        self._send_league(league, actor_id, LeagueCommissioners(league).user_ids, NotificationKind.LEAGUE_ALL_READY, skip_if_unread=True)
 
     @_best_effort
     def league_rules_changed(self, league: dict, league_slots: list[dict], actor_id: str) -> None:

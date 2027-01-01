@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaArrowRightToBracket, FaForward, FaPlay, FaRightToBracket, FaSpinner, FaUsers } from 'react-icons/fa6';
+import { FaArrowRightToBracket, FaCheck, FaClock, FaForward, FaPlay, FaRightToBracket, FaSpinner, FaUsers, FaXmark } from 'react-icons/fa6';
 import {
-    startDraft, startSeason, startWithEnteredTeams,
-    type LeagueSeason, type LeagueState,
+    setTeamReady, startDraft, startSeason, startWithEnteredTeams,
+    type LeagueSeason, type LeagueState, type LeagueTeam,
 } from '../../api/leagues';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
+import { RosterDeadlineModal } from './RosterDeadlineModal';
 import { NextSeasonModal } from './NextSeasonModal';
 import { leagueStart } from './leagueStart';
-import { errorMessage, isDraftLeague } from './leagueUi';
+import { errorMessage, isDraftLeague, isPastDeadline } from './leagueUi';
 
 export type LeagueActionsProps = {
     state: LeagueState;
@@ -37,6 +38,15 @@ type Action = {
     isBusy?: boolean;
 };
 
+/** "BOS, NYY and 3 more": the first few teams by name, since a league can have 30. */
+function waitingOnLabel(teams: LeagueTeam[]): string {
+    const MAX_NAMED = 3;
+    const named = teams.slice(0, teams.length > MAX_NAMED ? MAX_NAMED - 1 : MAX_NAMED).map(team => team.abbreviation);
+    const rest = teams.length - named.length;
+    const parts = rest > 0 ? [...named, `${rest} more`] : named;
+    return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+}
+
 /** Everything that moves a league along, beside its status: starting, drafting, simming, the next season. The first
  *  button is the main one. Mostly the commissioner's; others get joining and entering a team. Lays out as items of
  *  the status panel's wrapping row: its note before the buttons in a wide panel and on its own line in a narrow one,
@@ -47,6 +57,7 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [isNextSeasonOpen, setIsNextSeasonOpen] = useState(false);
+    const [isDeadlineOpen, setIsDeadlineOpen] = useState(false);
 
     const leagueId = league.league_id;
     const isVisitor = state.my_slot_ids.length === 0;
@@ -88,10 +99,30 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
         }
 
         if (status === 'setup') {
-            if (!isCommissioner) return { actions: [] };
+            // The team being looked at, unless the CPU runs it, which is always ready
+            const myTeam = state.teams.find(team => team.slot_id === state.my_slot_ids[0] && !team.is_cpu_controlled);
+            const isPast = isPastDeadline(season);
+            const ready = myTeam && serverAction('ready', myTeam.is_ready ? 'Not ready yet' : "I'm ready", myTeam.is_ready ? <FaXmark /> : <FaCheck />,
+                () => setTeamReady(token, leagueId, number, myTeam.slot_id, !myTeam.is_ready));
+            // The deadline passing readies everyone, which can't be taken back
+            const canTakeBack = myTeam?.is_ready && !isPast;
+            if (!isCommissioner) {
+                if (!ready || !myTeam) return { actions: [] };
+                return {
+                    actions: myTeam.is_ready && !canTakeBack ? [] : [ready],
+                    note: !myTeam.is_ready ? 'Finalize your lineup and rotation in Rosters, then say when you\'re ready.'
+                        : `${isPast ? 'The deadline has passed, so every team is ready.' : "You're ready."} You can still change your lineup until the commissioner starts the season.`,
+                };
+            }
+            const waitingOn = state.teams.filter(team => !team.is_ready);
             return {
-                actions: [serverAction('start', 'Start regular season', <FaPlay className="text-[11px]" />, () => startSeason(token, leagueId, number))],
-                note: 'Managers can set their lineups first. The schedule and team abbreviations lock once it starts.',
+                actions: [
+                    ...(ready && !myTeam?.is_ready ? [ready] : []),
+                    serverAction('start', 'Start regular season', <FaPlay className="text-[11px]" />, () => startSeason(token, leagueId, number)),
+                    { key: 'deadline', label: season.ready_by ? 'Change deadline' : 'Set a deadline', icon: <FaClock />, isDisabled: busy !== null, onClick: () => setIsDeadlineOpen(true) },
+                    ...(ready && canTakeBack ? [ready] : []),
+                ],
+                note: `${waitingOn.length > 0 ? `Waiting on ${waitingOnLabel(waitingOn)}. You can start without them.` : 'Every team is ready.'} The schedule and team abbreviations lock once it starts.`,
             };
         }
 
@@ -129,6 +160,9 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
                         </button>
                     ))}
                 </div>
+            )}
+            {isDeadlineOpen && season?.status === 'setup' && (
+                <RosterDeadlineModal season={season} token={token} onChange={onChange} onClose={() => setIsDeadlineOpen(false)} />
             )}
             {isNextSeasonOpen && season && (
                 <NextSeasonModal

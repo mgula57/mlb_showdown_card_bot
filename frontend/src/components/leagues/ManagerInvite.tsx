@@ -20,8 +20,8 @@ type Props = {
     onCancelled: () => void;
 };
 
-/** One team's invite, sent to a username or shared as a link. It lets whoever opens it, in the league or not, take the team over. The same one
- *  comes back each time until it's used or cancelled. */
+/** One team's invite, sent to a username or shared as a link. It lets whoever opens it, in the league or not, take
+ *  the team over. The same one comes back each time until it's used or cancelled. */
 export function ManagerInvite({ leagueId, slotId, token, note, onCancelled }: Props) {
     const { data: invite, error, refresh } = usePolling(() => createSlotInvite(token, leagueId, slotId), null, [leagueId, slotId]);
     const [isCancelling, setIsCancelling] = useState(false);

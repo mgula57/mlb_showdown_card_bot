@@ -1,20 +1,20 @@
 import type { LeagueSeason, LeagueState } from '../../api/leagues';
 import { currentRound } from '../team_builder/sim/postseasonProgress';
-import { SEASON_STATUS_LABEL, isDraftLeague, waitingLabel } from './leagueUi';
+import { SEASON_STATUS_LABEL, isDraftLeague, readyCount, waitingLabel } from './leagueUi';
 import { gamesPlayed } from './season/seasonProgress';
 
 export type LeaguePhase = {
     title: string;
     /** Happening right now: a draft or a sim. */
     isLive?: boolean;
-    /** Done and total: seats or teams in, games simmed, or games of the regular season. */
+    /** Done and total: seats or teams in, teams ready, games simmed, or games of the regular season. */
     progress?: [number, number];
     /** The postseason round being played. */
     round?: string;
 };
 
 /** Where a league is in its year, from filling up to the offseason, as far as `shown` can go without spoiling a replay. */
-export function leaguePhase({ league, slots, entries, season }: LeagueState, shown: LeagueSeason | null): LeaguePhase {
+export function leaguePhase({ league, slots, entries, season, teams }: LeagueState, shown: LeagueSeason | null): LeaguePhase {
     if (!season) {
         const { team_count: seats } = league.settings;
         // Once the seats are gone, it's the teams that are still to come
@@ -28,8 +28,9 @@ export function leaguePhase({ league, slots, entries, season }: LeagueState, sho
     const title = SEASON_STATUS_LABEL[shown.status];
     if (shown.status === 'drafting') return { title, isLive: true };
     if (shown.status === 'postseason') return { title, round: currentRound(shown.summary)?.label };
+    if (shown.status === 'setup') return { title, progress: readyCount(teams) };
     const total = shown.config.games_per_team;
-    return { title, progress: shown.status === 'regular' && total ? [gamesPlayed(shown.summary), total] : undefined };
+    return { title, progress: total ? [gamesPlayed(shown.summary), total] : undefined };
 }
 
 /** Whole percent done, rounded down so it only reads 100 at the end. */

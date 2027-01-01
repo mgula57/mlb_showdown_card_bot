@@ -83,7 +83,7 @@ export const CHAMPION_PANEL_CLASS = 'rounded-card border border-(--gold)/40 bg-[
 
 export const SEASON_STATUS_LABEL: Record<LeagueSeasonStatus, string> = {
     drafting: 'Drafting',
-    setup: 'Setting lineups',
+    setup: 'Finalizing rosters',
     regular: 'Regular season',
     postseason: 'Postseason',
     complete: 'Complete',
@@ -92,6 +92,12 @@ export const SEASON_STATUS_LABEL: Record<LeagueSeasonStatus, string> = {
 /** Whether managers can change their lineups right now. Mirrors `LeagueTeamGuard.update_error`. */
 export const canEditLeagueTeams = (season: Pick<LeagueSeason, 'status' | 'job_status'>): boolean =>
     ['setup', 'regular', 'postseason'].includes(season.status) && season.job_status !== 'running';
+
+/** Whether a season's roster deadline is behind us. */
+export const isPastDeadline = ({ ready_by: readyBy }: Pick<LeagueSeason, 'ready_by'>): boolean => !!readyBy && new Date(readyBy).getTime() <= Date.now();
+
+/** How many of a season's teams are ready for it to start, and how many there are. */
+export const readyCount = (teams: Pick<LeagueTeam, 'is_ready'>[]): [number, number] => [teams.filter(team => team.is_ready).length, teams.length];
 
 /** A team in the league page's Rosters tab. */
 export const rosterPath = (leagueId: string, slotId: string): string => `/leagues/${leagueId}/rosters/${slotId}`;

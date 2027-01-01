@@ -178,7 +178,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                 : { label: isDraft ? 'CPU drafts' : 'CPU builds', icon: <FaRobot />, title: isDraft ? `The CPU makes all of ${isMe ? 'your' : `${slot.display_name}'s`} picks until it's switched off` : cpuBuildsTitle, onSelect: () => toggleCpuControl(slot) },
             ] : []),
             ...(canPlace && !needsClub ? [{ label: placementLabel, icon: <FaLocationDot />, onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'placement' }) }] : []),
-            ...(canHandOver ? [{ label: 'Invite a new manager', icon: <FaUserPlus />, title: 'A link for someone to take this team over, even if they aren\'t in the league', onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'invite' }) }] : []),
+            ...(canHandOver ? [{ label: 'Invite a new manager', icon: <FaUserPlus />, title: 'Invite someone to take this team over by username or link, even if they aren\'t in the league', onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'invite' }) }] : []),
             ...(canHandOver && othersFor(slot).size > 0 ? [{ label: 'Change manager', icon: <FaUserPen />, onSelect: () => setOpened({ slotId: slot.slot_id, panel: 'manager' }) }] : []),
             ...(canRemove ? [{ label: isLeaving ? 'Leave league' : 'Remove team', icon: isLeaving ? <FaXmark /> : <FaUserMinus />, isDanger: true, onSelect: () => handleRemove(slot) }] : []),
         ];
