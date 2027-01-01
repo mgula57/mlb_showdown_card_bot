@@ -10,6 +10,8 @@ export type PlayerFilters = {
     league?: string[];
     team?: string[];
     hand?: string[];
+    /** `['false']` leaves out small sample sizes. */
+    include_small_sample_size?: string[];
 };
 
 export const HAND_OPTIONS: { value: string; label: string }[] = [

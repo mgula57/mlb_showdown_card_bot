@@ -8,8 +8,8 @@ import { authHeaders, request, withCursor } from "./http";
 export type NotificationKind =
     | 'comment_reply' | 'subject_comment' | 'release_remix'
     | 'league_join' | 'league_full' | 'league_request' | 'league_request_approved' | 'league_request_declined'
-    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_cpu_takeover'
-    | 'league_season_start' | 'league_regular_season_end' | 'league_season_complete'
+    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_cpu_takeover'
+    | 'league_rules_changed' | 'league_season_start' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
     | 'live_game_accepted' | 'live_game_final'
     | 'lobby_join' | 'lobby_start' | 'lobby_finished';
 
@@ -53,7 +53,7 @@ export type NotificationPrefs = Partial<Record<NotificationGroup, boolean>>;
 export const NOTIFICATION_GROUPS: { group: NotificationGroup; label: string; description: string }[] = [
     { group: 'comments', label: 'Comments', description: 'Replies to your comments, and comments on your releases and teams' },
     { group: 'remixes', label: 'Remixes', description: 'Someone remixes one of your releases' },
-    { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, and seasons ending' },
+    { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, games simmed, and seasons ending' },
     { group: 'games', label: 'Live games', description: 'Your invite is accepted, or a game you play in is final' },
     { group: 'lobbies', label: 'Sim lobbies', description: 'Joins to your lobby, and lobby seasons starting and finishing' },
 ];
@@ -70,6 +70,7 @@ export function notificationPath(notification: AppNotification): string {
         case 'league': switch (notification.kind) {
             case 'league_removed':
             case 'league_request_declined': return '/leagues';
+            case 'league_team_assigned':
             case 'league_cpu_takeover':
             case 'league_request': return `/leagues/${id}/members`;
             default: return `/leagues/${id}`;

@@ -45,20 +45,19 @@ export function DraftClockSkeleton() {
 type ClockProps = {
     draft: DraftState;
     view: DraftView;
-    myMemberId: string | null;
     isCommissioner: boolean;
     autoPicking: boolean;
     onAutoPick: () => void;
-    /** Hand all my picks to the CPU. Missing for spectators. */
+    /** Hand my active team's picks to the CPU. Missing for spectators. */
     onHandToCpu?: () => void;
     handingToCpu: boolean;
     onOpenBigBoard: () => void;
 };
 
 /** Who's on the clock and the draft actions - lives in the top bar. */
-export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPicking, onAutoPick, onHandToCpu, handingToCpu, onOpenBigBoard }: ClockProps) {
-    const { onTheClock, isMyTurn, isComplete, isCpuPickingForMe } = view;
-    const picksUntilMine = myMemberId ? draft.upcoming.findIndex(p => p.member_id === myMemberId) : -1;
+export function DraftClock({ draft, view, isCommissioner, autoPicking, onAutoPick, onHandToCpu, handingToCpu, onOpenBigBoard }: ClockProps) {
+    const { onTheClock, isMyTurn, isComplete, isCpuPickingForMe, activeSlotId } = view;
+    const picksUntilMine = draft.upcoming.findIndex(p => p.slot_id === activeSlotId);
     const canAutoPick = !isComplete && (isMyTurn || isCommissioner);
 
     return (
@@ -104,13 +103,12 @@ export function DraftClock({ draft, view, myMemberId, isCommissioner, autoPickin
     );
 }
 
-type StripPick = { overall_pick: number; round: number; member_id: string; name?: string; points?: number };
+type StripPick = { overall_pick: number; round: number; slot_id: string; name?: string; points?: number };
 type PickKind = 'past' | 'current' | 'mine' | 'future';
 
 type StripProps = {
     draft: DraftState;
     view: DraftView;
-    myMemberId: string | null;
 };
 
 /**
@@ -119,7 +117,7 @@ type StripProps = {
  * with a "Now" button to jump back once it's scrolled out of view.
  * A full-bleed band under the top bar, so chips scroll straight off the screen edges.
  */
-export function DraftPickStrip({ draft, view, myMemberId }: StripProps) {
+export function DraftPickStrip({ draft, view }: StripProps) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const currentRef = useRef<HTMLDivElement>(null);
     const hasScrolled = useRef(false);
@@ -160,7 +158,7 @@ export function DraftPickStrip({ draft, view, myMemberId }: StripProps) {
                     const newRound = index === 0 || strip[index - 1].round !== pick.round;
                     const kind: PickKind = pick.name ? 'past'
                         : pick.overall_pick === draft.next_pick ? 'current'
-                        : pick.member_id === myMemberId ? 'mine'
+                        : view.isMine(pick.slot_id) ? 'mine'
                         : 'future';
                     return (
                         <Fragment key={pick.overall_pick}>
@@ -170,9 +168,9 @@ export function DraftPickStrip({ draft, view, myMemberId }: StripProps) {
                             <PickChip
                                 ref={kind === 'current' ? currentRef : undefined}
                                 pick={pick}
-                                team={view.teamsByMember.get(pick.member_id)}
+                                team={view.teamsBySlot.get(pick.slot_id)}
                                 kind={kind}
-                                isMine={pick.member_id === myMemberId}
+                                isMine={view.isMine(pick.slot_id)}
                             />
                         </Fragment>
                     );

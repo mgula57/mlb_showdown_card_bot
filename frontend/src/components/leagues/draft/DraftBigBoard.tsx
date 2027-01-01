@@ -49,7 +49,7 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     const seasonNumber = league?.season?.season_number ?? null;
     const { data } = useLeagueDraft(token, leagueId, seasonNumber);
     const draft = data?.draft ?? null;
-    const view = useMemo(() => (draft ? draftView(draft, null) : null), [draft]);
+    const view = useMemo(() => (draft ? draftView(draft, []) : null), [draft]);
     const settings = league?.league.settings ?? null;
     const pickSlots = useMemo(
         () => (settings ? draft?.picks ?? [] : []).map(pick => pickCardRef(pick, settings!)),
@@ -92,7 +92,7 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     }, [draft]);
 
     const lastPick = view?.lastPick ?? null;
-    const lastPickTeam = lastPick ? view?.teamsByMember.get(lastPick.member_id) : null;
+    const lastPickTeam = lastPick ? view?.teamsBySlot.get(lastPick.slot_id) : null;
 
     return (
         <div ref={rootRef} className="dark fixed inset-0 z-[60] flex flex-col gap-[1.5vh] p-[2vh] bg-(--background-primary) text-(--text-primary) overflow-hidden">
@@ -141,7 +141,7 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
                     </div>
                     <div className="flex-1 min-w-0 min-h-0">
                         {draft && view ? (
-                            <DraftBoard draft={draft} view={view} myMemberId={null} size="big" rounds={rounds} />
+                            <DraftBoard draft={draft} view={view} size="big" rounds={rounds} />
                         ) : (
                             <div aria-hidden className="h-full rounded-card bg-(--background-tertiary) animate-pulse" />
                         )}
@@ -152,13 +152,13 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
                     {draft && view && settings
                         ? view.teams.map(team => (
                             <DraftTeamFieldView
-                                key={team.member_id}
+                                key={team.slot_id}
                                 team={team}
                                 picks={draft.picks}
                                 settings={settings}
                                 cards={cardMap}
                                 isLoadingCards={cardsLoading}
-                                isOnTheClock={draft.on_the_clock_member_id === team.member_id}
+                                isOnTheClock={draft.on_the_clock_slot_id === team.slot_id}
                             />
                         ))
                         : Array.from({ length: 4 }, (_, i) => <DraftTeamFieldViewSkeleton key={i} />)}
@@ -198,10 +198,10 @@ function TeamStandings({ draft, view, settings }: { draft: DraftState; view: Dra
         <div className="flex flex-col gap-[1vh]">
             {view.teams.map(team => {
                 const roster = teamRoster(draft.picks, team, settings);
-                const isOnTheClock = draft.on_the_clock_member_id === team.member_id;
+                const isOnTheClock = draft.on_the_clock_slot_id === team.slot_id;
                 return (
                     <div
-                        key={team.member_id}
+                        key={team.slot_id}
                         className={`rounded-card border px-3 py-2 bg-(--background-secondary) ${isOnTheClock ? 'border-(--showdown-blue) ring-1 ring-(--showdown-blue)' : 'border-(--divider)'}`}
                     >
                         <DraftTeamSummary team={team} points={roster.points} picksMade={roster.picksMade} settings={settings} isOnTheClock={isOnTheClock} />

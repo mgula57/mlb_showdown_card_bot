@@ -14,7 +14,7 @@ class CpuClub:
 
 
 class CpuClubs:
-    """Hands out clubs to CPU seats. A CPU member's display name is its club's name, which is how
+    """Hands out clubs to CPU seats. A CPU slot's display name is its club's name, which is how
     `by_name` finds the club again when a later season redrafts."""
 
     # MORE THAN THE 29 A LEAGUE CAN NEED, SO LEAGUES DIFFER. NOT REAL CLUBS, AND NO REAL CLUB'S ABBREVIATION.

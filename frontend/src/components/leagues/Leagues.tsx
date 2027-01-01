@@ -3,7 +3,11 @@
  * page. URL shape:
  *   /leagues                         list
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
- *   /leagues/:id[/members|season|history]
+ *   /leagues/:id[/members|season|report|history]
+ *   /leagues/:id/report/:n/:slot     one team's report for a season
+ *   /leagues/:id/history/:view       all-time standings, leaders or records
+ *   /leagues/:id/players/:card       one card's seasons in the league
+ *   /leagues/:id/teams/:team         one team's roster, read-only
  *   /leagues/:id/draft               the full-screen draft room
  *   /leagues/:id/seasons/:n          a past season's results
  *   /leagues/:id/board               the TV Big Board for the current draft
@@ -24,28 +28,33 @@ import { PinstripeBackdrop } from '../shared/PinstripeBackdrop';
 import { buttonClass } from '../shared/buttonStyles';
 import { LeagueDetail, type LeagueTab } from './LeagueDetail';
 import { LeagueItem, LeagueItemSkeleton } from './LeagueItem';
+import { LeagueTeamPage } from './LeagueTeamPage';
 import { NewLeagueModal } from './NewLeagueModal';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
-const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'history'];
+const LEAGUE_TABS: LeagueTab[] = ['members', 'season', 'report', 'history'];
 const px = 'px-4 sm:px-8';
 const GRID = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
 const TOUCH_TARGET = 'max-sm:min-h-11';
 
 type Route =
     | { kind: 'list'; joinCode: string | null }
-    | { kind: 'league'; leagueId: string; tab: LeagueTab | null; pastSeasonNumber: number | null; isDraftOpen: boolean }
+    | { kind: 'league'; leagueId: string; tab: LeagueTab | null; pastSeasonNumber: number | null; cardId: string | null; tabPath: string[]; isDraftOpen: boolean }
+    | { kind: 'team'; leagueId: string; teamId: string }
     | { kind: 'board'; leagueId: string };
 
 function parseRoute(pathname: string): Route {
-    const [, root, first, second, third] = pathname.split('/');
+    const [, root, first, second, third, fourth] = pathname.split('/');
     if (root !== 'leagues' || !first) return { kind: 'list', joinCode: null };
     if (first === 'join') return { kind: 'list', joinCode: second ?? null };
     if (second === 'board') return { kind: 'board', leagueId: first };
-    if (second === 'seasons' && third && /^\d+$/.test(third)) return { kind: 'league', leagueId: first, tab: null, pastSeasonNumber: Number(third), isDraftOpen: false };
+    if (second === 'teams' && third) return { kind: 'team', leagueId: first, teamId: third };
+    const league = { kind: 'league' as const, leagueId: first, tab: null, pastSeasonNumber: null, cardId: null, tabPath: [], isDraftOpen: false };
+    if (second === 'seasons' && third && /^\d+$/.test(third)) return { ...league, pastSeasonNumber: Number(third) };
+    if (second === 'players' && third) return { ...league, cardId: decodeURIComponent(third) };
     const tab = LEAGUE_TABS.includes(second as LeagueTab) ? second as LeagueTab : null;
-    return { kind: 'league', leagueId: first, tab, pastSeasonNumber: null, isDraftOpen: second === 'draft' };
+    return { ...league, tab, tabPath: [third, fourth].filter(Boolean), isDraftOpen: second === 'draft' };
 }
 
 export default function Leagues() {
@@ -81,6 +90,9 @@ export default function Leagues() {
         navigate(`/leagues/${state.league.league_id}`);
     }
 
+    // Back to wherever a page was opened from, unless its link was opened directly
+    const goBackOr = (path: string) => (location.key === 'default' ? navigate(path, { replace: true }) : navigate(-1));
+
     if (authLoading) return null;
     if (!token) {
         return (
@@ -94,6 +106,18 @@ export default function Leagues() {
         return <DraftBigBoard leagueId={route.leagueId} token={token} onExit={() => navigate(`/leagues/${route.leagueId}/draft`)} />;
     }
 
+    if (route.kind === 'team') {
+        return (
+            <LeagueTeamPage
+                key={route.teamId}
+                leagueId={route.leagueId}
+                teamId={route.teamId}
+                token={token}
+                onBack={() => goBackOr(`/leagues/${route.leagueId}/members`)}
+            />
+        );
+    }
+
     if (route.kind === 'league') {
         return (
             <LeagueDetail
@@ -101,10 +125,13 @@ export default function Leagues() {
                 leagueId={route.leagueId}
                 tab={route.tab}
                 pastSeasonNumber={route.pastSeasonNumber}
+                cardId={route.cardId}
+                tabPath={route.tabPath}
                 isDraftOpen={route.isDraftOpen}
                 token={token}
                 userId={userId}
                 onNavigate={(path, replace) => navigate(path, { replace })}
+                onLeavePlayer={() => goBackOr(`/leagues/${route.leagueId}/history/leaders`)}
                 onBack={() => navigate('/leagues')}
             />
         );

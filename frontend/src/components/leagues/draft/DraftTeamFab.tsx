@@ -8,7 +8,8 @@ import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 type Props = {
     draft: DraftState;
     settings: LeagueSettings;
-    myMemberId: string | null;
+    /** My team that's up, or next up. Null for a spectator. */
+    activeSlotId: string | null;
     isMyTurn: boolean;
     onClick: () => void;
 };
@@ -23,8 +24,8 @@ const BUTTON_CLASS = `
  *  buttons down the right edge of the pool's cards. For a drafter it wears a ring of picks made out
  *  of the roster size, with what's left under the cap (and whether they're up) beside it;
  *  spectators get a plain teams button. */
-export function DraftTeamFab({ draft, settings, myMemberId, isMyTurn, onClick }: Props) {
-    const myTeam = myMemberId ? draft.teams.find(team => team.member_id === myMemberId) : undefined;
+export function DraftTeamFab({ draft, settings, activeSlotId, isMyTurn, onClick }: Props) {
+    const myTeam = draft.teams.find(team => team.slot_id === activeSlotId);
 
     if (!myTeam) {
         return (

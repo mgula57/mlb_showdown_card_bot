@@ -1,8 +1,5 @@
 import type { SeasonSimSummary } from '../../../api/sim';
-import { roundLabel } from './roundLabel';
-
-// Mirrors PostseasonRound in models.py (oldest to newest) — same order SimBracket groups by.
-const ROUND_ORDER = ['WC', 'DIV', 'CS', 'WS'];
+import { ROUND_ORDER, roundLabel } from './roundLabel';
 
 export type PostseasonExit = { round: string; roundLabel: string; opponentAbbr: string };
 

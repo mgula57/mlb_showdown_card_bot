@@ -158,11 +158,15 @@ The 2001 card-back double rule (outer `--rule-strong` border, a gap, inner `--di
 
 ### League tiles
 
-A league's tile (`LeagueItem`) is the pennant race: one pennant per seat hanging from a rail on the silver field, in that team's colors with its abbreviation, longest for the best record. A league has several teams, so team colors stay on the pennants and the field stays neutral. The team on the clock hangs at full length and pulses, the viewer's team carries a white base, the champion a gold star, and open seats hang as faint empty pennants. In Open Leagues (`isJoinable`) the status plate says how you'd get in (Open, Needs approval, Requested) and the foot names the commissioner. The tile fills its grid cell rather than taking a card's portrait shape, because twelve pennants need the width.
+A league's tile (`LeagueItem`) is the pennant race: one pennant per seat hanging from a rail on the silver field, in that team's colors with its abbreviation, longest for the best record. A league has several teams, so team colors stay on the pennants and the field stays neutral. The league's own look (`LeagueLook.tsx`) sits below the field: `LeagueColorRule` (its primary color underlined in its secondary) along the top of the details, and `LeagueMark` (its logo, or its initials on its primary color) beside its name. The same two mark the league's page header, and `LeagueMark` the join panel. A league that hasn't set a look shows neither, just the usual hairline on the tile. The team on the clock hangs at full length and pulses, the viewer's team carries a white base, the champion a gold star, and open seats hang as faint empty pennants. In Open Leagues (`isJoinable`) the status plate says how you'd get in (Open, Needs approval, Requested) and the foot names the commissioner. The tile fills its grid cell rather than taking a card's portrait shape, because twelve pennants need the width.
 
 ### Carousels
 
 A sideways-scrolling row of cards or tiles uses `<CarouselRow>` (`shared/`). It bleeds through its container's horizontal padding (negative margins, the same padding added back inside the scroller), so at rest the first item lines up with the content above it and, once scrolled, items run to the container's edges instead of being cut off at an invisible inner margin. Pick the `gutter` that matches the parent's padding (`panel` for `p-5` panels, `page` for Home's `px-6 md:px-8`, `ticker` for the Today's Games body, `seasonsTab` for Seasons tab content), add a gutter when a new padding needs one, and give a bordered parent `overflow-hidden` so the bleed stops at its border. Items set their own width with `shrink-0` (`w-72` for `CardItem`). Don't hand-roll `overflow-x-auto` rows with an inner margin, or with no padding at all.
+
+### Page width
+
+A detail page (one team, one league) stretches to the edges of the content area on desktop, with only its side padding: no `max-w-*` or `mx-auto` on the page container. Its tables, boards and rosters need the room. Team Detail and League Detail (`LEAGUE_PAGE_CLASS`) follow this. A component that centers itself on its own page needs a way to fill a detail page when it's shown inside one (`SimResult`'s `fullWidth`). Card grids add columns at `2xl` so tiles don't grow too wide, and running text keeps its own limit (`max-w-prose`). Landing and list pages (Teams, Leagues, Release Builder list) keep the centered `max-w-4xl lg:max-w-7xl` column.
 
 ### Height-locked layouts
 
@@ -171,6 +175,8 @@ A screen that pins its header and scrolls panes inside (`h-[calc(100dvh-2.5rem)]
 ### Motion
 
 Motion is short and functional: a press, a panel opening, a die landing. When the viewer asks for reduced motion, one global rule at the end of `index.css` collapses animations and transitions to an instant, except spinners (still turning, slower, because they mean work is in progress). Don't add per-component `motion-reduce:` variants for ordinary motion; the global rule covers it. Signature effects that need a different reduced state (the dice toss, the advantage glow, the home reel's autoplay via `usePrefersReducedMotion`) define their own.
+
+A season's postseason plays back in `PostseasonReplayModal` (`team_builder/sim/`), one round at a time: the matchups slide in from opposite sides, each game adds a win to every series still going, then the losers dim. A round with one series gets the big stage, its two clubs on their team colors across a red VS, and the World Series ends on the gold champion panel. It moves on by itself, with Next round and Skip to the end always there. With reduced motion each round shows as finished and waits for the button. In a league it opens by itself for games the viewer hasn't seen (`usePostseasonReplay`), and results stay hidden behind it until it closes. New postseason moments go in this modal, not a second one.
 
 ### Loading
 

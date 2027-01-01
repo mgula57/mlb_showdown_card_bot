@@ -79,7 +79,7 @@ class FakeLeagueDB:
     def __init__(self, cards: list[dict], member_count: int, human_slots: tuple[int, ...] = ()):
         self.cards = {c['release_card_id']: c for c in cards}
         self.teams = [
-            {'member_id': f"m{i}", 'team_id': f"t{i}", 'user_id': f"user{i}" if i in human_slots else None,
+            {'slot_id': f"m{i}", 'team_id': f"t{i}", 'user_id': f"user{i}" if i in human_slots else None,
              'display_name': f"Team {i}", 'draft_slot': i}
             for i in range(member_count)
         ]
@@ -123,10 +123,10 @@ class FakeLeagueDB:
         return dict(card)
 
     def _team_positions(self, team_id):
-        member_id = next(t['member_id'] for t in self.teams if t['team_id'] == team_id)
-        return sorted(r['roster_position'] for r in self.roster if r['member_id'] == member_id)
+        slot_id = next(t['slot_id'] for t in self.teams if t['team_id'] == team_id)
+        return sorted(r['roster_position'] for r in self.roster if r['slot_id'] == slot_id)
 
-    def record_league_draft_pick(self, season_id, overall_pick, round, member_id, team_id, release_card_id, card_source,
+    def record_league_draft_pick(self, season_id, overall_pick, round, slot_id, team_id, release_card_id, card_source,
                                  roster_position, is_auto, expected_positions=None):
         if self.reject_next_record:
             self.reject_next_record = False
@@ -136,16 +136,16 @@ class FakeLeagueDB:
             return False
         if expected_positions is not None and self._team_positions(team_id) != sorted(expected_positions):
             return False
-        self.picks.append({**card, 'overall_pick': overall_pick, 'round': round, 'member_id': member_id, 'is_auto': is_auto})
-        self.roster.append({**card, 'member_id': member_id, 'card_id': release_card_id, 'roster_position': roster_position})
+        self.picks.append({**card, 'overall_pick': overall_pick, 'round': round, 'slot_id': slot_id, 'is_auto': is_auto})
+        self.roster.append({**card, 'slot_id': slot_id, 'card_id': release_card_id, 'roster_position': roster_position})
         return True
 
     def move_league_roster_slots(self, season_id, team_id, expected_positions, moves):
         if self._team_positions(team_id) != sorted(expected_positions):
             return False
-        member_id = next(t['member_id'] for t in self.teams if t['team_id'] == team_id)
+        slot_id = next(t['slot_id'] for t in self.teams if t['team_id'] == team_id)
         for card_id, from_position, to_position in moves:
-            slot = next((r for r in self.roster if r['member_id'] == member_id and r['card_id'] == card_id and r['roster_position'] == from_position), None)
+            slot = next((r for r in self.roster if r['slot_id'] == slot_id and r['card_id'] == card_id and r['roster_position'] == from_position), None)
             if slot is None:
                 return False
             slot['roster_position'] = to_position
@@ -170,20 +170,20 @@ def roster_problems(db: FakeLeagueDB, settings: LeagueSettings) -> list[str]:
     """Every way any team's finished roster breaks the league's roster rules."""
     problems = []
     for team in db.teams:
-        slots = [r for r in db.roster if r['member_id'] == team['member_id']]
+        slots = [r for r in db.roster if r['slot_id'] == team['slot_id']]
         positions = [r['roster_position'] for r in slots]
         if len(slots) != settings.roster_size:
-            problems.append(f"{team['member_id']} has {len(slots)} cards, wants {settings.roster_size}")
+            problems.append(f"{team['slot_id']} has {len(slots)} cards, wants {settings.roster_size}")
         for pos in OFFENSE_POSITIONS:
             if positions.count(pos) != 1:
-                problems.append(f"{team['member_id']} has {positions.count(pos)} at {pos}")
+                problems.append(f"{team['slot_id']} has {positions.count(pos)} at {pos}")
         for role in [f'SP{i}' for i in range(1, settings.num_starters + 1)]:
             if positions.count(role) != 1:
-                problems.append(f"{team['member_id']} has {positions.count(role)} at {role}")
+                problems.append(f"{team['slot_id']} has {positions.count(role)} at {role}")
         if positions.count('RP') < settings.min_bullpen:
-            problems.append(f"{team['member_id']} bullpen {positions.count('RP')} < {settings.min_bullpen}")
+            problems.append(f"{team['slot_id']} bullpen {positions.count('RP')} < {settings.min_bullpen}")
         if positions.count('BE') < settings.min_bench:
-            problems.append(f"{team['member_id']} bench {positions.count('BE')} < {settings.min_bench}")
+            problems.append(f"{team['slot_id']} bench {positions.count('BE')} < {settings.min_bench}")
     drafted_sources = [p['source_card_id'] for p in db.picks]
     if len(drafted_sources) != len(set(drafted_sources)):
         problems.append("a card was drafted twice")
@@ -285,7 +285,7 @@ capped = LeagueSettings(pts_cap=7500)  # 4 ROSTERS NEED >= ~4,700 EACH FROM THIS
 db = FakeLeagueDB(build_pool(seed=11), member_count=4)
 capped_draft = make_draft(db, capped.model_dump())
 capped_draft.run_bot_picks()
-team_points = {member_id: round(roster.points) for member_id, roster in capped_draft.board().rosters.items()}
+team_points = {slot_id: round(roster.points) for slot_id, roster in capped_draft.board().rosters.items()}
 check("draft finishes under a cap", db.status == 'setup')
 check("every team is at or under the cap", all(points <= 7500 for points in team_points.values()), str(team_points))
 check("rosters still complete under a cap", not roster_problems(db, capped))
@@ -294,7 +294,7 @@ tight = LeagueSettings(roster_size=12, min_bench=0, min_bullpen=1, num_starters=
 db = FakeLeagueDB(build_pool(seed=11), member_count=2, human_slots=(0,))
 priciest = max((c for c in db.cards.values() if c['player_type'] == 'HITTER'), key=lambda c: c['points'])
 try:
-    make_draft(db, tight.model_dump()).make_pick('m0', False, priciest['release_card_id'])
+    make_draft(db, tight.model_dump()).make_pick(['m0'], False, priciest['release_card_id'])
     check("human pick that blows a tight cap is rejected", False, f"{priciest['points']} pts accepted")
 except DraftError as e:
     check("human pick that blows a tight cap is rejected", 'cap' in str(e), str(e))
@@ -303,7 +303,7 @@ except DraftError as e:
 soft = LeagueSettings(**{**tight.model_dump(), 'luxury_tax': {'buy_in': 50, 'type': 'linear'}})
 db = FakeLeagueDB(build_pool(seed=11), member_count=2, human_slots=(0,))
 try:
-    make_draft(db, soft.model_dump()).make_pick('m0', False, priciest['release_card_id'])
+    make_draft(db, soft.model_dump()).make_pick(['m0'], False, priciest['release_card_id'])
     check("human pick over a soft cap is allowed", any(p['release_card_id'] == priciest['release_card_id'] for p in db.picks))
 except DraftError as e:
     check("human pick over a soft cap is allowed", False, str(e))
@@ -337,26 +337,29 @@ def raises(fn, exc) -> bool:
     return False
 
 
-check("member off the clock can't pick", raises(lambda: draft.make_pick('m1', False, 'C-0'), DraftError))
-check("card outside the league's editions is rejected", raises(lambda: draft.make_pick('m0', False, 'other-ed'), DraftError))
-pick = draft.make_pick('m0', False, 'SS-0')
+check("member off the clock can't pick", raises(lambda: draft.make_pick(['m1'], False, 'C-0'), DraftError))
+check("card outside the league's editions is rejected", raises(lambda: draft.make_pick(['m0'], False, 'other-ed'), DraftError))
+pick = draft.make_pick(['m0'], False, 'SS-0')
 check("on-clock member picks SS-0 into SS", pick['roster_position'] == 'SS' and pick['overall_pick'] == 1)
-check("same card from another edition is already drafted", raises(lambda: draft.make_pick('m1', False, 'dupe-b'), DraftError))
-check("commissioner can pick for the team on the clock", draft.make_pick('m0', True, 'C-0')['member_id'] == 'm1')
-check("bot seat makes picks 3 and 4 (snake turn), then hands back to m1", len(draft.run_bot_picks()) == 2 and draft.board().on_the_clock['member_id'] == 'm1')
+check("same card from another edition is already drafted", raises(lambda: draft.make_pick(['m1'], False, 'dupe-b'), DraftError))
+check("commissioner can pick for the team on the clock", draft.make_pick(['m0'], True, 'C-0')['slot_id'] == 'm1')
+both = draft.state(viewer_slot_ids=['m0', 'm1'])
+check("a viewer's rosters come back for each of their teams", {k: r['picks_left'] for k, r in both['my_rosters'].items()} == {'m0': draft.settings.roster_size - 1, 'm1': draft.settings.roster_size - 1})
+check("and none for a visitor", draft.state()['my_rosters'] == {})
+check("bot seat makes picks 3 and 4 (snake turn), then hands back to m1", len(draft.run_bot_picks()) == 2 and draft.board().on_the_clock['slot_id'] == 'm1')
 
 db.reject_next_record = True
-check("stale board raises DraftConflict", raises(lambda: draft.make_pick('m2', True, 'C-1'), DraftConflict))
-check("the retry goes through", draft.make_pick('m2', True, 'C-1')['overall_pick'] == 5)
+check("stale board raises DraftConflict", raises(lambda: draft.make_pick(['m2'], True, 'C-1'), DraftConflict))
+check("the retry goes through", draft.make_pick(['m2'], True, 'C-1')['overall_pick'] == 5)
 
 starters_db = FakeLeagueDB(build_pool(seed=9), member_count=2, human_slots=(0,))
 starters_draft = make_draft(starters_db, LeagueSettings(roster_size=12, min_bench=0, min_bullpen=1, num_starters=2).model_dump())
 for pick_number in range(1, 5):  # SNAKE: m0, m1, m1, m0 - m0 TAKES A STARTER AT PICKS 1 AND 4
     team = starters_draft.board().on_the_clock
-    starters_draft.make_pick(team['member_id'], True, f"STARTER-{pick_number}" if team['member_id'] == 'm0' else None)
-check("m0 is back on the clock at pick 5", starters_draft.board().on_the_clock['member_id'] == 'm0')
-check("third starter for a 2-man rotation is rejected", raises(lambda: starters_draft.make_pick('m0', False, 'STARTER-20'), DraftError))
-check("auto-pick for a human seat fills a need", starters_draft.make_pick('m0', True, None)['is_auto'])
+    starters_draft.make_pick([team['slot_id']], True, f"STARTER-{pick_number}" if team['slot_id'] == 'm0' else None)
+check("m0 is back on the clock at pick 5", starters_draft.board().on_the_clock['slot_id'] == 'm0')
+check("third starter for a 2-man rotation is rejected", raises(lambda: starters_draft.make_pick(['m0'], False, 'STARTER-20'), DraftError))
+check("auto-pick for a human seat fills a need", starters_draft.make_pick(['m0'], True, None)['is_auto'])
 
 # CHOSEN ROSTER POSITION
 chosen_db = FakeLeagueDB(build_pool(seed=11), member_count=2, human_slots=(0, 1))
@@ -366,11 +369,11 @@ ss_card = DraftCard.from_row(card_row('x', 'SS', 100))
 check("legal slots for an SS: 1B (out of position), SS, DH, bench", fresh.legal_slots(ss_card) == ['1B', 'SS', 'DH', 'BE'], str(fresh.legal_slots(ss_card)))
 check("the auto-drafter still fills 1B only with a card that plays it", not ss_card.can_play('1B') and fresh.slot_for(ss_card) == 'SS', str(fresh.slot_for(ss_card)))
 check("legal slots for an IF include every infield spot", {'1B', '2B', '3B', 'SS'} <= set(fresh.legal_slots(DraftCard.from_row(card_row('y', 'IF', 100)))))
-check("a hitter can't be drafted at a spot it can't play", raises(lambda: chosen_draft.make_pick('m0', False, 'SS-0', 'C'), DraftError))
-check("a hitter can be drafted at DH by choice", chosen_draft.make_pick('m0', False, 'SS-0', 'DH')['roster_position'] == 'DH')
-check("a hitter can be drafted to the bench by choice", chosen_draft.make_pick('m1', False, 'C-0', 'BE')['roster_position'] == 'BE')
-check("a starter can't be drafted into the bullpen", raises(lambda: chosen_draft.make_pick('m1', False, 'STARTER-0', 'RP'), DraftError))
-check("a starter can take a chosen rotation role", chosen_draft.make_pick('m1', False, 'STARTER-0', 'SP2')['roster_position'] == 'SP2')
+check("a hitter can't be drafted at a spot it can't play", raises(lambda: chosen_draft.make_pick(['m0'], False, 'SS-0', 'C'), DraftError))
+check("a hitter can be drafted at DH by choice", chosen_draft.make_pick(['m0'], False, 'SS-0', 'DH')['roster_position'] == 'DH')
+check("a hitter can be drafted to the bench by choice", chosen_draft.make_pick(['m1'], False, 'C-0', 'BE')['roster_position'] == 'BE')
+check("a starter can't be drafted into the bullpen", raises(lambda: chosen_draft.make_pick(['m1'], False, 'STARTER-0', 'RP'), DraftError))
+check("a starter can take a chosen rotation role", chosen_draft.make_pick(['m1'], False, 'STARTER-0', 'SP2')['roster_position'] == 'SP2')
 
 
 # ----------------------------------------------------------
@@ -383,11 +386,11 @@ season = {'season_id': 'S1', 'status': 'drafting'}
 move_league = {'league_id': 'L1', 'edition_ids': [EDITION_A, EDITION_B], 'settings': move_settings.model_dump()}
 mover = LeagueRosterMove(move_db, move_league, season, move_db.teams[0])
 # m0 drafts at picks 1, 4, 5: an IF at 2B, a SS at SS, a starter at SP1
-move_draft.make_pick('m0', False, 'IF-0', '2B')
-move_draft.make_pick('m1', False, 'C-0')
-move_draft.make_pick('m1', False, 'C-1')
-move_draft.make_pick('m0', False, 'SS-0', 'SS')
-move_draft.make_pick('m0', False, 'STARTER-0', 'SP1')
+move_draft.make_pick(['m0'], False, 'IF-0', '2B')
+move_draft.make_pick(['m1'], False, 'C-0')
+move_draft.make_pick(['m1'], False, 'C-1')
+move_draft.make_pick(['m0'], False, 'SS-0', 'SS')
+move_draft.make_pick(['m0'], False, 'STARTER-0', 'SP1')
 
 mover.move('IF-0', '3B')
 check("move into an open spot it can play", move_db.position_of('IF-0') == '3B')
@@ -406,13 +409,13 @@ mover.move('SS-0', 'BE')
 check("a hitter moves to the bench while there are picks to spare", move_db.position_of('SS-0') == 'BE')
 check("another team's player can't be moved", raises(lambda: mover.move('C-0', 'DH'), DraftError))
 
-move_draft.make_pick(None, True, 'C-2')  # PICKS 6 AND 7 ARE m1'S, THEN m0 IS UP AGAIN
-move_draft.make_pick(None, True, 'C-3')
+move_draft.make_pick([], True, 'C-2')  # PICKS 6 AND 7 ARE m1'S, THEN m0 IS UP AGAIN
+move_draft.make_pick([], True, 'C-3')
 stale = move_draft.board()
 mover.move('SS-0', 'DH')
 check("a pick checked against a roster that moved since is a conflict",
       raises(lambda: move_draft._record(stale, stale.on_the_clock, DraftCard.from_row(move_db.cards['C-5']), 'C', is_auto=False), DraftConflict))
-check("the pick goes through on a fresh board", move_draft.make_pick('m0', False, 'C-5', 'C')['roster_position'] == 'C')
+check("the pick goes through on a fresh board", move_draft.make_pick(['m0'], False, 'C-5', 'C')['roster_position'] == 'C')
 
 # A FULL ROSTER CAN SWAP BUT NOT OPEN A SPOT
 full_db = FakeLeagueDB(build_pool(seed=17), member_count=2)
@@ -420,7 +423,7 @@ full_draft = make_draft(full_db, move_settings.model_dump())
 full_draft.run_bot_picks()
 full_season = {'season_id': 'S1', 'status': 'setup'}
 full_mover = LeagueRosterMove(full_db, move_league, full_season, full_db.teams[0])
-m0_slots = [r for r in full_db.roster if r['member_id'] == 'm0']
+m0_slots = [r for r in full_db.roster if r['slot_id'] == 'm0']
 dh = next(r['card_id'] for r in m0_slots if r['roster_position'] == 'DH')
 check("a full roster can't open a lineup spot", raises(lambda: full_mover.move(dh, 'BE'), DraftError))
 bench = next((r['card_id'] for r in m0_slots if r['roster_position'] == 'BE'), None)
@@ -445,11 +448,14 @@ class FakeStartDB(FakeLeagueDB):
         self.added: list[tuple] = []
         self.started: dict | None = None
 
-    def add_league_members(self, league_id, members, max_members):
+    def add_league_slots(self, league_id, managers, max_slots):
         if self.is_full:
             return None
-        self.added += members
-        return [f"cpu{i}" for i in range(len(members))]
+        self.added += managers
+        return [f"cpu{i}" for i in range(len(managers))]
+
+    def place_league_slots(self, placements):
+        self.placed = placements
 
     def start_league_season(self, **kwargs):
         self.started = kwargs
@@ -459,12 +465,17 @@ class FakeStartDB(FakeLeagueDB):
 def start(db, members, status='open', **settings):
     league = {'league_id': 'L1', 'status': status, 'showdown_set': '2001', 'edition_ids': [EDITION_A],
               'settings': {'team_count': 4, **settings}}
-    order = settings.get('draft_order_mode') == 'manual' and [m['member_id'] for m in members]
+    order = settings.get('draft_order_mode') == 'manual' and [m['slot_id'] for m in members]
     LeagueDraft.start(db, league, members, 1, manual_order=order or None)
     return db.started['teams'], db.started['draft_slots']
 
 
-solo = [{'member_id': 'm0', 'user_id': 'user0', 'display_name': 'Matt'}]
+two_teams = [{'slot_id': f'm{i}', 'user_id': 'user0', 'display_name': 'Matt'} for i in range(2)]
+teams, _ = start(FakeStartDB(build_pool()), two_teams, cpu_fill=False)
+check("a manager's two teams get their own names and abbreviations",
+      {t['name'] for t in teams.values()} == {"Matt's Team", "Matt's Team 2"} and len({t['abbreviation'] for t in teams.values()}) == 2)
+
+solo = [{'slot_id': 'm0', 'user_id': 'user0', 'display_name': 'Matt'}]
 db = FakeStartDB(build_pool())
 teams, slots = start(db, solo, cpu_fill=True)
 cpu_teams = [team for team in teams.values() if team['user_id'] is None]
@@ -501,11 +512,11 @@ print("\nCPU TAKEOVER")
 db = FakeLeagueDB(build_pool(), member_count=3, human_slots=(0, 1))
 db.teams[0]['is_cpu_controlled'] = True
 made = make_draft(db, default_settings.model_dump()).run_bot_picks()
-check("the CPU picks for a manager who handed over, then stops at the next one", [p['member_id'] for p in made] == ['m0'])
+check("the CPU picks for a manager who handed over, then stops at the next one", [p['slot_id'] for p in made] == ['m0'])
 db.teams[0]['is_cpu_controlled'] = False
-make_draft(db, default_settings.model_dump()).make_pick('m1', False, None)
+make_draft(db, default_settings.model_dump()).make_pick(['m1'], False, None)
 made = make_draft(db, default_settings.model_dump()).run_bot_picks()
-check("once they take over again the CPU leaves their picks alone", {p['member_id'] for p in made} == {'m2'})
+check("once they take over again the CPU leaves their picks alone", {p['slot_id'] for p in made} == {'m2'})
 
 # ----------------------------------------------------------
 print("\nONE CARD PER PLAYER")
@@ -515,19 +526,19 @@ star_pool = build_pool(seed=21) + [
 ]
 one_each = LeagueSettings(**{**default_settings.model_dump(), 'one_card_per_player': True})
 db = FakeLeagueDB(star_pool, member_count=2, human_slots=(0, 1))
-make_draft(db, one_each.model_dump()).make_pick('m0', False, 'star-2024')
+make_draft(db, one_each.model_dump()).make_pick(['m0'], False, 'star-2024')
 try:
-    make_draft(db, one_each.model_dump()).make_pick('m1', False, 'star-2018')
+    make_draft(db, one_each.model_dump()).make_pick(['m1'], False, 'star-2018')
     message = ''
 except DraftError as exc:
     message = str(exc)
 check("another year of a drafted player is rejected, saying why", 'one card per player' in message and 'pick 1' in message, message)
-check("so is their pitching card", raises(lambda: make_draft(db, one_each.model_dump()).make_pick('m1', False, 'star-2018-p'), DraftError))
-check("another player is fine", make_draft(db, one_each.model_dump()).make_pick('m1', False, 'SS-0')['overall_pick'] == 2)
+check("so is their pitching card", raises(lambda: make_draft(db, one_each.model_dump()).make_pick(['m1'], False, 'star-2018-p'), DraftError))
+check("another player is fine", make_draft(db, one_each.model_dump()).make_pick(['m1'], False, 'SS-0')['overall_pick'] == 2)
 
 db = FakeLeagueDB(star_pool, member_count=2, human_slots=(0, 1))
-make_draft(db, default_settings.model_dump()).make_pick('m0', False, 'star-2024')
-check("without the setting, the other year can be drafted", make_draft(db, default_settings.model_dump()).make_pick('m1', False, 'star-2018')['overall_pick'] == 2)
+make_draft(db, default_settings.model_dump()).make_pick(['m0'], False, 'star-2024')
+check("without the setting, the other year can be drafted", make_draft(db, default_settings.model_dump()).make_pick(['m1'], False, 'star-2018')['overall_pick'] == 2)
 
 # THREE CARDS OF EVERY PLAYER
 several_each = [{**row, 'release_card_id': f"{row['release_card_id']}-{year}", 'source_card_id': f"{row['source_card_id']}-{year}"}

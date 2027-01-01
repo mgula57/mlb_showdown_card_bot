@@ -10,7 +10,6 @@ import { pickPositionLabel, shortName, type DraftView } from './draftView';
 type Props = {
     draft: DraftState;
     view: DraftView;
-    myMemberId: string | null;
     /** `big` is the TV Big Board: larger type, sized to fill the screen. */
     size?: 'normal' | 'big';
     /** Inclusive round range to show; defaults to every round. The Big Board passes a window
@@ -28,7 +27,7 @@ const SIZES = {
 
 /** Rounds x teams grid of picks: done picks filled in, the live pick marked, the rest empty.
  *  Scrolls sideways when the teams don't fit, with the team row and round column pinned. */
-export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, cards }: Props) {
+export function DraftBoard({ draft, view, size = 'normal', rounds, cards }: Props) {
     const sizing = SIZES[size];
     const [firstRound, lastRound] = rounds ?? [1, draft.rounds];
     const roundNumbers = Array.from({ length: lastRound - firstRound + 1 }, (_, i) => firstRound + i);
@@ -48,8 +47,8 @@ export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, c
                 <div className="sticky top-0 left-0 z-20 bg-(--table-header) border-b border-(--divider)" />
                 {view.teams.map(team => (
                     <div
-                        key={team.member_id}
-                        className={`sticky top-0 z-10 flex flex-col items-center gap-0.5 px-1 ${sizing.header} border-b border-l border-(--divider) ${team.member_id === myMemberId ? 'bg-(--showdown-red)/10' : 'bg-(--table-header)'}`}
+                        key={team.slot_id}
+                        className={`sticky top-0 z-10 flex flex-col items-center gap-0.5 px-1 ${sizing.header} border-b border-l border-(--divider) ${view.isMine(team.slot_id) ? 'bg-(--showdown-red)/10' : 'bg-(--table-header)'}`}
                     >
                         <TeamChip team={leagueTeamIdentity(team)} size={size === 'big' ? 'md' : 'sm'} />
                         <span className={`truncate max-w-full text-(--text-secondary) ${size === 'big' ? 'text-[1vw]' : 'text-[10px]'}`}>
@@ -65,11 +64,11 @@ export function DraftBoard({ draft, view, myMemberId, size = 'normal', rounds, c
                             {round}
                         </div>
                         {view.teams.map(team => {
-                            const pick = view.pickFor(round, team.member_id);
-                            const isLive = !pick && draft.current_round === round && draft.on_the_clock_member_id === team.member_id;
+                            const pick = view.pickFor(round, team.slot_id);
+                            const isLive = !pick && draft.current_round === round && draft.on_the_clock_slot_id === team.slot_id;
                             return (
                                 <div
-                                    key={team.member_id}
+                                    key={team.slot_id}
                                     ref={isLive ? liveCellRef : undefined}
                                     className={`border-b border-l border-(--divider) ${sizing.cell} ${isLive ? 'bg-(--showdown-blue)/10 ring-2 ring-inset ring-(--showdown-blue)' : pick ? 'bg-(--background-secondary)' : ''}`}
                                 >

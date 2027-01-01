@@ -13,23 +13,24 @@ from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import ROTATION_ROLES
 from .card_pool import LeagueCardPool
 from .draft import DraftCard, DraftConflict, DraftError, DraftRoster
+from .rules import LeagueRules
 from .settings import LeagueSettings
 
 _BULLPEN_POSITIONS = ('RP', 'CL')
 
 
 class LeagueRosterMove:
-    """Validates and applies one move on a member's league team."""
+    """Validates and applies one move on a manager's league team."""
 
     # Drafting plus everything the team builder may edit (`LeagueTeamGuard.EDITABLE_SEASON_STATUSES`)
     MOVABLE_SEASON_STATUSES = frozenset({'drafting', 'setup', 'regular', 'postseason'})
 
     def __init__(self, db, league: dict, season: dict, team: dict) -> None:
         self.db = db
-        self.league = league
+        self.league = LeagueRules.in_season(league, season)
         self.season = season
         self.team = team
-        self.settings = LeagueSettings(**(league.get('settings') or {}))
+        self.settings = LeagueSettings(**(self.league.get('settings') or {}))
 
     @staticmethod
     def bucket(position: str) -> str:
@@ -56,11 +57,11 @@ class LeagueRosterMove:
         if self.season.get('job_status') == 'running':
             raise DraftError("Games are being simulated right now - try again when they finish.")
 
-        my_slots = [slot for slot in self.db.get_league_roster_slots(self.season['season_id']) if slot['member_id'] == self.team['member_id']]
+        my_slots = [slot for slot in self.db.get_league_roster_slots(self.season['season_id']) if slot['slot_id'] == self.team['slot_id']]
         slots = {slot['card_id']: slot['roster_position'] for slot in my_slots}
         cards = {pick['release_card_id']: DraftCard.from_row(pick)
                  for pick in self.db.get_league_draft_picks(self.season['season_id'])
-                 if pick['member_id'] == self.team['member_id']}
+                 if pick['slot_id'] == self.team['slot_id']}
         mover = cards.get(release_card_id)
         from_position = slots.get(release_card_id)
         if mover is None or from_position is None:

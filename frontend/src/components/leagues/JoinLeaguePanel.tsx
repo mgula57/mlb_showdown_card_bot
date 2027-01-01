@@ -5,6 +5,7 @@ import { RightPanel } from '../shared/RightPanel';
 import FormInput from '../customs/FormInput';
 import { joinLeague, previewLeague, withdrawLeagueRequest, type LeagueJoinTarget, type LeaguePreview, type LeagueState } from '../../api/leagues';
 import { POOL_SOURCE_LABEL, errorMessage, leaguePoolSource, setName } from './leagueUi';
+import { LeagueMark } from './LeagueLook';
 import { LeagueRules } from './LeagueRules';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
@@ -124,28 +125,31 @@ function JoinLeagueForm({ token, leagueId, initialCode = '', onJoined, onRequest
 
 /** The league's card pool, managers and rules. */
 function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
-    const { members, editions, settings } = preview;
+    const { slots, editions, settings } = preview;
     const poolSource = leaguePoolSource(settings);
-    const openSeats = Math.max(0, settings.team_count - members.length);
+    const openSeats = Math.max(0, settings.team_count - slots.length);
     return (
         <>
-            <div className="min-w-0">
-                <Heading level="section" as="h3" fit>{preview.name}</Heading>
-                <p className="text-[12px] text-(--text-secondary)">
-                    {preview.commissioner_name ? `Run by ${preview.commissioner_name} · ` : ''}Set {preview.showdown_set}
-                </p>
+            <div className="flex items-center gap-3">
+                <LeagueMark league={preview} />
+                <div className="flex-1 min-w-0">
+                    <Heading level="section" as="h3" fit>{preview.name}</Heading>
+                    <p className="text-[12px] text-(--text-secondary)">
+                        {preview.commissioner_name ? `Run by ${preview.commissioner_name} · ` : ''}Set {preview.showdown_set}
+                    </p>
+                </div>
             </div>
 
             <section className="flex flex-col gap-1.5">
                 <Heading level="panel" as="h4">
-                    Managers <span className="tabular-nums text-(--text-tertiary)">{members.length}/{settings.team_count}</span>
+                    Managers <span className="tabular-nums text-(--text-tertiary)">{slots.length}/{settings.team_count}</span>
                 </Heading>
                 <ul className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
-                    {members.map((member, i) => (
+                    {slots.map((slot, i) => (
                         <li key={i} className="flex items-center gap-2 px-3 py-1.5 bg-(--background-secondary) text-[13px]">
-                            <SeatAvatar name={member.display_name} avatarUrl={member.avatar_url} isCpu={member.is_bot} size={24} />
-                            <span className="flex-1 min-w-0 truncate font-semibold text-(--text-primary)">{member.display_name}</span>
-                            {member.is_commissioner && <span className="shrink-0 text-[11px] text-(--text-tertiary)">Commissioner</span>}
+                            <SeatAvatar name={slot.display_name} avatarUrl={slot.avatar_url} isCpu={slot.is_bot} size={24} />
+                            <span className="flex-1 min-w-0 truncate font-semibold text-(--text-primary)">{slot.display_name}</span>
+                            {slot.is_commissioner && <span className="shrink-0 text-[11px] text-(--text-tertiary)">Commissioner</span>}
                         </li>
                     ))}
                     {openSeats > 0 && (
@@ -171,7 +175,7 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
 
             <section className="flex flex-col gap-1.5">
                 <Heading level="panel" as="h4">Rules</Heading>
-                <LeagueRules settings={settings} className="grid-cols-2" />
+                <LeagueRules rules={{ settings, showdown_set: preview.showdown_set, edition_ids: editions.map(edition => edition.edition_id) }} className="grid-cols-2" />
             </section>
         </>
     );
@@ -188,7 +192,7 @@ type JoinActionProps = {
 
 /** Where you stand with the league, and the button for it: open it, join, ask to join, or withdraw. */
 function JoinAction({ preview, displayName, onDisplayNameChange, busy, onJoin, onWithdraw }: JoinActionProps) {
-    const isFull = preview.members.length >= preview.settings.team_count;
+    const isFull = preview.slots.length >= preview.settings.team_count;
     const joinButton = (label: string) => (
         <button type="button" onClick={onJoin} disabled={busy} className={buttonClass('primary', 'md', 'w-full')}>
             {busy ? <FaSpinner className="animate-spin" /> : <FaRightToBracket className="text-[11px]" />}

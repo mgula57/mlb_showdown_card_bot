@@ -192,6 +192,18 @@ def check_command_out_selections(
     print(f"{'✅ All stored cards are up to date.' if needs_rebuild_count == 0 else f'⚠️  {needs_rebuild_count} card(s) need rebuilding.'}")
 
 # -------------------------------
+# MARK: - Card Bot
+# -------------------------------
+@app.command("refresh_card_bot")
+def refresh_card_bot(
+    years: str = typer.Option(..., "--years", "-y", help="Comma-separated seasons to reprocess in full (e.g. '2020')"),
+    env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
+):
+    """Incrementally refresh card_bot, reprocessing every card of the given seasons"""
+    with PostgresDB(is_archive=env.lower() == "prod") as db:
+        if not db.build_card_bot_view(years=[int(year) for year in years.split(',')]):
+            raise typer.Exit(1)
+
 # MARK: - Variable Speed
 # -------------------------------
 @app.command("backfill_variable_speed")

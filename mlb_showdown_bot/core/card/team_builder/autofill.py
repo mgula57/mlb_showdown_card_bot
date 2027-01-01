@@ -412,8 +412,8 @@ def _pos_matches(card: dict, position: str) -> bool:
 _SMALL_SAMPLE_PA = 250
 _SMALL_SAMPLE_IP_SP = 75
 _SMALL_SAMPLE_IP_RP = 30
-# 2020 played ~1/3 of a normal schedule; its completed-season is_small_sample_size flag
-# isn't schedule-adjusted, so recompute against 1/3 thresholds from the card's raw counts.
+# 2020 played ~1/3 of a normal schedule. card_bot scales its flag the same way
+# (`CardBotPlayingTime.SHORT_SEASON_PROGRESS`), but rows built before that still need the raw-count check.
 _SHORT_SEASON_YEARS = {2020}
 _SHORT_SEASON_FRACTION = 1 / 3
 

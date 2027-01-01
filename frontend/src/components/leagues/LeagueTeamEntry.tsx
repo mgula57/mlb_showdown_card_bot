@@ -9,6 +9,8 @@ import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../shared/EmptyState';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
+import { ProblemList } from '../shared/ProblemList';
+import { SoftNotice } from '../shared/SoftNotice';
 import { TeamChip } from '../shared/TeamChip';
 import { buttonClass } from '../shared/buttonStyles';
 import { TeamCard } from '../team_builder/TeamCard';
@@ -18,6 +20,15 @@ const SECONDARY_SM = buttonClass('secondary', 'sm');
 
 type LeagueTeamEntryProps = {
     league: League;
+    /** The slot of mine this team is for. */
+    slotId: string;
+    title: string;
+    /** Every team code its cards may have, or null for any. */
+    allowedCardTeams: string[] | null;
+    /** It can't pick cards until it has an MLB club, whose franchise they have to come from. */
+    needsClub: boolean;
+    /** What my other slots have in. A team can only be entered once, so this refreshes what fits. */
+    enteredElsewhere: string;
     /** The team I have in now, if any. */
     entry: LeagueEntry | null;
     /** My name in the league, for naming a new team. */
@@ -30,7 +41,7 @@ type CheckedTeam = { team: TeamSummary; option: LeagueTeamOption };
 
 /** Picking my team for a league without a draft: my Team Builder teams that fit its rules, and what
  *  keeps each of the others out. */
-export function LeagueTeamEntry({ league, entry, displayName, token, onStateChange }: LeagueTeamEntryProps) {
+export function LeagueTeamEntry({ league, slotId, title, allowedCardTeams, needsClub, enteredElsewhere, entry, displayName, token, onStateChange }: LeagueTeamEntryProps) {
     const navigate = useNavigate();
     const { userSettings } = useAuth();
     const [teams, setTeams] = useState<CheckedTeam[] | null>(null);
@@ -38,10 +49,11 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
     const [error, setError] = useState<string | null>(null);
     const [showsMisfits, setShowsMisfits] = useState(false);
     const leagueId = league.league_id;
+    const cardTeams = allowedCardTeams?.join('/') ?? '';
 
     useEffect(() => {
         let cancelled = false;
-        Promise.all([fetchUserTeams(token), fetchTeamOptions(token, leagueId)])
+        Promise.all([fetchUserTeams(token), fetchTeamOptions(token, leagueId, slotId)])
             .then(([summaries, options]) => {
                 if (cancelled) return;
                 const optionById = new Map(options.map(option => [option.team_id, option]));
@@ -52,14 +64,14 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
             })
             .catch(err => { if (!cancelled) setError(errorMessage(err)); });
         return () => { cancelled = true; };
-    }, [token, leagueId]);
+    }, [token, leagueId, slotId, enteredElsewhere, cardTeams, league.updated_at]);
 
     const { fitting, misfits } = useMemo(() => ({
         fitting: (teams ?? []).filter(({ option }) => option.problems.length === 0),
         misfits: (teams ?? []).filter(({ option }) => option.problems.length > 0),
     }), [teams]);
-    // A team can be edited after it's entered
-    const entryProblems = misfits.find(({ team }) => team.team_id === entry?.team_id)?.option.problems ?? [];
+    // A team can be edited after it's entered, and that's checked with the rest of mine
+    const entryProblems = teams?.find(({ team }) => team.team_id === entry?.team_id)?.option.problems ?? entry?.problems ?? [];
 
     async function run(key: string, action: () => Promise<void>) {
         setBusy(key);
@@ -74,14 +86,17 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
     }
 
     const enter = (teamId: string | null) => run(teamId ?? 'withdraw', async () => {
-        onStateChange(await setLeagueEntry(token, leagueId, teamId));
+        onStateChange(await setLeagueEntry(token, leagueId, slotId, teamId));
     });
 
     /** Start a Team Builder team already set to the league's rules. */
     const buildTeam = () => run('new', async () => {
         const { settings, showdown_set: showdownSet } = league;
         const source = leaguePoolSource(settings);
-        const playerFilters = cleanPlayerFilters(settings.player_filters);
+        const leagueFilters = cleanPlayerFilters(settings.player_filters);
+        const playerFilters = allowedCardTeams
+            ? { ...leagueFilters, team: leagueFilters.team?.filter(team => allowedCardTeams.includes(team)) ?? allowedCardTeams }
+            : leagueFilters;
         const baseName = `${displayName} - ${league.name}`;
         const team = await createTeam(buildDefaultTeamPayload({
             displayName,
@@ -108,12 +123,15 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
     return (
         <section className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
-                <Heading level="panel" as="h2">Your team</Heading>
-                <button type="button" onClick={buildTeam} disabled={busy !== null || !teams} className={SECONDARY_SM}>
+                <Heading level="panel" as="h2">{title}</Heading>
+                <button type="button" onClick={buildTeam} disabled={busy !== null || !teams || needsClub} className={SECONDARY_SM}>
                     {busy === 'new' ? <FaSpinner className="animate-spin" /> : <FaPlus className="text-[10px]" />}
                     Build a team for this league
                 </button>
             </div>
+
+            {needsClub ? <SoftNotice>Pick this team's MLB club below first. Its cards have to come from that franchise.</SoftNotice>
+                : cardTeams && <p className="text-[12px] text-(--text-secondary)">This team can only use <span className="font-bold text-(--text-primary)">{cardTeams}</span> cards.</p>}
 
             {entry && (
                 <div className="flex flex-col gap-2 rounded-card border border-(--divider) bg-(--background-secondary) px-3 py-2">
@@ -121,7 +139,10 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
                         <TeamChip team={leagueTeamIdentity(entry)} />
                         <div className="flex-1 min-w-0">
                             <div className="text-[13px] font-bold text-(--text-primary) truncate">{entry.name}</div>
-                            <div className="text-[11px] text-(--text-tertiary)">You're in. The season plays with this team as it is when the commissioner starts.</div>
+                            <div className="text-[11px] text-(--text-tertiary)">
+                                {entryProblems.length > 0 ? "This team doesn't fit the rules anymore. Edit it or swap it so the season can start."
+                                    : "You're in. The season plays with this team as it is when the commissioner starts."}
+                            </div>
                         </div>
                         <button type="button" onClick={() => navigate(`/teams/${entry.team_id}`)} className={SECONDARY_SM} title="Edit team">
                             <FaPenToSquare /> <span className="hidden sm:inline">Edit</span>
@@ -142,7 +163,7 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
                             <p className="text-[12px] text-(--text-secondary)">
                                 {entry ? 'Pick another to swap it in.' : 'These fit the rules. Pick one to enter it.'}
                             </p>
-                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                                 {fitting.map(({ team, option }) => (
                                     <div key={team.team_id} className="flex flex-col gap-1">
                                         <TeamCard
@@ -193,23 +214,9 @@ export function LeagueTeamEntry({ league, entry, displayName, token, onStateChan
     );
 }
 
-/** What keeps a team out of the league, one line each. */
-function ProblemList({ problems }: { problems: string[] }) {
-    if (problems.length === 0) return null;
-    return (
-        <ul className="flex flex-col gap-0.5">
-            {problems.map(problem => (
-                <li key={problem} className="flex items-start gap-1.5 text-[11px] text-(--red)">
-                    <FaXmark className="text-[10px] mt-0.5 shrink-0" /> {problem}
-                </li>
-            ))}
-        </ul>
-    );
-}
-
 function TeamsSkeleton() {
     return (
-        <div aria-hidden className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div aria-hidden className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {Array.from({ length: 3 }, (_, i) => <div key={i} className="h-20 rounded-control bg-(--background-tertiary) animate-pulse" />)}
         </div>
     );

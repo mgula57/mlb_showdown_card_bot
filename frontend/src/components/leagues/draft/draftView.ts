@@ -58,23 +58,34 @@ export function cardPoolFilters({ settings, edition_ids, showdown_set }: Pick<Le
     };
 }
 
-/** Lookups every draft view needs, derived once from the polled draft state. */
-export function draftView(draft: DraftState, myMemberId: string | null) {
-    const teamsByMember = new Map(draft.teams.map(team => [team.member_id, team]));
-    const pickAt = new Map(draft.picks.map(pick => [`${pick.round}:${pick.member_id}`, pick]));
-    const onTheClock = draft.on_the_clock_member_id ? teamsByMember.get(draft.on_the_clock_member_id) ?? null : null;
-    const isCpuPickingForMe = !!myMemberId && !!teamsByMember.get(myMemberId)?.is_cpu_controlled;
+/** Lookups every draft view needs, derived once from the polled draft state. `mySlotIds` are the teams
+ *  the viewer manages, none for a spectator. */
+export function draftView(draft: DraftState, mySlotIds: string[]) {
+    const teamsBySlot = new Map(draft.teams.map(team => [team.slot_id, team]));
+    const pickAt = new Map(draft.picks.map(pick => [`${pick.round}:${pick.slot_id}`, pick]));
+    const onTheClock = draft.on_the_clock_slot_id ? teamsBySlot.get(draft.on_the_clock_slot_id) ?? null : null;
+    const mine = new Set(mySlotIds);
+    // Of my teams, the one I'm picking for: up now, else up next. Ones the CPU has only count when it has them all.
+    const myCpuTeams = draft.teams.filter(team => mine.has(team.slot_id) && team.is_cpu_controlled);
+    const isCpuPickingForMe = mine.size > 0 && myCpuTeams.length === mine.size;
+    const isPlaying = (slotId: string | null) => !!slotId && mine.has(slotId) && (isCpuPickingForMe || !teamsBySlot.get(slotId)?.is_cpu_controlled);
+    const activeSlotId = [draft.on_the_clock_slot_id, ...draft.upcoming.map(pick => pick.slot_id), ...mySlotIds].find(isPlaying) ?? null;
     return {
         teams: [...draft.teams].sort((a, b) => (a.draft_slot ?? 0) - (b.draft_slot ?? 0)),
-        teamsByMember,
+        teamsBySlot,
         /** The pick a team made in a round, if it has. */
-        pickFor: (round: number, memberId: string) => pickAt.get(`${round}:${memberId}`) ?? null,
+        pickFor: (round: number, slotId: string) => pickAt.get(`${round}:${slotId}`) ?? null,
         onTheClock,
         /** The CPU has the pick on the clock. */
         isCpuUp: !!onTheClock && isCpuSeat(onTheClock),
-        /** I handed my drafting to the CPU (or the commissioner did). */
+        isMine: (slotId: string) => mine.has(slotId),
+        /** My team that's up, or next up. Null for a spectator. */
+        activeSlotId,
+        /** My teams whose drafting went to the CPU (by me or the commissioner). */
+        myCpuTeams,
+        /** The CPU has all my teams. */
         isCpuPickingForMe,
-        isMyTurn: !!myMemberId && !isCpuPickingForMe && draft.on_the_clock_member_id === myMemberId,
+        isMyTurn: !!activeSlotId && !isCpuPickingForMe && draft.on_the_clock_slot_id === activeSlotId,
         lastPick: draft.picks.length ? draft.picks[draft.picks.length - 1] : null,
         isComplete: draft.next_pick === null,
         draftedIds: draft.picks.map(pick => pick.release_card_id),
@@ -86,7 +97,7 @@ export type DraftView = ReturnType<typeof draftView>;
 /** One team's roster as drafted so far, shaped for `DepthChartPanel` (release card ids as card
  *  ids), plus how many required spots are still open. */
 export function teamRoster(picks: DraftPick[], team: LeagueTeam, settings: LeagueSettings) {
-    const mine = picks.filter(pick => pick.member_id === team.member_id);
+    const mine = picks.filter(pick => pick.slot_id === team.slot_id);
     const ref = (pick: DraftPick) => pickCardRef(pick, settings);
     const lineupPicks = mine.filter(pick => LINEUP_POSITIONS.includes(pick.roster_position ?? ''));
     const pitcherPicks = mine.filter(pick => pick.roster_position?.startsWith('SP') || BULLPEN_POSITIONS.includes(pick.roster_position ?? ''));

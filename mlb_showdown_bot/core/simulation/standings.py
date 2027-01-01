@@ -8,12 +8,14 @@ from .team import SimTeam
 class Standings:
     """Holds the season's teams and their division/league alignment."""
 
-    def __init__(self, year: int, tournament: str, team_leagues: dict[str, str], teams: dict[str, SimTeam], mlb_stats_api: Optional[MLBStatsAPI] = None) -> None:
+    def __init__(self, year: int, tournament: str, team_leagues: dict[str, str], teams: dict[str, SimTeam], mlb_stats_api: Optional[MLBStatsAPI] = None,
+                 divisions_mapping: Optional[dict[str, list[str]]] = None) -> None:
         self.year = year
         self.tournament = tournament
         self.team_leagues = team_leagues
         self.teams = teams
-        self.divisions_mapping = self.fetch_divisions_mapping(mlb_stats_api=mlb_stats_api)
+        # A LEAGUE THAT SETS ITS OWN DIVISIONS PASSES THEM IN
+        self.divisions_mapping = divisions_mapping or self.fetch_divisions_mapping(mlb_stats_api=mlb_stats_api)
 
     @property
     def all_players(self) -> list:
@@ -68,6 +70,12 @@ class Standings:
 
         return updated_data
 
+    @staticmethod
+    def division_name(api_team, league_abbr: Optional[str]) -> str:
+        """An MLB API team's division as "AL EAST". The league prefix is used for league matching elsewhere."""
+        region = api_team.division.name.split(' ')[-1].upper() if api_team.division.name else ''
+        return f"{league_abbr} {region}" if league_abbr and region else (api_team.division.name_short or api_team.division.name).upper()
+
     def fetch_divisions_mapping(self, mlb_stats_api: Optional[MLBStatsAPI] = None) -> dict[str, list[str]]:
         """ Division breakdowns for the given year, via the MLB Stats API. """
 
@@ -93,10 +101,8 @@ class Standings:
             team_abbr = normalized_team_abbr(api_team.abbreviation, int(self.year))
             if team_abbr not in self.teams.keys():
                 continue
-            # BUILD "AL EAST" STYLE NAMES - LEAGUE PREFIX IS USED FOR LEAGUE MATCHING ELSEWHERE
             league_abbr = league_abbreviation(api_team.league) or self.team_leagues.get(team_abbr)
-            region = api_team.division.name.split(' ')[-1].upper() if api_team.division.name else ''
-            division_name = f"{league_abbr} {region}" if league_abbr and region else (api_team.division.name_short or api_team.division.name).upper()
+            division_name = self.division_name(api_team, league_abbr)
             divisions_dict.setdefault(division_name, []).append(team_abbr)
 
         # FALL BACK IF THE API MAPPING DIDN'T COVER THE SEASON'S TEAMS

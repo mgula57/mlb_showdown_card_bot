@@ -6,6 +6,7 @@ import { FramedTile } from '../shared/FramedTile';
 import { Heading } from '../shared/Heading';
 import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
+import { LeagueColorRule, LeagueMark } from './LeagueLook';
 import { SEASON_STATUS_LABEL, waitingLabel } from './leagueUi';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
@@ -54,7 +55,8 @@ type LeagueItemProps = {
 };
 
 /** League tile for the Leagues list: the pennant race. Every seat hangs a pennant from the rail in
- *  its team's colors, longest for the best record, over the league's name and where its season is.
+ *  its team's colors, longest for the best record, over the league's own logo, colors and name and
+ *  where its season is.
  *  Open seats hang empty until someone takes them. */
 export function LeagueItem({ league, userId, isJoinable = false, onClick }: LeagueItemProps) {
     const { teams, settings } = league;
@@ -78,8 +80,12 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
             </div>
 
             {/* Details */}
-            <div className="relative flex flex-col gap-1.5 px-2 py-2 border-t border-(--divider) bg-(--background-secondary)">
-                <Heading level="section" as="div" fit>{league.name}</Heading>
+            <LeagueColorRule league={league} className="shrink-0" />
+            <div className="relative flex flex-col gap-1.5 px-2 py-2 bg-(--background-secondary)">
+                <div className="flex items-center gap-2">
+                    <LeagueMark league={league} size="sm" />
+                    <div className="flex-1 min-w-0"><Heading level="section" as="div" fit>{league.name}</Heading></div>
+                </div>
                 <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-1 min-w-0">
                         {isJoinable ? requestPlate(league) : <SeasonPlate league={league} isMyPick={!!myTeam?.is_on_the_clock} />}
@@ -203,7 +209,8 @@ function SeasonPlate({ league, isMyPick }: { league: LeagueListItem; isMyPick: b
 function SeasonProgress({ league }: { league: LeagueListItem }) {
     const { teams, draft_pick, draft_total_picks, games_played, games_per_team, current_season_status: status } = league;
     const champion = teams.find(team => team.is_champion);
-    const text = !status ? `${league.member_count}/${league.settings.team_count} teams`
+    const text = league.has_replay ? 'New games to watch'
+        : !status ? `${league.member_count}/${league.settings.team_count} teams`
         : draft_pick !== null ? `Pick ${draft_pick} of ${draft_total_picks}`
         : champion ? `${champion.abbreviation} won it all`
         : status === 'regular' && games_per_team ? `${games_played} of ${games_per_team} games`

@@ -14,6 +14,7 @@ from ...core.card.team_builder import (
     LEAGUE_WIDE_TEAM_ID, LEAGUE_WIDE_ABBR, LEAGUE_WIDE_NAME,
     HistoricalRosterAuditor, HistoricalRosterAuditThresholds,
 )
+from ...core.card.team_builder.team_copier import TeamCopier
 from ...core.card.team_builder.autofill import BUCKET_QUERY_FILTERS, autofill_team, fetch_stratified_candidates
 from ...core.mlb_stats_api import MLBStatsAPI
 from ...core.mlb_stats_api.models.teams.team import TeamWithColors
@@ -743,6 +744,33 @@ def tag_teams(
         typer.echo(f"{'Untagged' if remove else 'Tagged'} {changed} team(s).")
     finally:
         db.close_connection()
+
+
+@app.command("copy")
+def copy_teams(
+    tag: str = typer.Argument(..., help="Copy the listed teams carrying this tag, e.g. '30 for 30'"),
+    exclude: Optional[list[str]] = typer.Option(None, "--exclude", "-x", help="Skip names containing this (repeatable)"),
+    apply: bool = typer.Option(False, "--apply", help="Write the copies (without it, only previews)"),
+):
+    """Copy tagged users' teams from PROD to DEV. Run it again to bring earlier copies up to date."""
+    source_db, target_db = PostgresDB(is_archive=True), PostgresDB(is_archive=False)
+    try:
+        copier = TeamCopier(source_db, target_db)
+        teams = copier.plan(tag, exclude)
+        table = PrettyTable(["team_id", "name", "players", "lineups", "missing cards", "in dev"])
+        table.align = "l"
+        for t in teams:
+            table.add_row([t.team_id, t.name, len(t.roster), len(t.lineups), len(t.missing_card_ids), "update" if t.is_update else "new"])
+        typer.echo(table)
+        typer.echo(f"{len(teams)} team(s) to copy from {source_db.env_var_name} to {target_db.env_var_name}.")
+        if not apply:
+            typer.echo("Preview only. Add --apply to write.")
+            return
+        copier.apply(teams)
+        typer.echo(f"Copied {len(teams)} team(s).")
+    finally:
+        source_db.close_connection()
+        target_db.close_connection()
 
 
 @app.command("import")

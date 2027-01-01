@@ -631,6 +631,8 @@ class BoxScorePitcher(BaseModel):
     order: int = 0          # 0 = STARTER, THEN ORDER OF ENTRY
     is_substitute: bool = False
     entered_in_inning: Optional[float] = None
+    team_runs_at_entry: Optional[int] = None    # THE SCORE AS HE CAME IN. None IN GAMES STORED BEFORE IT WAS KEPT
+    opp_runs_at_entry: Optional[int] = None
     stats: BoxScorePitchingStats = BoxScorePitchingStats()
 
 

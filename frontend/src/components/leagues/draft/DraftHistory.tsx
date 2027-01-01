@@ -11,17 +11,17 @@ const ALL_TEAMS = 'all';
 
 /** Every pick so far, newest first, optionally narrowed to one team. */
 export function DraftHistory({ draft, view }: { draft: DraftState; view: DraftView }) {
-    const [memberId, setMemberId] = useState(ALL_TEAMS);
+    const [slotId, setSlotId] = useState(ALL_TEAMS);
     const picks = [...draft.picks]
-        .filter(pick => memberId === ALL_TEAMS || pick.member_id === memberId)
+        .filter(pick => slotId === ALL_TEAMS || pick.slot_id === slotId)
         .reverse();
 
     return (
         <div className="flex flex-col gap-3">
             <CustomSelect
-                value={memberId}
-                onChange={setMemberId}
-                options={[{ value: ALL_TEAMS, label: 'All teams' }, ...view.teams.map(t => ({ value: t.member_id, label: t.name }))]}
+                value={slotId}
+                onChange={setSlotId}
+                options={[{ value: ALL_TEAMS, label: 'All teams' }, ...view.teams.map(t => ({ value: t.slot_id, label: t.name }))]}
                 size="sm"
             />
             {picks.length === 0 ? (
@@ -29,7 +29,7 @@ export function DraftHistory({ draft, view }: { draft: DraftState; view: DraftVi
             ) : (
                 <div className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
                     {picks.map(pick => {
-                        const team = view.teamsByMember.get(pick.member_id);
+                        const team = view.teamsBySlot.get(pick.slot_id);
                         return (
                             <div key={pick.overall_pick} className="flex items-center gap-2 px-3 py-2 text-[12px] bg-(--background-secondary)">
                                 <span className="w-9 shrink-0 tabular-nums text-(--text-tertiary)">#{pick.overall_pick}</span>

@@ -15,6 +15,7 @@ import contextlib
 import copy
 import io
 import os
+import random
 import sys
 from pathlib import Path
 
@@ -23,7 +24,7 @@ sys.path.append(os.path.dirname(__file__))
 
 from pydantic import ValidationError
 
-from mlb_showdown_bot.core.league import DraftCard, DraftError, DraftRoster, LeagueCardPool, LeagueSettings, LeagueTeamCheck, LeagueTeamEntries
+from mlb_showdown_bot.core.league import LeagueAlignment, MlbClub, MlbClubs, DraftCard, DraftError, DraftRoster, LeagueCardPool, LeagueRules, LeagueSeasonCards, LeagueSettings, LeagueTeamCheck, LeagueTeamEntries
 
 with contextlib.redirect_stdout(io.StringIO()):
     from test_league_draft import build_pool, card_row
@@ -57,11 +58,12 @@ class FakeEntryDB:
         self.outside: set[str] = set()
         self.teams: dict[str, dict] = {}
         self.entries: dict[str, str] = {}
+        self.problems: dict[str, list[str]] = {}
         self.added: list = []
         self.started: dict | None = None
 
     def fetch_league_cards(self, card_pool, card_ids):
-        return [{**self.cards[i], 'year': '2001', 'is_in_pool': i not in self.outside} for i in dict.fromkeys(card_ids) if i in self.cards]
+        return [{'year': '2001', **self.cards[i], 'is_in_pool': i not in self.outside} for i in dict.fromkeys(card_ids) if i in self.cards]
 
     def fetch_league_card_pool(self, season_id, card_pool):
         return [dict(card) for card in self.cards.values()]
@@ -72,21 +74,46 @@ class FakeEntryDB:
     def fetch_cards_for_roster_slots(self, slots):
         return {slot['card_id']: FakeCard(slot['card_id']) for slot in slots}
 
-    def get_team(self, team_id, user_id):
-        return copy.deepcopy(self.teams.get(team_id))
+    def get_teams(self, team_ids):
+        return {i: copy.deepcopy(self.teams[i]) for i in team_ids if i in self.teams}
 
     def get_user_teams(self, user_id):
         return [{'team_id': t['team_id'], 'roster_count': len(t['roster'])} for t in self.teams.values() if t['user_id'] == user_id]
 
     def get_league_entries(self, league_id):
-        return [{'member_id': m, 'team_id': t} for m, t in self.entries.items()]
+        return [{'slot_id': m, 'team_id': t, 'problems': self.problems.get(m, []), 'copied_from_id': self.teams.get(t, {}).get('copied_from')} for m, t in self.entries.items()]
 
-    def set_league_entry(self, member_id, team_id):
-        self.entries[member_id] = team_id
+    def set_league_entry_problems(self, problems):
+        self.problems.update(problems)
 
-    def add_league_members(self, league_id, members, max_members):
-        self.added += members
-        return [f'cpu{i}' for i in range(len(members))]
+    def get_league_entry_cards(self, league_id):
+        return [{'slot_id': m, 'card_id': s['card_id'], 'card_source': s['card_source']}
+                for m, t in self.entries.items() for s in self.teams[t]['roster']]
+
+    def set_league_entry(self, slot_id, team_id):
+        self.entries[slot_id] = team_id
+
+    def add_league_slots(self, league_id, managers, max_slots, seats=None):
+        slot_ids = [f'cpu{len(self.added) + i}' for i in range(len(managers))]
+        self.added += managers
+        self.seats = seats
+        self.entries.update({slot_id: self.seat(seat) for slot_id, seat in zip(slot_ids, seats or [])})
+        return slot_ids
+
+    def seat(self, seat):
+        team_id, owner = seat['team_id'], seat['copy_for']
+        if not owner:
+            return team_id
+        self.teams[f'{team_id}-copy'] = {**copy.deepcopy(self.teams[team_id]), 'team_id': f'{team_id}-copy', 'user_id': owner, 'is_public': False, 'copied_from': team_id}
+        return f'{team_id}-copy'
+
+    def set_league_cpu_team(self, league_id, slot_id, display_name, seat):
+        self.entries[slot_id] = self.seat(seat)
+        self.renamed = (slot_id, display_name)
+        return True
+
+    def place_league_slots(self, placements):
+        self.placed = placements
 
     def start_league_season(self, **kwargs):
         self.started = kwargs
@@ -104,12 +131,21 @@ check("an unknown player limit is rejected", bool(error(lambda: LeagueSettings(p
 league = {'showdown_set': '2005', 'edition_ids': [], 'settings': LeagueSettings(pool_source='BOT', player_filters={'min_year': 2000, 'team': []}).model_dump()}
 check("unset limits stay out of the pool's filters", LeagueCardPool.from_league(league).filters == {'min_year': 2000})
 
+for label, settings in (("repeat limits", {'team_overlap': 'card'}), ("one season per player", {'one_version_per_player': True}),
+                        ("a full-price bench", {'bench_pts_multiplier': 1})):
+    check(f"{label} needs brought teams", bool(error(lambda: LeagueSettings(**settings), ValidationError)))
+    check(f"{label} works with them", not error(lambda: LeagueSettings(roster_mode='bring', pool_source='BOT', **settings), ValidationError))
+no_small = {'include_small_sample_size': ['false']}
+check("small samples can be left out of a Bot pool",
+      LeagueCardPool.from_settings(LeagueSettings(pool_source='BOT', player_filters=no_small), '2001').filters == no_small)
+check("but not a WOTC one", bool(error(lambda: LeagueSettings(pool_source='WOTC', player_filters=no_small), ValidationError)))
+
 # ----------------------------------------------------------
 SETTINGS = LeagueSettings(roster_mode='bring', pool_source='BOT', team_count=4, roster_size=14, min_bench=1, min_bullpen=1, num_starters=2)
 
 
 def make_league(**settings) -> dict:
-    return {'league_id': 'L1', 'name': 'L', 'status': 'open', 'showdown_set': '2005', 'edition_ids': [],
+    return {'league_id': 'L1', 'commissioner_user_id': 'user0', 'name': 'L', 'status': 'open', 'showdown_set': '2005', 'edition_ids': [],
             'settings': {**SETTINGS.model_dump(), **settings}}
 
 
@@ -160,14 +196,128 @@ base = DraftRoster(settings=SETTINGS, positions=[s['roster_position'] for s in t
                    cards=[DraftCard.from_row(db.cards[s['card_id']]) for s in team['roster']]).points
 check("a two-way player is priced the way the draft prices one", two_way == base)
 
+full_price = LeagueTeamCheck(db, make_league(bench_pts_multiplier=1, two_way_pts_multiplier=1)).check(team)[0]
+check("multipliers of 1 charge full points", full_price == sum(db.cards[s['card_id']]['points'] for s in team['roster']))
+check("a two-way player's two cards are one season", LeagueTeamCheck(db, make_league(one_version_per_player=True)).check(team)[1] == [])
+db.cards['two-p']['year'] = '1999'
+check("two seasons of a player are caught when limited", 'More than one season of' in '. '.join(LeagueTeamCheck(db, make_league(one_version_per_player=True)).check(team)[1]))
+check("and fine when not", LeagueTeamCheck(db, make_league()).check(team)[1] == [])
+
+# ----------------------------------------------------------
+print("\nSHARED BETWEEN TEAMS")
+db = FakeEntryDB(build_pool(seed=4))
+pair = [{'slot_id': f'm{i}', 'user_id': f'user{i}', 'display_name': f'Manager {i}'} for i in range(2)]
+db.teams = {'t0': make_team(), 'same': make_team('same', 'user1'), 'other': make_team('other', 'user1', card='3')}
+no_cards, no_players = (LeagueTeamEntries(db, make_league(team_overlap=overlap, cpu_fill=True)) for overlap in ('card', 'player'))
+no_cards.enter(pair[0], 't0')
+check("a card on an entered team is taken", 'Already on another team' in error(lambda: no_cards.enter(pair[1], 'same')))
+check("your own entry doesn't count against you", not error(lambda: no_cards.enter(pair[0], 't0')))
+check("the options say so too", {o['team_id']: bool(o['problems']) for o in no_cards.options(pair[1])} == {'same': True, 'other': False}, str(no_cards.options(pair[1])))
+db.cards['C-3'].update(bref_id=db.cards['C-0']['bref_id'], year='1998')
+check("another season of a player is fine when only cards are limited", not error(lambda: no_cards.enter(pair[1], 'other')))
+check("and taken when players are", 'Already on another team: C C-3' in error(lambda: no_players.enter(pair[1], 'other')))
+no_cards.start(pair, 1)
+taken = {db.cards[s['card_id']]['bref_id'] for t in db.started['teams'].values() if t['user_id'] for s in t['roster']}
+check("CPU teams leave entered players alone",
+      not taken & {db.cards[s['card_id']]['bref_id'] for t in db.started['teams'].values() if t['user_id'] is None for s in t['roster']})
+db.teams['other']['roster'][0]['card_id'] = 'C-0'
+db.added.clear()
+clash = error(lambda: no_cards.start(pair, 1))
+check("a clash added after entering stops the start and names the later team", 'Team other' in clash and 'C C-0' in clash and not db.added, clash)
+
+# ----------------------------------------------------------
+print("\nCLUBS AND CARD LIMITS")
+CLUBS = tuple(MlbClub(code, code, league, f"{league} EAST") for code, league in (('WSN', 'NL'), ('ATH', 'AL')))
+MlbClubs.for_year = staticmethod(lambda year: CLUBS)
+db = FakeEntryDB(build_pool(seed=4))
+for index, card in enumerate(db.cards.values()):
+    card['team'] = 'MON' if index % 2 else 'OAK'
+limited = make_league(card_team_limit='custom')
+montreal = {'slot_id': 'm0', 'user_id': 'user0', 'display_name': 'Manager 0', 'card_teams': ['WSN']}
+check("a franchise covers its old codes", LeagueAlignment(LeagueSettings(**limited['settings'])).allowed_card_teams(montreal) == ['MON', 'WSN'])
+db.teams = {'t0': make_team()}
+check("cards from another franchise keep a team out", 'can only use MON/WSN cards' in error(lambda: LeagueTeamEntries(db, limited).enter(montreal, 't0')))
+check("a team without limits of its own can use any", not error(lambda: LeagueTeamEntries(db, limited).enter({**montreal, 'card_teams': []}, 't0')))
+check("nor does a limit apply when the league has none", not error(lambda: LeagueTeamEntries(db, make_league()).enter(montreal, 't0')))
+
+mlb = LeagueSettings(**{**SETTINGS.model_dump(), 'team_count': 30, 'schedule_source': 'mlb', 'schedule_year': 2026, 'card_team_limit': 'club'})
+people = [{'slot_id': 'm0', 'user_id': 'u0', 'display_name': 'Ann', 'mlb_club': 'ATH'}, {'slot_id': 'm1', 'user_id': 'u1', 'display_name': 'Bo'}]
+place = LeagueAlignment(mlb).place
+check("a manager without a club holds up the start", 'an MLB club from Bo' in error(lambda: place(people, 0, random.Random(1))))
+check("so does a seat nobody fills", 'needs 2 teams' in error(lambda: place(people[:1], 0, random.Random(1))))
+check("a CPU team takes the club that's left", [p['mlb_club'] for p in place(people[:1], 1, random.Random(1))] == ['ATH', 'WSN'])
+halves = LeagueAlignment(LeagueSettings(team_count=6, divisions=['East', 'West']))
+check("teams without a division even them out",
+      sorted(p['division'] for p in halves.place([{'division': 'East'}, {'division': 'East'}, {'division': 'Gone'}], 3, random.Random(1))) == ['East'] * 3 + ['West'] * 3)
+for label, settings in (("an MLB schedule needs a season", {'schedule_source': 'mlb', 'team_count': 30}),
+                        ("and 30 teams", {'schedule_source': 'mlb', 'schedule_year': 2026, 'team_count': 8}),
+                        ("one division isn't enough", {'divisions': ['East']}), ("names can't repeat", {'divisions': ['East', 'east']}),
+                        ("a club limit needs clubs", {'roster_mode': 'bring', 'pool_source': 'BOT', 'card_team_limit': 'club'}),
+                        ("card limits need brought teams", {'card_team_limit': 'custom'})):
+    check(label, bool(error(lambda: LeagueSettings(**settings), ValidationError)))
+
+# ----------------------------------------------------------
+print("\nCHANGING THE RULES")
+
+
+def rules(**changes) -> LeagueRules:
+    return LeagueRules(LeagueSettings(**{**SETTINGS.model_dump(), **changes}), '2001')
+
+
+old = rules()
+check("no change is no news", not old.differs(rules()) and not old.differs(rules(cpu_fill=not SETTINGS.cpu_fill)))
+check("a new cap is", old.differs(rules(pts_cap=4321)))
+check("so is a new set", old.differs(LeagueRules(old.settings, '2002')))
+check("the card source is fixed", 'card source' in (old.change_problem(rules(pool_source='WOTC'), 'open', 2) or ''))
+check("so is drafting", 'drafts' in (old.change_problem(rules(roster_mode='draft'), 'open', 2) or ''))
+grown = rules(team_count=SETTINGS.team_count + 2)
+check("an open league can grow", old.change_problem(grown, 'open', 2) is None)
+check("but not under the teams it has", 'already has 9' in (old.change_problem(grown, 'open', 9) or '') or grown.settings.team_count >= 9)
+check("teams are set once it has played", "can't change after the first season" in (old.change_problem(grown, 'active', 2) or ''))
+played = {'rules': LeagueRules.snapshot({**make_league(), 'showdown_set': '2001'})}
+check("a season keeps the rules it started with", LeagueRules.in_season({**make_league(pts_cap=1), 'showdown_set': '2005'}, played)['showdown_set'] == '2001')
+check("a season from before copies uses the league's", LeagueRules.in_season({'showdown_set': '2005'}, {'rules': None})['showdown_set'] == '2005')
+MlbClubs.for_year = staticmethod(lambda year: (MlbClub('OAK' if year < 2025 else 'ATH', 'A', 'AL', 'AL WEST'), MlbClub('MON' if year < 2005 else 'WSN', 'W', 'NL', 'NL EAST')))
+back = rules(team_count=30, schedule_source='mlb', schedule_year=2004)
+check("clubs follow their franchise to another year", back.moved_clubs([{'slot_id': 'a', 'mlb_club': 'ATH'}, {'slot_id': 'b', 'mlb_club': 'MON'}, {'slot_id': 'c', 'mlb_club': None}]) == {'a': 'OAK'})
+
+db = FakeEntryDB(build_pool(seed=4))
+db.teams = {'t0': make_team(), 't1': make_team(team_id='t1', user_id='user1')}
+two = [{'slot_id': f'm{i}', 'user_id': f'user{i}', 'display_name': f'Manager {i}'} for i in range(2)]
+for slot, team_id in zip(two, ('t0', 't1')):
+    LeagueTeamEntries(db, make_league()).enter(slot, team_id)
+check("teams that still fit aren't marked", LeagueTeamEntries(db, make_league()).recheck(two) == {} and db.problems == {'m0': [], 'm1': []})
+LeagueTeamEntries(db, make_league(pts_cap=1000)).recheck(two)
+check("a lower cap marks both, and both stay in", all('over the 1000' in db.problems[m][0] for m in ('m0', 'm1')) and len(db.entries) == 2, db.problems)
+check("both hold up the start", "2 teams don't fit" in error(lambda: LeagueTeamEntries(db, make_league(pts_cap=1000)).start(two, 1)))
+LeagueTeamEntries(db, make_league()).recheck(two, {'m0'})
+check("one can be checked on its own", db.problems['m0'] == [] and db.problems['m1'] != [])
+LeagueTeamEntries(db, make_league(team_overlap='card')).recheck(two)
+check("whoever entered first keeps a shared card", db.problems['m0'] == [] and 'Already on another team' in db.problems['m1'][0], db.problems)
+
+# ----------------------------------------------------------
+print("\nONE MANAGER, TWO TEAMS")
+db = FakeEntryDB(build_pool(seed=4))
+both = [{'slot_id': f'm{i}', 'user_id': 'user0', 'display_name': 'Manager 0'} for i in range(2)]
+db.teams = {'t0': make_team(), 'copy': make_team('copy'), 'other': make_team('other', card='3')}
+shared, unshared = LeagueTeamEntries(db, make_league()), LeagueTeamEntries(db, make_league(team_overlap='card'))
+check("both are waited on", 'Manager 0 (2 teams)' in error(lambda: shared.start(both, 1)), error(lambda: shared.start(both, 1)))
+shared.enter(both[0], 't0')
+check("the same team can't be entered twice", 'Already entered as another team' in error(lambda: shared.enter(both[1], 't0')))
+check("and the options say so", [o['team_id'] for o in shared.options(both[1]) if o['problems']] == ['t0'])
+check("their two teams follow the repeat limits too", 'Already on another team' in error(lambda: unshared.enter(both[1], 'copy')))
+unshared.enter(both[1], 'other')
+unshared.start(both, 1)
+check("each slot gets its own team", [t['name'] for t in db.started['teams'].values()] == ['Team t0', 'Team other'])
+
 # ----------------------------------------------------------
 print("\nENTERING")
 db = FakeEntryDB(build_pool(seed=4))
 db.teams = {'t0': make_team(), 't1': make_team('t1', 'user1'), 'short': make_team('short')}
 db.teams['short']['roster'].pop()
-members = [{'member_id': f'm{i}', 'user_id': f'user{i}', 'display_name': f'Manager {i}'} for i in range(2)]
+members = [{'slot_id': f'm{i}', 'user_id': f'user{i}', 'display_name': f'Manager {i}'} for i in range(2)]
 entries = LeagueTeamEntries(db, make_league())
-options = {o['team_id']: o['problems'] for o in entries.options('user0')}
+options = {o['team_id']: o['problems'] for o in entries.options(members[0])}
 check("your teams are listed with what's wrong", options == {'t0': [], 'short': ['Has 13 players, needs exactly 14']}, str(options))
 entries.enter(members[0], 't0')
 check("a fitting team is entered", db.entries == {'m0': 't0'})
@@ -185,7 +335,17 @@ check("starts in setup with a team each", started['status'] == 'setup' and list(
 check("teams keep their name, roster and lineups",
       started['teams']['m0']['name'] == 'Team t0' and started['teams']['m0']['lineups_from_team_id'] == 't0' and len(started['teams']['m0']['roster']) == 14)
 check("a shared abbreviation is told apart", {t['abbreviation'] for t in started['teams'].values()} == {'ABC', 'ABC2'})
-check("the same card can be on both teams, frozen once", len(started['cards']) == 14)
+shared_cards = {s['card_id'] for t in started['teams'].values() for s in t['roster']}
+check("the same card can be on both teams", len(shared_cards) == 14)
+
+frozen: dict = {}
+db.get_league_unfrozen_cards = lambda season_id: [{'card_id': c, 'card_source': 'BOT'} for c in sorted(shared_cards - set(frozen))]
+db.freeze_league_cards = lambda season_id, cards: frozen.update(cards)
+LeagueSeasonCards(db, 'season-1').freeze()
+check("every card is frozen once", set(frozen) == shared_cards)
+kept = dict(frozen)
+LeagueSeasonCards(db, 'season-1').freeze()
+check("and stays as it was when run again", frozen == kept)
 
 filling = LeagueTeamEntries(db, make_league(cpu_fill=True, pts_cap=6000))
 filling.start(members, 1)
@@ -198,11 +358,56 @@ check("CPU teams don't share players", len({s['card_id'] for t in cpu for s in t
 db.added.clear()
 db.teams['t1']['roster'].pop()
 check("a team changed since it was entered stops the start, leaving the seats open",
-      "Manager 1's team doesn't fit" in error(lambda: filling.start(members, 1)) and not db.added)
+      "Team t1 (Manager 1) doesn't fit" in error(lambda: filling.start(members, 1)) and not db.added)
 members[1]['is_cpu_controlled'] = True
 db.entries.pop('m1')
 filling.start(members, 1)
 check("a manager who handed over to the CPU gets a roster", len(db.started['teams']['m1']['roster']) == 14)
+
+# ----------------------------------------------------------
+print("\nCPU TEAMS THE COMMISSIONER PICKS")
+MlbClubs.for_year = staticmethod(lambda year: CLUBS)
+db = FakeEntryDB(build_pool(seed=4))
+for card_id, card in db.cards.items():
+    card['team'] = 'MON' if card_id.endswith('-0') or card_id.endswith('-1') or card_id.endswith('-2') else 'OAK'
+db.teams = {
+    'mine': make_team('mine'), 'public': {**make_team('public', 'user9', card='3'), 'is_public': True},
+    'private': {**make_team('private', 'user9', card='3'), 'is_public': False}, 'copy': {**make_team('copy', 'user8'), 'is_public': True},
+}
+solo = [{'slot_id': 'm0', 'user_id': 'user0', 'display_name': 'Manager 0'}]
+cpu_entries = LeagueTeamEntries(db, make_league(team_overlap='card', cpu_fill=True, card_team_limit='custom'))
+checked = {o['team_id']: o['problems'] for o in cpu_entries.cpu_options(solo, ['mine', 'public', 'private', 'gone'])}
+check("the commissioner's own and public teams can be used", checked['mine'] == [] and checked['public'] == [], str(checked))
+check("private and deleted ones can't", all('deleted or made private' in checked[t][0] for t in ('private', 'gone')), str(checked))
+check("no more teams than open seats", 'open seat' in error(lambda: cpu_entries.add_cpu_teams(solo * 3, ['mine', 'public']), Exception))
+skipped = cpu_entries.add_cpu_teams(solo, ['mine', 'copy', 'public'])
+check("teams that clash with one picked before them are skipped", [s['team_id'] for s in skipped] == ['copy'] and 'Already on another team' in skipped[0]['problems'][0], str(skipped))
+check("the rest get CPU seats under their names", db.added == [(None, 'Team mine'), (None, 'Team public')], str(db.added))
+check("someone else's team is copied, the commissioner's own isn't", [db.entries['cpu0'], db.entries['cpu1']] == ['mine', 'public-copy'], str(db.entries))
+check("limited to their franchise's cards", [seat['card_teams'] for seat in db.seats] == [['WSN'], ['ATH']], str(db.seats))
+seated = solo + [{'slot_id': f'cpu{i}', 'user_id': None, 'display_name': f'Team {name}'} for i, name in enumerate(('mine', 'public'))]
+check("a team already in the league can't go in twice", 'Already entered' in cpu_entries.cpu_options(seated, ['public'])[0]['problems'][0])
+check("but can stay in its own seat", cpu_entries.cpu_options(seated, ['public'], seated[2])[0]['problems'] == [])
+check("nor can its owner enter it", 'Already entered' in error(lambda: cpu_entries.enter({'slot_id': 'm9', 'user_id': 'user9'}, 'public')))
+# REPEATS ALLOWED FROM HERE: THE POOL ISN'T BIG ENOUGH FOR THREE TEAMS THAT SHARE NOTHING
+loose = LeagueTeamEntries(db, make_league(cpu_fill=True, card_team_limit='custom'))
+db.teams['spare'] = {**make_team('spare')}
+db.entries['m0'] = 'spare'
+loose.start(seated, 1)
+started_cpu = [t for t in db.started['teams'].values() if t['user_id'] is None]
+check("the season starts with them as built", [t['name'] for t in started_cpu[:2]] == ['Team mine', 'Team public'] and started_cpu[0]['lineups_from_team_id'] == 'mine')
+check("and the CPU still fills the seat left over", len(db.started['teams']) == 4 and len(started_cpu) == 3 and db.added[-1][0] is None)
+db.teams.pop('public')
+check("its owner deleting theirs changes nothing", not error(lambda: loose.start(seated, 1)))
+db.entries.pop('cpu1')
+db.teams['next'] = make_team('next')
+loose.set_cpu_team(seated, seated[2], 'next')
+check("a CPU team can be given another, and takes its name", db.entries['cpu1'] == 'next' and db.renamed == ('cpu1', 'Team next'))
+db.entries.pop('cpu1')
+loose.start(seated, 1)
+check("without one, the CPU builds its roster under the same name", db.started['teams']['cpu1']['name'] == 'Team public' and len(db.started['teams']['cpu1']['roster']) == 14)
+clubs = LeagueAlignment(LeagueSettings(**{**mlb.model_dump(), 'card_team_limit': 'none'}))
+check("a team's club is the franchise all its cards are from", clubs.home_club({'MON', 'WSN'}) == 'WSN' and clubs.home_club({'MON', 'OAK'}) is None and clubs.home_club(set()) is None)
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")

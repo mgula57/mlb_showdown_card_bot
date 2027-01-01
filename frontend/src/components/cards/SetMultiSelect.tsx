@@ -8,7 +8,7 @@
  * the `form` variant matches `MultiSelect`'s trigger (removable tags) for use inside forms/modals.
  */
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { FaCaretDown, FaCheck, FaChevronDown, FaTimes } from 'react-icons/fa';
 
@@ -41,7 +41,7 @@ export default function SetMultiSelect({ options, selections, onChange, defaultI
     const isPill = variant === 'pill';
     const isForm = variant === 'form';
     const [isOpen, setIsOpen] = useState(false);
-    const [menuPos, setMenuPos] = useState({ left: 0, top: 0, minWidth: 0 });
+    const [menuPos, setMenuPos] = useState<CSSProperties>({});
     const buttonRef = useRef<HTMLButtonElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
 
@@ -49,13 +49,25 @@ export default function SetMultiSelect({ options, selections, onChange, defaultI
         onChange(selections.includes(value) ? selections.filter(v => v !== value) : [...selections, value]);
     };
 
-    useEffect(() => {
+    // A layout effect so the menu is placed before its first paint
+    useLayoutEffect(() => {
         if (!isOpen) return;
+        // Opens below the button, or above when that side has more room, and never taller than
+        // the space on the side it opens to
         const updatePosition = () => {
             const rect = buttonRef.current?.getBoundingClientRect();
-            if (!rect) return;
-            const left = Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - 8));
-            setMenuPos({ left, top: rect.bottom, minWidth: rect.width });
+            if (!rect || !menuRef.current) return;
+            const margin = 8, gap = 4;
+            const heightCap = window.innerHeight * 0.6;
+            const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+            const spaceAbove = rect.top - gap - margin;
+            const openAbove = spaceBelow < Math.min(menuRef.current.scrollHeight, heightCap) && spaceAbove > spaceBelow;
+            setMenuPos({
+                left: Math.max(margin, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - margin)),
+                ...(openAbove ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
+                minWidth: rect.width,
+                maxHeight: Math.max(80, Math.min(heightCap, openAbove ? spaceAbove : spaceBelow)),
+            });
         };
         const handleClickOutside = (e: MouseEvent) => {
             const target = e.target;
@@ -66,10 +78,14 @@ export default function SetMultiSelect({ options, selections, onChange, defaultI
             }
         };
         updatePosition();
+        // Picking options can grow the `form` trigger, which moves the menu's anchor
+        const observer = new ResizeObserver(updatePosition);
+        if (buttonRef.current) observer.observe(buttonRef.current);
         window.addEventListener('resize', updatePosition);
         window.addEventListener('scroll', updatePosition, true);
         document.addEventListener('mousedown', handleClickOutside);
         return () => {
+            observer.disconnect();
             window.removeEventListener('resize', updatePosition);
             window.removeEventListener('scroll', updatePosition, true);
             document.removeEventListener('mousedown', handleClickOutside);
@@ -147,9 +163,9 @@ export default function SetMultiSelect({ options, selections, onChange, defaultI
             {isOpen && !disabled && createPortal(
                 <div
                     ref={menuRef}
-                    style={{ left: menuPos.left, top: menuPos.top, minWidth: menuPos.minWidth }}
+                    style={menuPos}
                     className="
-                        fixed z-1000 mt-1 max-h-[60vh]
+                        fixed z-1000
                         bg-(--background-secondary) rounded-card shadow-overlay
                         border border-(--rule-strong)
                         overflow-auto scrollbar-hide

@@ -1,19 +1,63 @@
 import { FaChevronRight, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../shared/TeamChip';
-import { fetchLeagueHistory, type LeagueHistoryEntry } from '../../api/leagues';
+import { fetchLeagueHistory, fetchLeagueHistoryTotals, type LeagueHistoryEntry, type LeagueHistoryTotals } from '../../api/leagues';
 import { usePolling } from '../../hooks/usePolling';
 import { SEASON_STATUS_LABEL } from './leagueUi';
 import { InlineError } from '../shared/InlineError';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
+import { choiceClass } from '../shared/choiceStyles';
+import { leagueRuleChanges } from './ruleHelpers';
+import { AllTimeStandings } from './reports/AllTimeStandings';
+import { LeagueLeaders } from './reports/LeagueLeaders';
+import { LeagueRecords } from './reports/LeagueRecords';
+import { ReportSkeleton } from './reports/ReportSkeleton';
+
+const VIEWS = [
+    { id: 'seasons', label: 'Seasons' },
+    { id: 'standings', label: 'All-time standings' },
+    { id: 'leaders', label: 'Leaders' },
+    { id: 'records', label: 'Records' },
+] as const;
+type HistoryView = typeof VIEWS[number]['id'];
 
 type Props = {
     leagueId: string;
     token: string;
+    /** From the URL. Anything unknown shows the seasons. */
+    view: string | undefined;
+    onViewChange: (view: HistoryView) => void;
     onOpenSeason: (seasonNumber: number) => void;
+    onOpenPlayer: (cardId: string) => void;
 };
 
+/** The league over the years: each season, then all of them added up. */
+export function LeagueHistoryTab({ leagueId, token, view, onViewChange, onOpenSeason, onOpenPlayer }: Props) {
+    const activeView = VIEWS.find(({ id }) => id === view)?.id ?? 'seasons';
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap gap-1.5">
+                {VIEWS.map(({ id, label }) => (
+                    <button key={id} type="button" onClick={() => onViewChange(id)} className={choiceClass(id === activeView, 'sm')}>{label}</button>
+                ))}
+            </div>
+            {activeView === 'seasons'
+                ? <SeasonList leagueId={leagueId} token={token} onOpenSeason={onOpenSeason} />
+                : <HistoryTotals leagueId={leagueId} token={token} view={activeView} onOpenPlayer={onOpenPlayer} />}
+        </div>
+    );
+}
+
+function HistoryTotals({ leagueId, token, view, onOpenPlayer }: Pick<Props, 'leagueId' | 'token' | 'onOpenPlayer'> & { view: Exclude<HistoryView, 'seasons'> }) {
+    const { data: totals, error } = usePolling<LeagueHistoryTotals>(() => fetchLeagueHistoryTotals(token, leagueId), null, [leagueId]);
+    if (error) return <InlineError size="md">{error}</InlineError>;
+    if (!totals) return <ReportSkeleton tiles={0} />;
+    if (view === 'standings') return <AllTimeStandings teams={totals.standings} />;
+    if (view === 'leaders') return <LeagueLeaders leaders={totals.leaders} onOpenPlayer={onOpenPlayer} />;
+    return <LeagueRecords records={totals.records} />;
+}
+
 /** Every season, newest first: its champion and award winners. Opens a season's full results. */
-export function LeagueHistoryTab({ leagueId, token, onOpenSeason }: Props) {
+function SeasonList({ leagueId, token, onOpenSeason }: Pick<Props, 'leagueId' | 'token' | 'onOpenSeason'>) {
     const { data: seasons, error } = usePolling<LeagueHistoryEntry[]>(() => fetchLeagueHistory(token, leagueId), null, [leagueId]);
 
     if (error) return <InlineError size="md">{error}</InlineError>;
@@ -27,7 +71,10 @@ export function LeagueHistoryTab({ leagueId, token, onOpenSeason }: Props) {
 
     return (
         <div className="flex flex-col rounded-card border border-(--divider) divide-y divide-(--divider) overflow-hidden">
-            {seasons.map(season => {
+            {seasons.map((season, i) => {
+                // Newest first, so the season before is the next one down
+                const previous = seasons[i + 1];
+                const ruleChanges = previous ? leagueRuleChanges(previous.rules, season.rules) : [];
                 const mvp = season.awards?.mvp?.[0]?.player.name;
                 const cyYoung = season.awards?.cy_young?.[0]?.player.name;
                 return (
@@ -59,11 +106,19 @@ export function LeagueHistoryTab({ leagueId, token, onOpenSeason }: Props) {
                                         <span className="text-[13px] font-bold text-(--text-primary) truncate">{season.champion_name}</span>
                                     </div>
                                     <div className="text-[11px] text-(--text-tertiary) truncate">
-                                        {[season.champion_member_name, mvp && `MVP ${mvp}`, cyYoung && `Cy Young ${cyYoung}`].filter(Boolean).join(' · ')}
+                                        {[season.champion_manager_name, mvp && `MVP ${mvp}`, cyYoung && `Cy Young ${cyYoung}`].filter(Boolean).join(' · ')}
                                     </div>
                                 </>
                             ) : (
                                 <div className="text-[12px] text-(--text-secondary)">{SEASON_STATUS_LABEL[season.status]}</div>
+                            )}
+                            {ruleChanges.length > 0 && (
+                                <div
+                                    className="text-[11px] text-(--text-secondary) truncate"
+                                    title={ruleChanges.map(({ label, from, to }) => `${label}: ${from} to ${to}`).join('\n')}
+                                >
+                                    New rules: {ruleChanges.map(({ label }) => label).join(', ')}
+                                </div>
                             )}
                         </div>
                         <FaChevronRight className="shrink-0 text-[10px] text-(--text-tertiary)" />

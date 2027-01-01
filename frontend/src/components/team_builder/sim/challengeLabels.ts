@@ -56,6 +56,7 @@ export function playerRestrictionsLabel(pf: Record<string, unknown> | null | und
     if (organization?.length) parts.push(organization.map(o => ORGANIZATION_LABELS[o] ?? o).join('/'));
     const league = pf.league as string[] | undefined;
     if (league?.length) parts.push(league.join('/'));
+    if ((pf.include_small_sample_size as string[] | undefined)?.[0] === 'false') parts.push('No small sample sizes');
     parts.push(...hitterFilterLabels(pf));
     for (const [key, group] of [['min_team_defense_if', 'IF'], ['min_team_defense_of', 'OF']] as const) {
         if (pf[key] != null) parts.push(`Team ${group} defense ${pf[key]}+`);

@@ -8,6 +8,7 @@ from ..shared.icon import Icon
 from ..shared.player_position import PlayerType
 from .controller import AUTO_CONTROLLER, GameController, RollKind
 from .icons import GOLD_GLOVE_BONUS, IconBook, IconCall, IconMoment
+from .fielding import FieldingTally
 from .inning import Inning
 from .models import (
     BoxScoreBattingStats,
@@ -161,6 +162,9 @@ class Game:
         self.away_box_score: Optional[TeamBoxScore] = None
         self._collect_box_score = False
         self._keep_innings = True
+        # EACH CLUB'S PLAYS IN THE FIELD (`fielding.py`), KEPT ONLY WHEN `simulate` IS ASKED TO.
+        self.home_fielding: Optional[FieldingTally] = None
+        self.away_fielding: Optional[FieldingTally] = None
         self.innings_played: Optional[int] = None
 
         # POPULATED IN `finalize_game` FROM `_pitchers_used[0]` - CAPTURED THERE RATHER THAN READ
@@ -226,7 +230,7 @@ class Game:
         home_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.away.runs_scored)
         away_team.current_game_stats.add_stat(StatCategory.RUNS_ALLOWED, start_state.home.runs_scored)
 
-    def simulate(self, rng: Random, rules: GameRules = SEASON_RULES, controller: Optional[GameController] = None, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, keep_innings: bool = True):
+    def simulate(self, rng: Random, rules: GameRules = SEASON_RULES, controller: Optional[GameController] = None, collect_log: bool = False, log_callback: Optional[Callable[[str], None]] = None, collect_box_score: bool = False, keep_innings: bool = True, collect_fielding: bool = False):
         """Play the game to the end under `rules` (`rules.py`). `controller` makes each manager
         decision and gates each roll (see `controller.py`); left out, the sim's own manager runs
         both clubs. The rest only say what to keep from the game."""
@@ -237,6 +241,8 @@ class Game:
         self.icons = IconBook() if rules.icons else None
         self._collect_box_score = collect_box_score
         self._keep_innings = keep_innings
+        if collect_fielding:
+            self.home_fielding, self.away_fielding = FieldingTally(), FieldingTally()
 
         total_pa = 0
         half_inning_pa = 0
@@ -324,6 +330,10 @@ class Game:
                 plate_appearance.execute_swing()
                 plate_appearance.check_and_execute_double_play(infield_defense=team_pitching.infield_defense)
                 plate_appearance.check_and_execute_advance(outfield_defense=team_pitching.outfield_defense)
+
+            fielding = self.home_fielding if team_pitching is self.home_team else self.away_fielding
+            if fielding is not None:
+                fielding.record(plate_appearance)
 
             # UPDATE OBJECTS BASED ON RESULT
             inning.runners = plate_appearance.runners
@@ -820,6 +830,8 @@ class Game:
                 order=order_index,
                 is_substitute=order_index > 0,
                 entered_in_inning=pitcher.start_inning,
+                team_runs_at_entry=pitcher.team_runs_at_entry,
+                opp_runs_at_entry=pitcher.opp_runs_at_entry,
                 stats=BoxScorePitchingStats(
                     innings_pitched=_ip_string(outs),
                     outs=outs,

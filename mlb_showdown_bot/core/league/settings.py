@@ -6,6 +6,10 @@ from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import MAX_STARTERS
 
 
+DEFAULT_BENCH_PTS_MULTIPLIER = 0.2
+DEFAULT_TWO_WAY_PTS_MULTIPLIER = 0.5
+
+
 class LuxuryTax(BaseModel):
     """Turns the league's points cap into a soft cap: picks may go over it, and every team pays
     `buy_in` plus a tax on the points it ends up over the cap. The cost formula lives in the
@@ -16,6 +20,13 @@ class LuxuryTax(BaseModel):
 
 
 PoolSource = Literal['RELEASE', 'BOT', 'WOTC']
+# WHAT BROUGHT TEAMS MAY SHARE: ANY CARD, NOT THE SAME SEASON OF A PLAYER, OR NOT THE SAME PLAYER AT ALL
+TeamOverlap = Literal['allowed', 'card', 'player']
+# round_robin = A BALANCED SCHEDULE THE LEAGUE MAKES UP; mlb = A REAL SEASON'S, EACH SLOT PLAYING ONE CLUB'S GAMES
+ScheduleSource = Literal['round_robin', 'mlb']
+# WHICH TEAMS' CARDS A SLOT MAY USE: ANY, ITS MLB CLUB'S FRANCHISE, OR THE FRANCHISES THE COMMISSIONER GIVES IT
+CardTeamLimit = Literal['none', 'club', 'custom']
+MLB_CLUB_COUNT = 30
 
 
 class LeaguePlayerFilters(BaseModel):
@@ -30,6 +41,8 @@ class LeaguePlayerFilters(BaseModel):
     league: list[str] = Field(default_factory=list, max_length=50)
     team: list[str] = Field(default_factory=list, max_length=200)
     hand: list[str] = Field(default_factory=list, max_length=3)
+    # ['false'] LEAVES OUT SMALL SAMPLE SIZES, AS THE CARD SEARCH'S OWN FILTER DOES
+    include_small_sample_size: list[Literal['true', 'false']] = Field(default_factory=list, max_length=1)
 
     @model_validator(mode='after')
     def _years_in_order(self) -> 'LeaguePlayerFilters':
@@ -61,6 +74,24 @@ class LeagueSettings(BaseModel):
     player_filters: LeaguePlayerFilters = Field(default_factory=LeaguePlayerFilters)
     # DRAFTING ANY OF A PLAYER'S CARDS TAKES ALL OF THEM (EVERY YEAR, HITTING AND PITCHING)
     one_card_per_player: bool = False
+    # BROUGHT TEAMS ONLY: WHETHER TWO TEAMS MAY SHARE A CARD, AND WHETHER ONE TEAM IS LIMITED TO A SINGLE
+    # SEASON OF EACH PLAYER (HIS HITTING AND PITCHING CARDS FROM ONE SEASON COUNT AS ONE)
+    team_overlap: TeamOverlap = 'allowed'
+    one_version_per_player: bool = False
+    # WHAT A BENCH CARD, AND A TWO-WAY PLAYER'S PITCHING CARD NEXT TO HIS HITTING CARD, COST AS A SHARE OF
+    # FULL POINTS. ONLY BROUGHT TEAMS CAN CHANGE THEM: THE DRAFT ROOM ASSUMES THE DEFAULTS
+    bench_pts_multiplier: float = Field(default=DEFAULT_BENCH_PTS_MULTIPLIER, ge=0, le=1)
+    two_way_pts_multiplier: float = Field(default=DEFAULT_TWO_WAY_PTS_MULTIPLIER, ge=0, le=1)
+    schedule_source: ScheduleSource = 'round_robin'
+    schedule_year: Optional[int] = Field(default=None, ge=1998, le=2100)  # MLB HAS HAD 30 CLUBS SINCE 1998
+    # A ROUND ROBIN'S DIVISION NAMES (EMPTY = ONE TABLE). WITH AN MLB SCHEDULE THEY COME FROM THE CLUBS
+    divisions: list[str] = Field(default_factory=list, max_length=8)
+    # BROUGHT TEAMS ONLY
+    card_team_limit: CardTeamLimit = 'none'
+
+    @property
+    def is_mlb_schedule(self) -> bool:
+        return self.schedule_source == 'mlb'
 
     @property
     def hard_minimum(self) -> int:
@@ -85,6 +116,54 @@ class LeagueSettings(BaseModel):
             raise ValueError("One card per player only applies to a draft")
         if not self.is_draft and self.luxury_tax:
             raise ValueError("A luxury tax only applies to a draft")
+        return self
+
+    @model_validator(mode='after')
+    def _brought_team_rules_need_brought_teams(self) -> 'LeagueSettings':
+        if self.is_draft and (self.team_overlap != 'allowed' or self.one_version_per_player):
+            raise ValueError("Limits on repeated cards and players only apply to brought teams. A draft has one card per player instead")
+        if self.is_draft and (self.bench_pts_multiplier, self.two_way_pts_multiplier) != (DEFAULT_BENCH_PTS_MULTIPLIER, DEFAULT_TWO_WAY_PTS_MULTIPLIER):
+            raise ValueError("Bench and two-way points can only be changed for brought teams")
+        return self
+
+    @model_validator(mode='after')
+    def _schedule_fits_league(self) -> 'LeagueSettings':
+        if self.is_mlb_schedule:
+            if not self.schedule_year:
+                raise ValueError("Pick which MLB season's schedule to play")
+            if self.team_count != MLB_CLUB_COUNT:
+                raise ValueError(f"An MLB schedule needs {MLB_CLUB_COUNT} teams, one for each club")
+            if self.divisions:
+                raise ValueError("With an MLB schedule, divisions come from the clubs")
+        elif self.schedule_year:
+            raise ValueError("Only an MLB schedule has a season to pick")
+        return self
+
+    @model_validator(mode='after')
+    def _divisions_are_usable(self) -> 'LeagueSettings':
+        self.divisions = [name.strip() for name in self.divisions]
+        if any(not name or len(name) > 20 for name in self.divisions):
+            raise ValueError("Every division needs a name of 20 characters or fewer")
+        if len({name.casefold() for name in self.divisions}) < len(self.divisions):
+            raise ValueError("Every division needs its own name")
+        if len(self.divisions) == 1:
+            raise ValueError("A league needs at least 2 divisions, or none")
+        if len(self.divisions) * 2 > self.team_count:
+            raise ValueError("Every division needs at least 2 teams")
+        return self
+
+    @model_validator(mode='after')
+    def _card_team_limit_fits(self) -> 'LeagueSettings':
+        if self.card_team_limit != 'none' and self.is_draft:
+            raise ValueError("Limiting each team to certain clubs' cards only works with brought teams")
+        if self.card_team_limit == 'club' and not self.is_mlb_schedule:
+            raise ValueError("Teams only have an MLB club to be limited to with an MLB schedule")
+        return self
+
+    @model_validator(mode='after')
+    def _small_samples_need_real_stats(self) -> 'LeagueSettings':
+        if self.pool_source == 'WOTC' and self.player_filters.include_small_sample_size == ['false']:
+            raise ValueError("WOTC cards have no real stats, so small sample sizes can't be left out")
         return self
 
     @model_validator(mode='after')

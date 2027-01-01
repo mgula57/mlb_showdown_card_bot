@@ -126,6 +126,10 @@ class PlayerFilterSet(BaseModel):
         for key, value in self.filters.items():
             if value is None or key in ROSTER_RULE_KEYS:
                 continue
+            if key == 'include_small_sample_size':
+                if value == ['false'] and card.get('is_small_sample_size'):
+                    return f"card {card.get('card_id', '?')} is a small sample size"
+                continue
             if key.endswith('_hitters'):
                 # Hitters-only variant of the base filter - mirrors the SQL builder's
                 # `(player_type = 'PITCHER' OR (<base filter>))`.

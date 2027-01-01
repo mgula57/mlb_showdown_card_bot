@@ -70,6 +70,7 @@ class BracketSeries:
     length: int
     high_seed: Optional[int] = None    # HOME-FIELD ADVANTAGE
     low_seed: Optional[int] = None
+    league: Optional[str] = None       # AL | NL FOR A SERIES INSIDE ONE LEAGUE OF A TWO-LEAGUE BRACKET
     high_wins: int = 0
     low_wins: int = 0
     next_series_id: Optional[str] = None
@@ -108,25 +109,54 @@ class BracketSeries:
 
 
 class LeagueBracket:
-    """A seeded postseason bracket for a league, advanced one game at a time."""
+    """A seeded postseason bracket for a league, advanced one game at a time.
 
-    def __init__(self, config: BracketConfig, seeds: dict[int, str], series: list[BracketSeries]) -> None:
+    A two-league bracket (`create_by_league`) is two brackets that meet in the final. Seeds have to be unique
+    across the whole thing, so the second league's run on from the first's (NL 1 is 7 of 12); `display_seed`
+    gives the one people know."""
+
+    def __init__(self, config: BracketConfig, seeds: dict[int, str], series: list[BracketSeries],
+                 seeds_per_league: Optional[int] = None, ranks: Optional[dict[str, int]] = None) -> None:
         self.config = config
         self.seeds = seeds          # SEED -> SCHEDULE KEY
         self.series = series
+        self.seeds_per_league = seeds_per_league    # NONE = ONE BRACKET, NO LEAGUES
+        self.ranks = ranks or {}                    # SCHEDULE KEY -> OVERALL RANK, FOR HOME FIELD BETWEEN THE LEAGUES
 
     @classmethod
     def create(cls, config: BracketConfig, seeded_keys: list[str]) -> 'LeagueBracket':
         """Build the bracket for teams ranked best first. Byes advance straight to round 2."""
         seeds = {seed: key for seed, key in enumerate(seeded_keys[:config.teams], start=1)}
+        first_round = [(None, high, low) for high, low in config.FIRST_ROUNDS[config.teams]]
+        return cls(config=config, seeds=seeds, series=cls._series(config, first_round))._with_byes()
+
+    @classmethod
+    def create_by_league(cls, config: BracketConfig, seeded_keys: dict[str, list[str]], ranked_keys: list[str]) -> 'LeagueBracket':
+        """Build a bracket whose halves are two leagues, each seeded best first, whose champions meet in the
+        final. `ranked_keys` is every team best first, for who hosts it."""
+        per_league = config.teams // len(seeded_keys)
+        seeds: dict[int, str] = {}
+        first_round = []
+        for index, (league, keys) in enumerate(seeded_keys.items()):
+            offset = index * per_league
+            seeds.update({offset + seed: key for seed, key in enumerate(keys[:per_league], start=1)})
+            first_round += [(league, offset + high, offset + low if low else None) for high, low in config.FIRST_ROUNDS[per_league]]
+        return cls(
+            config=config, seeds=seeds, series=cls._series(config, first_round), seeds_per_league=per_league,
+            ranks={key: rank for rank, key in enumerate(ranked_keys, start=1) if key in seeds.values()},
+        )._with_byes()
+
+    @staticmethod
+    def _series(config: BracketConfig, first_round: list[tuple[Optional[str], int, Optional[int]]]) -> list[BracketSeries]:
+        """Every series of a bracket whose first round is these `(league, high seed, low seed)` pairings."""
         series: list[BracketSeries] = []
         previous: list[BracketSeries] = []
         for round_index in range(config.round_count):
             length = config.series_lengths[round_index]
             if round_index == 0:
                 current = [
-                    BracketSeries(series_id=str(uuid.uuid4()), round_index=0, length=length, high_seed=a, low_seed=b)
-                    for a, b in config.FIRST_ROUNDS[config.teams]
+                    BracketSeries(series_id=str(uuid.uuid4()), round_index=0, length=length, high_seed=high, low_seed=low, league=league)
+                    for league, high, low in first_round
                 ]
             else:
                 current = [
@@ -135,12 +165,21 @@ class LeagueBracket:
                 ]
                 for i, feeder in enumerate(previous):
                     feeder.next_series_id = current[i // 2].series_id
+                for i, fed in enumerate(current):
+                    leagues = {previous[i * 2].league, previous[i * 2 + 1].league}
+                    fed.league = leagues.pop() if len(leagues) == 1 else None
             series += current
             previous = current
-        bracket = cls(config=config, seeds=seeds, series=series)
-        for bye in [s for s in series if s.is_bye]:
-            bracket._advance(bye, bye.high_seed)
-        return bracket
+        return series
+
+    def _with_byes(self) -> 'LeagueBracket':
+        for bye in [s for s in self.series if s.is_bye]:
+            self._advance(bye, bye.high_seed)
+        return self
+
+    def display_seed(self, seed: Optional[int]) -> Optional[int]:
+        """A seed within its own league, when there are two."""
+        return (seed - 1) % self.seeds_per_league + 1 if seed and self.seeds_per_league else seed
 
     # MARK: State
 
@@ -149,6 +188,8 @@ class LeagueBracket:
             'config': self.config.model_dump(),
             'seeds': {str(seed): key for seed, key in self.seeds.items()},
             'series': [s.__dict__ for s in self.series],
+            'seeds_per_league': self.seeds_per_league,
+            'ranks': self.ranks,
         }
 
     @classmethod
@@ -157,6 +198,8 @@ class LeagueBracket:
             config=BracketConfig(**state['config']),
             seeds={int(seed): key for seed, key in state['seeds'].items()},
             series=[BracketSeries(**s) for s in state['series']],
+            seeds_per_league=state.get('seeds_per_league'),
+            ranks=state.get('ranks'),
         )
 
     # MARK: Play
@@ -204,7 +247,9 @@ class LeagueBracket:
             nxt.high_seed = seed
         else:
             nxt.low_seed = seed
-        if nxt.is_ready and nxt.high_seed > nxt.low_seed:  # BETTER SEED HOSTS
+        # BETTER SEED HOSTS. BETWEEN THE TWO LEAGUES, THE BETTER RECORD DOES
+        order = (lambda seed: self.ranks[self.seeds[seed]]) if self.seeds_per_league and nxt.league is None else (lambda seed: seed)
+        if nxt.is_ready and order(nxt.high_seed) > order(nxt.low_seed):
             nxt.high_seed, nxt.low_seed = nxt.low_seed, nxt.high_seed
 
     @property
@@ -232,11 +277,11 @@ class LeagueBracket:
             winner = s.winner_seed
             rounds.setdefault(self.round_label(s.round_index).value, []).append(SeriesResult(
                 round=self.round_label(s.round_index),
-                league=None,
+                league=s.league,
                 home_team=self.seeds[s.high_seed] if s.high_seed else 'TBD',
                 away_team=self.seeds[s.low_seed] if s.low_seed else 'TBD',
-                home_team_seed=s.high_seed,
-                away_team_seed=s.low_seed,
+                home_team_seed=self.display_seed(s.high_seed),
+                away_team_seed=self.display_seed(s.low_seed),
                 home_team_wins=s.high_wins,
                 away_team_wins=s.low_wins,
                 winner=self.seeds[winner] if winner else None,

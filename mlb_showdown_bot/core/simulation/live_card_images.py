@@ -1,5 +1,5 @@
 """
-Rendered card images for live games, made on demand: the board can show the pitcher and hitter as
+Rendered card images for live games and league card pages, made on demand: a live game's board can show the pitcher and hitter as
 full Showdown cards instead of the compact `CardItem`, with the swing's result lit up on the chart.
 
 A card is rendered with the viewer's image libraries the first time anyone asks for it, at a display
@@ -48,7 +48,7 @@ class LiveCardImageSpec:
 
 
 class LiveCardImages:
-    """Renders (or finds the stored render of) a live game's card for a viewer."""
+    """Renders (or finds the stored render of) a live game's or a league's card for a viewer."""
 
     FOLDER = 'games/cards'
     # Wide enough to read the chart on a board corner card, at a fraction of full size's weight

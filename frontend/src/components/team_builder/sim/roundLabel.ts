@@ -1,5 +1,7 @@
-// Mirrors PostseasonRound in models.py (oldest to newest); WS is pulled out and rendered
-// separately since it's the one round with no league.
+/** Mirrors PostseasonRound in models.py, oldest to newest. */
+export const ROUND_ORDER = ['WC', 'DIV', 'CS', 'WS'];
+
+/** A round's name, or one league's half of it ("NLCS"). The World Series is the one round with no league. */
 export function roundLabel(round: string, league: string | null): string {
     switch (round) {
         case 'WC': return league ? `${league} Wild Card` : 'Wild Card';

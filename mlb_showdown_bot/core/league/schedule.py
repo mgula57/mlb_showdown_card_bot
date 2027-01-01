@@ -1,4 +1,8 @@
+from collections import Counter
 from dataclasses import dataclass
+from datetime import date, timedelta
+
+from ..simulation.schedule import Schedule
 
 
 @dataclass(frozen=True)
@@ -76,3 +80,73 @@ class LeagueSchedule:
                 break  # EVERY REMAINING PAIRING WOULD PUSH SOMEONE PAST THE TARGET
             cycle += 1
         return games
+
+
+class MlbLeagueSchedule:
+    """A real MLB season's games, each club's played by the league team that took it.
+
+    The API lists a postponed game under both dates and leaves out some that were never made up, so clubs
+    come out a game or two apart. `_balanced` drops and adds games between the clubs that are off until
+    everyone plays the season's usual number.
+    """
+
+    FULL_SEASON = 162
+
+    def __init__(self, year: int, key_by_club: dict[str, str], games: list[tuple[date, str, str]] | None = None) -> None:
+        """`games` is `(date, home club, away club)` rows; left out, they're the real season's."""
+        if games is None:
+            games = [(game.date, game.home_team_name, game.away_team_name) for game in Schedule(year=year).games]
+        self.key_by_club = key_by_club
+        self._games = self._balanced(games)
+
+    @property
+    def start_date(self) -> date:
+        return self._games[0][0]
+
+    @property
+    def games_per_team(self) -> int:
+        return max(self._counts(self._games).values())
+
+    @staticmethod
+    def _counts(games: list[tuple[date, str, str]]) -> Counter:
+        return Counter(club for _, home, away in games for club in (home, away))
+
+    @classmethod
+    def _balanced(cls, games: list[tuple[date, str, str]]) -> list[tuple[date, str, str]]:
+        games = sorted(games, key=lambda game: game[0])
+        counts = cls._counts(games)
+        target = min(Counter(counts.values()).most_common(1)[0][0], cls.FULL_SEASON)
+
+        def drop(index: int) -> None:
+            _, home, away = games.pop(index)
+            counts.subtract((home, away))
+
+        # EXTRA GAMES: BETWEEN TWO CLUBS THAT ARE BOTH OVER, A DAY THEY'RE LISTED TWICE FIRST. A CLUB STILL OVER
+        # GIVES UP ITS LAST GAME INSTEAD, WHICH LEAVES THE OTHER CLUB SHORT FOR THE NEXT STEPS
+        while over := {club for club in counts if counts[club] > target}:
+            both = [index for index, (_, home, away) in enumerate(games) if home in over and away in over]
+            same_day = Counter((day, frozenset((home, away))) for day, home, away in games)
+            drop(max(both, key=lambda index: (same_day[(games[index][0], frozenset(games[index][1:]))], index)) if both
+                 else max(index for index, (_, home, away) in enumerate(games) if home in over or away in over))
+
+        # MISSING GAMES: ON THE LAST DAY BOTH CLUBS ARE OFF. ONE CLUB SHORT BY TWO SPLITS UP A GAME BETWEEN TWO OTHERS
+        busy = {(day, club) for day, home, away in games for club in (home, away)}
+        days = sorted({day for day, _, _ in games}, reverse=True)
+        while short := sorted((club for club in counts if counts[club] < target), key=lambda club: counts[club]):
+            if len(short) == 1:
+                if target - counts[short[0]] < 2:
+                    break  # AN ODD NUMBER OF CLUB-GAMES CAN'T COME OUT EVEN
+                drop(max(index for index, game in enumerate(games) if short[0] not in game))
+                continue
+            home, away = short[:2]
+            day = next((day for day in days if (day, home) not in busy and (day, away) not in busy), days[0])
+            games.append((day, home, away))
+            busy |= {(day, home), (day, away)}
+            counts.update((home, away))
+        return sorted(games, key=lambda game: game[0])
+
+    def games(self) -> list[ScheduledGame]:
+        return [
+            ScheduledGame(game_index=index, day=(day - self.start_date).days + 1, home_key=self.key_by_club[home], away_key=self.key_by_club[away])
+            for index, (day, home, away) in enumerate(self._games, start=1)
+        ]

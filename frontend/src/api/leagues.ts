@@ -1,9 +1,10 @@
 /**
- * @fileoverview Typed wrappers for the `/api/leagues` routes: leagues, membership, the draft, and
+ * @fileoverview Typed wrappers for the `/api/leagues` routes: leagues, their slots, the draft, and
  * season play. Every route needs a signed-in user, so every call takes the session token.
  */
 
 import type { SeasonAwards, SeasonSimSummary } from './sim';
+import type { Team } from './userTeams';
 import type { RosterMove } from '../domain/roster';
 import type { PlayerFilters } from '../domain/playerFilters';
 
@@ -29,6 +30,14 @@ export type LeagueRosterMode = 'draft' | 'bring';
 /** Where the card pool comes from: the league's Release Builder editions, or every card of its Showdown set. */
 export type LeaguePoolSource = 'RELEASE' | 'BOT' | 'WOTC';
 
+/** What brought teams may share: any card, not the same season of a player, or not the same player at all. */
+export type LeagueTeamOverlap = 'allowed' | 'card' | 'player';
+
+/** `mlb` plays a real season's schedule, each team taking one of the 30 clubs. */
+export type LeagueScheduleSource = 'round_robin' | 'mlb';
+/** Whose cards a brought team may use: anyone's, its own MLB club's franchise, or the clubs the commissioner sets for it. */
+export type LeagueCardTeamLimit = 'none' | 'club' | 'custom';
+
 export type LeagueSettings = {
     team_count: number;
     roster_size: number;
@@ -49,6 +58,21 @@ export type LeagueSettings = {
     player_filters?: PlayerFilters;
     /** Drafting any of a player's cards takes all of them. Draft leagues only. */
     one_card_per_player?: boolean;
+    /** Brought teams only. Missing (allowed) on older leagues. */
+    team_overlap?: LeagueTeamOverlap;
+    /** A team may hold a single season of each player. Brought teams only. */
+    one_version_per_player?: boolean;
+    /** What a bench card costs, as a share of its points. Fixed for drafts. */
+    bench_pts_multiplier?: number;
+    /** What a two-way player's pitching card costs next to his hitting card. Fixed for drafts. */
+    two_way_pts_multiplier?: number;
+    /** Missing (round robin) on older leagues, like the three below. */
+    schedule_source?: LeagueScheduleSource;
+    /** The MLB season whose schedule is played. */
+    schedule_year?: number | null;
+    /** Division names for a round robin, or empty for one table. An MLB schedule uses the clubs' own. */
+    divisions?: string[];
+    card_team_limit?: LeagueCardTeamLimit;
 };
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
@@ -65,7 +89,25 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     pool_source: 'BOT',
     player_filters: {},
     one_card_per_player: false,
+    team_overlap: 'allowed',
+    one_version_per_player: false,
+    bench_pts_multiplier: 0.2,
+    two_way_pts_multiplier: 0.5,
+    schedule_source: 'round_robin',
+    schedule_year: null,
+    divisions: [],
+    card_team_limit: 'none',
 };
+
+/** A league's rules as its next season will play them, or as a season started with them. */
+export type LeagueRulesSnapshot = {
+    settings: LeagueSettings;
+    showdown_set: string;
+    edition_ids: string[];
+};
+
+/** A change to a league's rules: when, and the ones it replaced. */
+export type LeagueRuleUpdate = { changed_at: string; rules: LeagueRulesSnapshot };
 
 export type LeagueStatus = 'open' | 'active' | 'archived';
 /** Who can find a league: `invite` needs its code or link, `public` is listed while it has seats and
@@ -73,19 +115,20 @@ export type LeagueStatus = 'open' | 'active' | 'archived';
 export type LeagueVisibility = 'invite' | 'public';
 /** Who can join, as the commissioner sets it. Approval holds every join, by code or not. */
 export type LeagueAccess = { visibility: LeagueVisibility; requires_approval: boolean };
+/** A league's own logo and colors, apart from its teams'. Null until the commissioner sets them. */
+export type LeagueLook = { logo_url: string | null; primary_color: string | null; secondary_color: string | null };
 export type LeagueRequestStatus = 'pending' | 'declined';
 export type LeagueSeasonStatus = 'drafting' | 'setup' | 'regular' | 'postseason' | 'complete';
 export type LeagueJobStatus = 'idle' | 'running' | 'failed';
 
-export type League = LeagueAccess & {
+export type League = LeagueAccess & LeagueLook & LeagueRulesSnapshot & {
     league_id: string;
     name: string;
     commissioner_user_id: string;
     /** Null when looking in on a public league you aren't in. */
     join_code: string | null;
-    showdown_set: string;
-    edition_ids: string[];
-    settings: LeagueSettings;
+    /** Changes since the last season started, oldest first. */
+    rule_changes: LeagueRuleUpdate[];
     status: LeagueStatus;
     /** False when a release in the card pool is private or unpublished, which keeps the league from being public. */
     is_pool_shared: boolean;
@@ -124,10 +167,13 @@ export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared'> & {
     draft_total_picks: number | null;
     games_played: number;
     games_per_team: number | null;
+    /** There's a replay of my team's games to watch first, so the teams have no records or champion yet. */
+    has_replay: boolean;
 };
 
-export type LeagueMember = {
-    member_id: string;
+/** One team's place in a league for as long as it runs, and who manages it now. Someone can manage several. */
+export type LeagueSlot = {
+    slot_id: string;
     league_id: string;
     /** Null for a CPU team. */
     user_id: string | null;
@@ -138,6 +184,28 @@ export type LeagueMember = {
     is_cpu_controlled: boolean;
     username: string | null;
     avatar_url: string | null;
+    /** The club whose schedule and division it plays, in a league on an MLB schedule. */
+    mlb_club: string | null;
+    /** Its division, in a league that names its own. */
+    division: string | null;
+    /** The clubs its cards are limited to, in a league that sets that per team. */
+    card_teams: string[];
+    /** Every team code its cards may have, old names of a franchise included. Null for any. */
+    allowed_card_teams: string[] | null;
+    /** The last season and day whose games its manager has watched the replay of. */
+    recap_season: number;
+    recap_day: number;
+};
+
+/** What `updateLeagueSlot` can set. Only what the league's settings call for. */
+export type LeagueSlotPlacement = Partial<{ mlb_club: string; division: string; card_teams: string[] }>;
+
+export type MlbClub = {
+    abbreviation: string;
+    name: string;
+    league: string;
+    /** "AL EAST" */
+    division: string;
 };
 
 export type LeagueJoinRequest = {
@@ -172,11 +240,15 @@ export type LeagueSeason = {
     season_number: number;
     status: LeagueSeasonStatus;
     config: Partial<SeasonConfig>;
+    /** The league's rules when it started, which it keeps however they change later. */
+    rules: LeagueRulesSnapshot;
     seed: number | null;
     champion_team_id: string | null;
     awards: SeasonAwards | null;
     /** Standings, leaders, postseason and awards so far - null until the first games are played. */
     summary: SeasonSimSummary | null;
+    /** The last day with games played, 0 before the first. */
+    last_day: number;
     created_at: string;
     completed_at: string | null;
     job_status: LeagueJobStatus;
@@ -188,7 +260,7 @@ export type LeagueSeason = {
 
 export type LeagueTeam = {
     season_id: string;
-    member_id: string;
+    slot_id: string;
     team_id: string;
     user_id: string | null;
     display_name: string;
@@ -203,7 +275,10 @@ export type LeagueTeam = {
 };
 
 /** The team a manager has in for the next season of a league without a draft. */
-export type LeagueEntry = Pick<LeagueTeam, 'member_id' | 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'>;
+export type LeagueEntry = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
+    /** What keeps it from playing, from a rule change or an edit since it was entered. */
+    problems: string[];
+};
 
 /** One of my own teams against a league's rules. No problems means it can be entered. */
 export type LeagueTeamOption = {
@@ -213,28 +288,34 @@ export type LeagueTeamOption = {
     problems: string[];
 };
 
+/** A team that couldn't join as a CPU team. No name when it isn't one the commissioner may use. */
+export type SkippedCpuTeam = { team_id: string; name: string | null; problems: string[] };
+
 export type LeagueState = {
     league: League;
-    members: LeagueMember[];
+    slots: LeagueSlot[];
     /** Commissioner only, until the first draft. Pending first. */
     join_requests: LeagueJoinRequest[];
     /** Always empty in a league that drafts. */
     entries: LeagueEntry[];
+    /** The clubs teams can be given. Empty unless the league's schedule or card limits use them. */
+    mlb_clubs: MlbClub[];
     season: LeagueSeason | null;
     teams: LeagueTeam[];
-    my_member_id: string | null;
+    /** The slots I manage. Empty when looking in on a public league. */
+    my_slot_ids: string[];
     is_commissioner: boolean;
 };
 
 /** What someone sees of a league before joining. */
-export type LeaguePreview = LeagueAccess & {
+export type LeaguePreview = LeagueAccess & LeagueLook & {
     league_id: string;
     name: string;
     status: LeagueStatus;
     showdown_set: string;
     settings: LeagueSettings;
     commissioner_name: string | null;
-    members: { display_name: string; avatar_url: string | null; is_bot: boolean; is_commissioner: boolean }[];
+    slots: { display_name: string; avatar_url: string | null; is_bot: boolean; is_commissioner: boolean }[];
     editions: { edition_id: string; name: string; release_name: string; card_count: number }[];
     is_member: boolean;
     my_request_status: LeagueRequestStatus | null;
@@ -249,7 +330,7 @@ export type JoinLeagueResult = { state: LeagueState; preview?: undefined } | { p
 export type DraftPick = {
     overall_pick: number;
     round: number;
-    member_id: string;
+    slot_id: string;
     release_card_id: string;
     source_card_id: string | null;
     is_auto: boolean;
@@ -264,6 +345,7 @@ export type DraftPick = {
     roster_position?: string;
 };
 
+/** What one of my teams still needs. */
 export type DraftMyRoster = {
     picks_left: number;
     points: number;
@@ -281,11 +363,12 @@ export type DraftState = {
     rounds: number;
     next_pick: number | null;
     current_round: number | null;
-    on_the_clock_member_id: string | null;
-    upcoming: { overall_pick: number; round: number; member_id: string }[];
+    on_the_clock_slot_id: string | null;
+    upcoming: { overall_pick: number; round: number; slot_id: string }[];
     teams: LeagueTeam[];
     picks: DraftPick[];
-    my_roster: DraftMyRoster | null;
+    /** Each of my teams, by slot id. */
+    my_rosters: Record<string, DraftMyRoster>;
 };
 
 export type DraftPayload = {
@@ -299,7 +382,7 @@ export type SeasonPayload = {
     is_commissioner: boolean;
 };
 
-export type SimTarget = 'day' | 'week' | 'regular_end' | 'round' | 'postseason_end';
+export type SimTarget = 'day' | 'week' | 'month' | 'regular_end' | 'round' | 'postseason_end';
 
 export type LeagueGame = {
     game_index: number;
@@ -314,6 +397,33 @@ export type LeagueGame = {
     result?: Record<string, unknown> | null;
 };
 
+export type LeagueRecapGame = {
+    date: string;
+    /** 'REG', or a postseason round. */
+    round: string;
+    opponent: string;
+    is_home: boolean;
+    runs_scored: number;
+    runs_allowed: number;
+    is_win: boolean;
+    /** The regular-season record after this game. */
+    wins: number;
+    losses: number;
+    /** Simmed since its manager last watched. */
+    is_new: boolean;
+};
+
+/** One of my teams' season so far, with the games I haven't watched marked. */
+export type LeagueRecap = {
+    slot_id: string;
+    season_number: number;
+    /** Pass back to `markRecapsSeen`. */
+    through_day: number;
+    games_per_team: number | null;
+    team: LeagueTeam;
+    games: LeagueRecapGame[];
+};
+
 export type LeagueHistoryEntry = {
     season_id: string;
     season_number: number;
@@ -325,21 +435,252 @@ export type LeagueHistoryEntry = {
     champion_abbreviation: string | null;
     champion_primary_color: string | null;
     champion_secondary_color: string | null;
-    champion_member_name: string | null;
+    champion_manager_name: string | null;
+    /** The rules it was played by. */
+    rules: LeagueRulesSnapshot;
 };
+
+/** The last round a team got to, `CHAMPION` for winning it all, or null for missing the postseason. */
+export type LeagueFinish = 'WC' | 'DIV' | 'CS' | 'WS' | 'CHAMPION' | null;
+
+/** One team's results in one season. */
+export type LeagueTeamSeason = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'user_id' | 'display_name' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
+    season_number: number;
+    status: LeagueSeasonStatus;
+    /** Its key in the schedule. */
+    team_key: string;
+    wins: number;
+    losses: number;
+    runs_scored: number;
+    runs_allowed: number;
+    is_division_winner: boolean;
+    playoff_seed: number | null;
+    finish: LeagueFinish;
+    postseason_wins: number;
+    postseason_losses: number;
+    longest_win_streak: number;
+    longest_losing_streak: number;
+};
+
+type WinLoss = { wins: number; losses: number };
+
+/** Whether a result was good or bad, and whether the card or luck had more to do with it. */
+export type ReportVerdict = 'good_card' | 'good_luck' | 'even' | 'bad_luck' | 'bad_card';
+
+/** Runs above or below the league's average for the same position: `card_runs` is what the chart should have
+ *  given, `luck_runs` the rest. */
+type ReportRuns = { runs: number; card_runs: number; luck_runs: number; verdict: ReportVerdict };
+
+/** A lineup position, the rotation ('SP') or the bullpen ('RP'). Ranks are among the league's teams, best and most points first. */
+export type ReportSpot = ReportRuns & { spot: string; rank: number; points: number; points_rank: number };
+
+/** The catcher's arm on steals, the infield on double plays and the outfield on runners trying for an extra base.
+ *  `card_runs` is what the rating is worth over the league's average one, `luck_runs` the dice and how fast the runners were. */
+export type ReportDefense = ReportRuns & {
+    group: 'CA' | 'IF' | 'OF';
+    rank: number;
+    rating: number;
+    league_rating: number;
+    /** Times a runner could have gone, or a double play could have been turned. */
+    chances: number;
+    attempts: number;
+    outs: number;
+    league_out_rate: number;
+};
+
+/** What a report needs to name a card and open it. */
+export type ReportCardIdentity = {
+    card_id: string;
+    card_source: string;
+    player_id: string;
+    player_type: 'Hitter' | 'Pitcher';
+    name: string;
+    card_year: string | null;
+    card_team: string | null;
+    points: number;
+    command: number;
+};
+
+export type ReportCard = ReportRuns & ReportCardIdentity & {
+    /** Where it played, most often first. */
+    spots: string[];
+    stats: Record<string, number>;
+    /** Against, for a pitcher. */
+    ops: number;
+    expected_ops: number | null;
+    /** What its Fielding or Arm was worth, already in its runs. Null for pitchers, and for a season played before defense was tracked. */
+    fielding_runs: number | null;
+    /** Its cost, plus or minus its luck runs at the league's going rate (`points_per_run`). Null without enough playing
+     *  time, and for a season played before defense was tracked. */
+    sim_points: number | null;
+};
+
+type PitcherUsage = ReportCardIdentity & WinLoss & {
+    games: number;
+    innings: number;
+    /** Null for a pitcher who never got in, like `era`. */
+    innings_per_game: number | null;
+    era: number | null;
+    saves: number;
+    blown_saves: number;
+};
+
+/** Games started only. A pitcher who also came in as a reliever has a `BullpenUsage` too. */
+export type StarterUsage = PitcherUsage & {
+    /** The IP on the card. */
+    card_ip: number | null;
+    /** Starts someone else had to finish that ended before the card's IP. */
+    short_starts: number | null;
+    /** Starts that went past it. */
+    long_starts: number | null;
+};
+
+export type BullpenUsage = PitcherUsage & {
+    innings_share: number;
+    /** First and last inning of the middle half of his entrances. Empty if there weren't any. */
+    entered: number[];
+    /** The score as he came in. */
+    ahead: number;
+    tied: number;
+    behind: number;
+    /** Within 3 runs either way. */
+    close: number;
+    /** Games that came a day after another one. */
+    back_to_back: number;
+};
+
+/** Every game is a start: the sim never pinch hits or pinch runs. */
+export type BenchUsage = ReportCardIdentity & {
+    games: number;
+    games_share: number;
+    pa: number;
+    ops: number | null;
+    /** Most often first. */
+    positions: { position: string; games: number }[];
+    filled_in_for: { card_id: string; name: string; games: number }[];
+};
+
+/** Regular season, most used first. A card that never played is in here with 0 games. */
+export type TeamUsage = {
+    games: number;
+    starters: StarterUsage[];
+    bullpen: BullpenUsage[];
+    bench: BenchUsage[];
+    /** Some relievers came in mid-inning before the score was kept, so theirs is from the start of the inning. */
+    is_entry_score_estimated: boolean;
+};
+
+/** Cards on other teams that did better at a position than the one this team used, for about the same points. */
+export type ReportIdea = { spot: string; current: ReportCard & { team_key: string }; cards: (ReportCard & { team_key: string })[] };
+
+export type LeagueTeamReport = {
+    season_number: number;
+    team: LeagueTeamSeason;
+    team_count: number;
+    record: {
+        /** What the runs it scored and allowed point to. */
+        expected_wins: number;
+        runs_scored_rank: number;
+        runs_allowed_rank: number;
+        splits: Record<'home' | 'road' | 'one_run' | 'winning_teams', WinLoss>;
+        months: (WinLoss & { month: number })[];
+    };
+    /** Worst first. */
+    spots: ReportSpot[];
+    /** Null for a season played before this was tracked. */
+    defense: ReportDefense[] | null;
+    /** Points for each run over `FULL_SEASON_PA`. Kinds of card without a going rate are left out. */
+    points_per_run: Partial<Record<'hitter' | 'SP' | 'RP', number>>;
+    /** Worst first. */
+    cards: ReportCard[];
+    usage: TeamUsage;
+    /** Null unless I manage the team. */
+    ideas: ReportIdea[] | null;
+};
+
+export type LeagueAllTimeTeam = WinLoss & {
+    slot_id: string;
+    /** Its most recent season. */
+    latest: LeagueTeamSeason;
+    win_pct: number;
+    runs_scored: number;
+    runs_allowed: number;
+    championships: number;
+    pennants: number;
+    division_titles: number;
+    playoff_trips: number;
+    /** Oldest first. */
+    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'user_id' | 'display_name'>[];
+};
+
+export type LeagueLeaderBoard = {
+    key: string;
+    label: string;
+    player_type: 'Hitter' | 'Pitcher';
+    entries: { card_id: string; card_year: string | null; name: string; value: number; teams: string[]; seasons: number[];
+        /** Average over finished regular seasons. Null for rates and awards. */
+        per_season: number | null }[];
+};
+
+export type LeagueRecord = {
+    label: string;
+    value: string;
+    holders: { season_number: number; slot_id: string; abbreviation: string; name: string; opponent?: string }[];
+};
+
+export type LeagueHistoryTotals = {
+    standings: LeagueAllTimeTeam[];
+    /** `awards` counts wins, over every season. */
+    leaders: Record<'career' | 'season' | 'awards', LeagueLeaderBoard[]>;
+    records: LeagueRecord[];
+};
+
+/** One card's season with one team. */
+export type LeaguePlayerSeason = {
+    season_number: number;
+    slot_id: string;
+    team: Pick<LeagueTeam, 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color'>;
+    manager: string;
+    regular: Record<string, number> | null;
+    postseason: Record<string, number> | null;
+};
+
+/** One card's whole time in a league. A player's other cards are apart. */
+export type LeaguePlayer = {
+    card_id: string;
+    card_source: string;
+    card_year: string | null;
+    card_team: string | null;
+    name: string;
+    player_type: 'Hitter' | 'Pitcher';
+    points: number;
+    command: number;
+    /** Storage path of its rendered image. Null when there isn't one yet (`fetchLeagueCardImage`). */
+    image_path: string | null;
+    /** One per team, newest first. */
+    seasons: LeaguePlayerSeason[];
+    regular: Record<string, number> | null;
+    postseason: Record<string, number> | null;
+    awards: { season_number: number; label: string }[];
+};
+
+/** One player's box score line in one game. */
+export type LeaguePlayerGame = Omit<LeagueGame, 'result'> & { date: string; line: { stats: { summary?: string } } };
 
 // =============================================================================
 // MARK: - REQUESTS
 // =============================================================================
 
 async function request<T>(path: string, token: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    // A form (an upload) goes as it is: the browser sets its content type, boundary included
+    const form = init.body instanceof FormData ? init.body : null;
     const res = await fetch(`${API_BASE}${path}`, {
         method: init.method ?? 'GET',
         headers: {
             Authorization: `Bearer ${token}`,
-            ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            ...(init.body !== undefined && !form ? { 'Content-Type': 'application/json' } : {}),
         },
-        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        body: form ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
     });
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -370,14 +711,28 @@ export const fetchOpenLeagues = (token: string) =>
     request<LeagueListItem[]>('/leagues/open', token);
 
 /** `edition_ids` for a RELEASE card pool, `showdown_set` for a BOT or WOTC one. */
-export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string } & LeagueAccess) =>
+export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string; primary_color?: string; secondary_color?: string } & LeagueAccess) =>
     request<LeagueState>('/leagues', token, { method: 'POST', body: payload });
 
 export const fetchLeague = (token: string, leagueId: string) =>
     request<LeagueState>(leaguePath(leagueId), token);
 
-export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings> } & Partial<LeagueAccess>) =>
+/** Any team in the league, which `fetchTeam` won't return: league teams are private outside it. */
+export const fetchLeagueTeam = (token: string, leagueId: string, teamId: string) =>
+    request<Team>(`${leaguePath(leagueId)}/teams/${teamId}`, token);
+
+export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings>; showdown_set?: string; edition_ids?: string[]; primary_color?: string; secondary_color?: string } & Partial<LeagueAccess>) =>
     request<LeagueState>(leaguePath(leagueId), token, { method: 'PATCH', body: payload });
+
+/** Set the league's logo. Commissioner only. */
+export function uploadLeagueLogo(token: string, leagueId: string, file: File) {
+    const body = new FormData();
+    body.append('logo', file);
+    return request<LeagueState>(`${leaguePath(leagueId)}/logo`, token, { method: 'POST', body });
+}
+
+export const deleteLeagueLogo = (token: string, leagueId: string) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/logo`, token, { method: 'DELETE' });
 
 export const previewLeague = (token: string, target: LeagueJoinTarget) =>
     request<LeaguePreview>('code' in target ? `/leagues/code/${encodeURIComponent(target.code.trim())}` : `${leaguePath(target.leagueId)}/preview`, token);
@@ -394,15 +749,48 @@ export const withdrawLeagueRequest = (token: string, leagueId: string) =>
 export const answerLeagueRequest = (token: string, leagueId: string, userId: string, approve: boolean) =>
     request<LeagueState>(`${leaguePath(leagueId)}/requests/${encodeURIComponent(userId)}`, token, { method: 'POST', body: { approve } });
 
-export const removeLeagueMember = (token: string, leagueId: string, memberId: string) =>
-    request<LeagueState>(`${leaguePath(leagueId)}/members/${memberId}`, token, { method: 'DELETE' });
+/** Give someone already in the league another team to manage, before the first season starts. Commissioner only. */
+export const addLeagueSlot = (token: string, leagueId: string, userId: string) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots`, token, { method: 'POST', body: { user_id: userId } });
 
-/** Hand a manager's drafting to the CPU, or give it back: your own, or anyone's as commissioner. */
-export const setMemberCpuControl = (token: string, leagueId: string, memberId: string, enabled: boolean) =>
-    request<LeagueState>(`${leaguePath(leagueId)}/members/${memberId}/cpu`, token, { method: 'PUT', body: { enabled } });
+/** Remove a team, or give up your own. Someone's last team takes them out of the league. */
+export const removeLeagueSlot = (token: string, leagueId: string, slotId: string) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}`, token, { method: 'DELETE' });
+
+/** Set a team's MLB club, division or card limits between seasons. The commissioner's, except that a manager
+ *  can take an open club for their own team before the first season. */
+export const updateLeagueSlot = (token: string, leagueId: string, slotId: string, placement: LeagueSlotPlacement) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}`, token, { method: 'PATCH', body: placement });
+
+/** Hand a team to someone else in the league. Past seasons stay with whoever ran it then. Commissioner only. */
+export const setSlotManager = (token: string, leagueId: string, slotId: string, userId: string) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/manager`, token, { method: 'PUT', body: { user_id: userId } });
+
+/** Hand a team's drafting to the CPU, or give it back: your own, or anyone's as commissioner. */
+export const setSlotCpuControl = (token: string, leagueId: string, slotId: string, enabled: boolean) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/cpu`, token, { method: 'PUT', body: { enabled } });
 
 export const fetchLeagueHistory = (token: string, leagueId: string) =>
     request<LeagueHistoryEntry[]>(`${leaguePath(leagueId)}/history`, token);
+
+// Reports
+
+/** All-time standings, leaders and records. */
+export const fetchLeagueHistoryTotals = (token: string, leagueId: string) =>
+    request<LeagueHistoryTotals>(`${leaguePath(leagueId)}/history/totals`, token);
+
+export const fetchTeamReport = (token: string, leagueId: string, seasonNumber: number, slotId: string) =>
+    request<LeagueTeamReport>(`${seasonPath(leagueId, seasonNumber)}/reports/${slotId}`, token);
+
+export const fetchLeaguePlayer = (token: string, leagueId: string, cardId: string) =>
+    request<LeaguePlayer>(`${leaguePath(leagueId)}/players/${encodeURIComponent(cardId)}`, token);
+
+/** The card's image, for one without an `image_path` yet. The first ask renders it (a few seconds). */
+export const fetchLeagueCardImage = (token: string, leagueId: string, cardId: string) =>
+    request<{ storage_path: string }>(`${leaguePath(leagueId)}/cards/${encodeURIComponent(cardId)}/image`, token);
+
+export const fetchPlayerGames = (token: string, leagueId: string, cardId: string, { season_number, slot_id }: Pick<LeaguePlayerSeason, 'season_number' | 'slot_id'>) =>
+    request<LeaguePlayerGame[]>(`${seasonPath(leagueId, season_number)}/player_games?${new URLSearchParams({ slot_id, card_id: cardId })}`, token);
 
 // Draft
 
@@ -439,13 +827,35 @@ export const moveRosterPlayer = (token: string, leagueId: string, seasonNumber: 
 
 // Brought teams (leagues without a draft)
 
-/** Every team I've built, checked against the league's rules. */
-export const fetchTeamOptions = (token: string, leagueId: string) =>
-    request<LeagueTeamOption[]>(`${leaguePath(leagueId)}/team_options`, token);
+/** Every team I've built, checked against the league's rules for one of my slots. */
+export const fetchTeamOptions = (token: string, leagueId: string, slotId: string) =>
+    request<LeagueTeamOption[]>(`${leaguePath(leagueId)}/team_options?slot_id=${slotId}`, token);
 
-/** Enter one of my teams for the next season, or take mine back out with null. */
-export const setLeagueEntry = (token: string, leagueId: string, teamId: string | null) =>
-    request<LeagueState>(`${leaguePath(leagueId)}/entry`, token, { method: 'PUT', body: { team_id: teamId } });
+/** Enter one of my teams in one of my slots for the next season, or take it back out with null. */
+export const setLeagueEntry = (token: string, leagueId: string, slotId: string, teamId: string | null) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/entry`, token, { method: 'PUT', body: { slot_id: slotId, team_id: teamId } });
+
+const MAX_TEAMS_CHECKED = 100;
+
+/** What the CPU could play, for an open seat or (`slotId`) a CPU team already in the league. Commissioner only. */
+export async function checkCpuTeams(token: string, leagueId: string, teamIds: string[], slotId: string | null): Promise<LeagueTeamOption[]> {
+    const chunks = Array.from({ length: Math.ceil(teamIds.length / MAX_TEAMS_CHECKED) }, (_, i) => teamIds.slice(i * MAX_TEAMS_CHECKED, (i + 1) * MAX_TEAMS_CHECKED));
+    const checked = await Promise.all(chunks.map(team_ids =>
+        request<LeagueTeamOption[]>(`${leaguePath(leagueId)}/cpu_teams/check`, token, { method: 'POST', body: { team_ids, slot_id: slotId } })));
+    return checked.flat();
+}
+
+/** Fill open seats with CPU teams playing these rosters, before the first season. Commissioner only. */
+export const addCpuTeams = (token: string, leagueId: string, teamIds: string[]) =>
+    request<{ state: LeagueState; skipped: SkippedCpuTeam[] }>(`${leaguePath(leagueId)}/cpu_teams`, token, { method: 'POST', body: { team_ids: teamIds } });
+
+/** Pick the team a CPU team plays next season, or null to have the CPU build one. Commissioner only. */
+export const setCpuTeam = (token: string, leagueId: string, slotId: string, teamId: string | null) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/cpu_team`, token, { method: 'PUT', body: { team_id: teamId } });
+
+/** Check every entered team against the rules again, as the commissioner. */
+export const checkLeagueEntries = (token: string, leagueId: string) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/entries/check`, token, { method: 'POST' });
 
 /** Start a season with copies of the teams everyone entered. */
 export const startWithEnteredTeams = (token: string, leagueId: string, seasonNumber: number) =>
@@ -464,6 +874,13 @@ export const startSeason = (token: string, leagueId: string, seasonNumber: numbe
 
 export const simSeason = (token: string, leagueId: string, seasonNumber: number, until: SimTarget) =>
     request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/sim`, token, { method: 'POST', body: { until } });
+
+/** My teams with games I haven't watched the replay of. Empty when I'm caught up. */
+export const fetchSeasonRecaps = (token: string, leagueId: string, seasonNumber: number) =>
+    request<LeagueRecap[]>(`${seasonPath(leagueId, seasonNumber)}/recaps`, token);
+
+export const markRecapsSeen = (token: string, leagueId: string, seasonNumber: number, throughDay: number) =>
+    request<{ seen: boolean }>(`${seasonPath(leagueId, seasonNumber)}/recaps/seen`, token, { method: 'POST', body: { through_day: throughDay } });
 
 export const fetchSeasonGames = (token: string, leagueId: string, seasonNumber: number, filters: { day?: number; team?: string } = {}) => {
     const params = new URLSearchParams();

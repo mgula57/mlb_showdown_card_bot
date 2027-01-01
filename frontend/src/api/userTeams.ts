@@ -51,7 +51,9 @@ export type TeamSource = 'user' | 'official' | 'asg' | 'mlb' | 'league';
 export type TeamCreationSource =
     | 'new_team'
     | 'challenge'
-    | 'fork';
+    | 'fork'
+    /** A commissioner's copy of someone's public team, for a CPU team in their league. Left out of My Teams. */
+    | 'league_cpu';
 
 export type Team = {
     team_id: string;

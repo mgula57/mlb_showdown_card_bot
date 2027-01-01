@@ -105,7 +105,7 @@ FEATURE_SOURCES: tuple[FeatureSource, ...] = (
                   detail_sql="concat(properties->>'card_count', ' cards')"),
     # Teams & Sims
     FeatureSource('teams_created', 'Teams created', 'Teams & Sims', 'Created a team', 'internal', 'user_teams', 'user_id', 'created_at',
-                  detail_sql="name"),
+                  detail_sql="name", where_sql="creation_source IS DISTINCT FROM 'league_cpu'"),
     FeatureSource('season_sims', 'Season sims', 'Teams & Sims', 'Simulated a season', 'internal', 'sim_job', 'user_id', 'created_at',
                   detail_sql="status"),
     FeatureSource('game_sims', 'Game sims', 'Teams & Sims', 'Simulated a game', 'internal', 'sim_game', 'user_id', 'created_at',

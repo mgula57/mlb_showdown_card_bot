@@ -1,4 +1,5 @@
-"""Offline checks for handing a seat to the CPU (`api/leagues.py`): who may, and how its picks run.
+"""Offline checks for changing who runs a team (`api/leagues.py`): handing it to the CPU or to someone else in
+the league, and one person managing several.
 
 No database, no network, no sign-in: the routes run unwrapped from `require_auth` over an in-memory
 league, with Realtime and notifications recorded. Run as `python tests/test_league_cpu_takeover.py`.
@@ -36,6 +37,8 @@ class FakeDB(FakeLeagueDB):
         super().__init__(build_pool(), member_count, human_slots)
         for team in self.teams:
             team['is_cpu_controlled'] = False
+        self.is_simming = False
+        self.added = []
 
     def __enter__(self):
         return self
@@ -47,14 +50,33 @@ class FakeDB(FakeLeagueDB):
         return {'league_id': 'league-1', 'commissioner_user_id': 'user0', 'status': 'active', 'visibility': 'invite', 'is_pool_shared': True,
                 'edition_ids': [EDITION_A], 'settings': LeagueSettings(team_count=len(self.teams)).model_dump()}
 
-    def get_league_members(self, league_id):
+    def get_league_slots(self, league_id):
         return [dict(t) for t in self.teams]
 
     def get_league_season(self, league_id, season_number=None):
         return {'season_id': 's1', 'season_number': 1, 'status': self.status, 'seed': 3}
 
-    def set_league_member_cpu_controlled(self, league_id, member_id, enabled):
-        team = next(t for t in self.teams if t['member_id'] == member_id)
+    def get_league_teams(self, season_id):
+        return [dict(t) for t in self.teams]
+
+    def set_league_slot_manager(self, league_id, slot_id, user_id, display_name):
+        if self.is_simming:
+            return False
+        next(t for t in self.teams if t['slot_id'] == slot_id).update(user_id=user_id, display_name=display_name, is_cpu_controlled=False)
+        return True
+
+    def add_league_slots(self, league_id, managers, max_slots, allow_extra=False):
+        self.added.append((managers, max_slots, allow_extra))
+        return ['new']
+
+    def get_league_join_requests(self, league_id, user_id=None):
+        return []
+
+    def get_league_entries(self, league_id):
+        return []
+
+    def set_league_slot_cpu_controlled(self, league_id, slot_id, enabled):
+        team = next(t for t in self.teams if t['slot_id'] == slot_id)
         changed = team['is_cpu_controlled'] != enabled
         team['is_cpu_controlled'] = enabled
         return changed
@@ -70,8 +92,14 @@ class FakeNotifier:
     def league_cpu_took_over(self, league, user_id, actor_id):
         events.append(('takeover', user_id, actor_id))
 
+    def league_team_assigned(self, league, user_id, actor_id):
+        events.append(('assigned', user_id))
+
+    def league_member_removed(self, league, removed_user_id, actor_id):
+        events.append(('removed', removed_user_id))
+
     def league_draft_advanced(self, league, picker_id, on_the_clock):
-        events.append(('advanced', on_the_clock and on_the_clock['member_id']))
+        events.append(('advanced', on_the_clock and on_the_clock['slot_id']))
 
 
 class FakeBroadcaster:
@@ -83,17 +111,25 @@ api.Notifier, api.RealtimeBroadcaster = FakeNotifier, FakeBroadcaster
 app = Flask(__name__)
 
 
-def set_cpu(db: FakeDB, user_id: str, member_id: str, enabled) -> int:
+def call(route, db: FakeDB, user_id: str, body: dict, *args) -> int:
     """Call the route as `user_id`; returns the status once any background picks are done."""
     events.clear()
     api.PostgresDB = lambda: db
-    with app.test_request_context(method='PUT', json={'enabled': enabled}):
+    with app.test_request_context(method='PUT', json=body):
         g.user_id = user_id
-        _, status = api.set_member_cpu_control.__wrapped__('league-1', member_id)
+        _, status = route.__wrapped__('league-1', *args)
     for thread in threading.enumerate():
         if thread.name.startswith('league-draft-'):
             thread.join()
     return status
+
+
+def set_cpu(db: FakeDB, user_id: str, slot_id: str, enabled) -> int:
+    return call(api.set_slot_cpu_control, db, user_id, {'enabled': enabled}, slot_id)
+
+
+def set_manager(db: FakeDB, user_id: str, slot_id: str, new_user_id) -> int:
+    return call(api.set_slot_manager, db, user_id, {'user_id': new_user_id}, slot_id)
 
 
 db = FakeDB(3, human_slots=(0, 1))
@@ -109,7 +145,7 @@ check("and can take it back", set_cpu(db, 'user1', 'm1', False) == 200 and not d
 db = FakeDB(3, human_slots=(0, 1))
 db.teams = [db.teams[1], db.teams[0], db.teams[2]]  # USER1 PICKS FIRST
 check("the commissioner can hand over anyone's", set_cpu(db, 'user0', 'm1', True) == 200)
-check("the CPU picks at once when that seat is on the clock, and stops at the next manager", [p['member_id'] for p in db.picks] == ['m1'])
+check("the CPU picks at once when that seat is on the clock, and stops at the next manager", [p['slot_id'] for p in db.picks] == ['m1'])
 check("they're told, and the next manager is up", ('takeover', 'user1', 'user0') in events and ('advanced', 'm0') in events, str(events))
 check("setting it again does nothing", set_cpu(db, 'user0', 'm1', True) == 200 and not events)
 
@@ -117,6 +153,24 @@ set_cpu(db, 'user0', 'm0', True)
 total = 3 * LeagueSettings().roster_size
 check("with every manager handed over, the draft finishes in the background", len(db.picks) == total and db.status == 'setup', f"{len(db.picks)} of {total}")
 check("draft rooms are pinged as it goes", events.count(('ping',)) > 5, str(events.count(('ping',))))
+
+db = FakeDB(4, human_slots=(0, 1, 2))
+check("only the commissioner hands a team over", set_manager(db, 'user1', 'm1', 'user2') == 403)
+check("and only to someone in the league", set_manager(db, 'user0', 'm1', 'stranger') == 400 and set_manager(db, 'user0', 'm1', None) == 400)
+check("not to whoever already has it", set_manager(db, 'user0', 'm1', 'user1') == 400)
+check("the commissioner keeps at least one team", set_manager(db, 'user0', 'm0', 'user1') == 409)
+db.is_simming = True
+check("not while games are being simulated", set_manager(db, 'user0', 'm1', 'user2') == 409)
+db.is_simming = False
+check("a manager can take a CPU team as well as their own", set_manager(db, 'user0', 'm3', 'user1') == 200 and db.teams[3]['user_id'] == 'user1')
+check("and hears about it, with nobody removed", ('assigned', 'user1') in events and not any(e[0] == 'removed' for e in events), str(events))
+check("giving up one of two teams keeps them in the league", set_manager(db, 'user0', 'm3', 'user2') == 200 and not any(e[0] == 'removed' for e in events))
+check("giving up their last team takes them out", set_manager(db, 'user0', 'm1', 'user2') == 200 and ('removed', 'user1') in events)
+check("the commissioner can give up a team once they have two", set_manager(db, 'user0', 'm1', 'user0') == 200 and set_manager(db, 'user0', 'm0', 'user2') == 200)
+
+check("only the commissioner adds an extra team", call(api.add_slot, db, 'user2', {'user_id': 'user2'}) == 403)
+check("for someone already in the league", call(api.add_slot, db, 'user0', {'user_id': 'stranger'}) == 400 and not db.added)
+check("and it counts against the league's size", call(api.add_slot, db, 'user0', {'user_id': 'user2'}) == 201 and db.added[0][1:] == (4, True), str(db.added))
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED")

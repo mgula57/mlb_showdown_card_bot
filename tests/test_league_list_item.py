@@ -65,6 +65,14 @@ complete = LeagueListItem(row(current_season_status='complete', teams=teams, sta
 check("the champion leads, whatever its record", complete['teams'][0]['abbreviation'] == 'CCC' and complete['teams'][0]['is_champion'])
 check("only the champion is marked", sum(t['is_champion'] for t in complete['teams']) == 1)
 
+# RESULTS WAIT FOR THE VIEWER'S REPLAY
+finished = dict(current_season_status='complete', teams=teams, standing_divisions=divisions, games_per_team='162', champion_team_id='id-CCC')
+waiting = LeagueListItem(row(**finished, unwatched_games=[{'regular': 0, 'postseason': 0}, {'regular': 81, 'postseason': 4}])).payload()
+check("a replay to watch hides the champion and records", waiting['has_replay'] and not any(t['is_champion'] or t['wins'] for t in waiting['teams']))
+check("and the order they'd finished in", [t['abbreviation'] for t in waiting['teams']] == ['AAA', 'BBB', 'CCC'])
+watched = LeagueListItem(row(**finished, unwatched_games=[{'regular': 2, 'postseason': 0}])).payload()
+check("too few games to replay hide nothing", not watched['has_replay'] and watched['teams'][0]['is_champion'] and 'unwatched_games' not in watched)
+
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")
     for line in failures:

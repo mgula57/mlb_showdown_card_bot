@@ -6,7 +6,7 @@ type StatTileSize = 'tile' | 'inline';
 const SIZE_CLASSES: Record<StatTileSize, { container: string; value: string }> = {
     /** A silver tile with a headline number ("On-Base 9", "Card OPS .912"). */
     tile: {
-        container: '@container flex-1 flex flex-col items-center justify-center gap-1 rounded-card py-2.5 px-3 bg-(--background-tertiary)',
+        container: '@container flex-1 flex flex-col items-center justify-center gap-1 text-center rounded-card py-2.5 px-3 bg-(--background-tertiary)',
         value: 'text-xl @[80px]:text-2xl',
     },
     /** A bare value-over-label pair for a row of small stats (ERA 3.21 · WHIP 1.10). */

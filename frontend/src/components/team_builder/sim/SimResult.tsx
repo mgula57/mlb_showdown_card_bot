@@ -1,15 +1,17 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
     FaTrophy, FaArrowRotateLeft, FaChartLine, FaCalendarDays, FaBaseballBatBall, FaBaseball,
     FaTableList, FaRankingStar, FaSitemap, FaCheck, FaXmark, FaRightLeft, FaFire, FaSnowflake,
-    FaChevronRight, FaDiceD20, FaFileSignature,
+    FaChevronRight, FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
 import type { ChallengeStanding, SeasonSimSummary } from '../../../api/sim';
 import Standings from '../../seasons/Standings';
 import CustomSelect from '../../shared/CustomSelect';
 import { SimAwardsList } from './SimAwardsList';
 import { SimBracket } from './SimBracket';
+import { PostseasonReplayModal } from './PostseasonReplayModal';
+import { buildReplayRounds } from './postseasonReplay';
 import { SimSummaryTab } from './SimSummaryTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
@@ -82,9 +84,11 @@ type Props = {
      *  place of the final outcome ("Won the World Series", "Missed the playoffs"), which isn't
      *  known yet. */
     inProgressLabel?: string;
+    /** Fill the host's width instead of the centered page column, inside a detail page that stretches. */
+    fullWidth?: boolean;
 };
 
-export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, inProgressLabel }: Props) {
+export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, inProgressLabel, fullWidth = false }: Props) {
     const identityFor = useIdentity(summary);
     const isOpenSim = (summary.season_games?.length ?? 0) > 0;
     const isResumed = Object.keys(summary.seeded_records ?? {}).length > 0;
@@ -100,6 +104,8 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     const pitcherKpis = useMemo(() => buildPitcherTeamKpis(pitchers, summary.league_totals['Pitcher'], teamCount), [pitchers, summary.league_totals, teamCount]);
     const leagueStatsKpis = useMemo(() => buildLeagueStatsKpis(summary.league_totals), [summary.league_totals]);
     const standingsEntries = useStandingsEntries(summary);
+    const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
+    const [isReplayOpen, setIsReplayOpen] = useState(false);
     const postseasonExit = useMemo(() => describePostseasonExit(summary, teamKey), [summary, teamKey]);
     // A TAKEOVER CLUB'S DRAFTED ROSTER OR A FOLLOWED CLUB'S MOST-USED ONE - ABSENT FOR AN OPEN SIM'S
     // OTHER CLUBS AND ON SUMMARIES SAVED BEFORE ROSTER SNAPSHOTS EXISTED.
@@ -193,7 +199,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
             : 'bad';
 
     return (
-        <div className="flex flex-col gap-2 py-4 max-w-4xl lg:max-w-7xl mx-auto w-full md:px-4">
+        <div className={`flex flex-col gap-2 py-4 w-full md:px-4 ${fullWidth ? '' : 'max-w-4xl lg:max-w-7xl mx-auto'}`}>
             {/* Headline */}
             <div className="px-4 flex items-center justify-between gap-3">
                 <div >
@@ -473,11 +479,17 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
 
                 {/* Postseason */}
                 {summary.postseason.length > 0 && (
-                    <Tabs.Content value="postseason" className="focus:outline-none px-4 pt-3">
+                    <Tabs.Content value="postseason" className="focus:outline-none px-4 pt-3 flex flex-col gap-2">
+                        {canReplayPostseason && (
+                            <button type="button" onClick={() => setIsReplayOpen(true)} className={buttonClass('primary', 'sm', 'self-center')}>
+                                <FaPlay className="text-[10px]" /> Watch the postseason
+                            </button>
+                        )}
                         <SimBracket summary={summary} highlightAbbr={teamKey} showGameResults />
                     </Tabs.Content>
                 )}
             </Tabs.Root>
+            {isReplayOpen && <PostseasonReplayModal summary={summary} highlightKeys={[teamKey]} onClose={() => setIsReplayOpen(false)} />}
         </div>
     );
 }

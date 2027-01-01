@@ -196,6 +196,14 @@ class CardBotPlayingTime:
     STARTER_IP = 75.0
     RELIEVER_IP = 30.0
 
+    # FINISHED SEASONS TOO SHORT TO HOLD TO THE FULL BASELINES, AS A SHARE OF THEM. SAME AS AUTOFILL'S `_SHORT_SEASON_FRACTION`
+    SHORT_SEASON_PROGRESS = {2020: 1 / 3}
+
+    @classmethod
+    def short_season_cases_sql(cls, year: str) -> str:
+        """`when` branches giving each short season its `season_progress`."""
+        return ' '.join(f"when {year} = {season} then {progress:.6f}" for season, progress in cls.SHORT_SEASON_PROGRESS.items())
+
     @staticmethod
     def jsonb_positions(card_data: str) -> str:
         """A card_data JSON's `positions_list` as a text[] for the helpers below."""
@@ -211,7 +219,7 @@ class CardBotPlayingTime:
 
     @classmethod
     def small_sample_sql(cls, positions: str, ip: str, pa: str) -> str:
-        """True when the side played under its baseline, scaled by `season_calc.season_progress` for in-progress seasons."""
+        """True when the side played under its baseline, scaled by `season_calc.season_progress` for in-progress and short seasons."""
         return cls._by_role(
             positions,
             starter=f"{ip} < round({cls.STARTER_IP} * season_calc.season_progress)",
@@ -4597,12 +4605,14 @@ class PostgresDB:
         """, {'pitcher_suffix': f"-{TwoWayCardId.PITCHER_SUFFIX}"})
         print(f"  → Filled rank_points on {single_role_count} card(s) and {cursor.rowcount} two-way card row(s).")
 
-    def build_card_bot_view(self, drop_existing:bool = False, full_refresh:bool = False) -> None:
+    def build_card_bot_view(self, drop_existing:bool = False, full_refresh:bool = False, years: list[int] | None = None) -> bool:
         """Build or refresh the card_bot incremental table.
 
         Args:
             drop_existing: If True, drop the existing table before creating a new one.
             full_refresh: If True, reprocess all records regardless of modification dates.
+            years: Seasons to reprocess in full on top of an incremental refresh, for a change to this query that
+                only affects them. The incremental part still runs, since `updated_at` marks where the next one starts.
 
         """
 
@@ -4908,11 +4918,13 @@ class PostgresDB:
             cross join lateral (
                 select
                     case
+                        {short_season_cases}
                         when player_season_stats.year < extract(year from now())::int then 1.0
                         else least(1.0, greatest(0.1, (now()::date - make_date(player_season_stats.year, 4, 1))::float / 183.0))
                     end as season_progress
             ) as season_calc
-        '''.replace('{two_way_id_suffix}', two_way_id_suffix).replace('{pitcher_id_suffix}', pitcher_id_suffix) \
+        '''.replace('{short_season_cases}', CardBotPlayingTime.short_season_cases_sql('player_season_stats.year')) \
+            .replace('{two_way_id_suffix}', two_way_id_suffix).replace('{pitcher_id_suffix}', pitcher_id_suffix) \
             .replace('{small_sample_own_side}', CardBotPlayingTime.small_sample_sql(
                 CardBotPlayingTime.jsonb_positions('side.card_data'), 'player_season_stats.ip', 'player_season_stats.pa',
             )) \
@@ -5102,6 +5114,7 @@ class PostgresDB:
                         WHERE dss.year = player_season_stats.year
                         AND dss.modified_at > '{last_update}'
                     )
+                    {f"OR player_season_stats.year IN ({', '.join(str(int(year)) for year in years)})" if years else ''}
                 )
                 """
                 print(f"  → Performing incremental refresh for records modified after {last_update}.")
@@ -6870,11 +6883,11 @@ class PostgresDB:
 
     def get_user_teams(self, user_id: str) -> list[dict]:
         """Return lightweight summaries for all teams belonging to user_id, newest first. League
-        teams are left out - they're reached through their league, not the personal team list."""
+        teams, and a commissioner's copies for CPU teams, are left out - they're reached through their league, not the personal team list."""
         if not self.connection:
             return []
         query = self._TEAM_SUMMARY_SELECT + """
-            WHERE t.user_id = %s AND t.source IS DISTINCT FROM 'league'
+            WHERE t.user_id = %s AND t.source IS DISTINCT FROM 'league' AND t.creation_source IS DISTINCT FROM 'league_cpu'
             GROUP BY t.team_id, tp.refs, p.username
             ORDER BY t.updated_at DESC
         """
@@ -6980,6 +6993,16 @@ class PostgresDB:
             if user_id is not None:
                 row['liked_by_me'] = self._is_liked_by('internal.user_team_likes', 'team_id', team_id, user_id)
             return self._serialize_team_row(row)
+
+    def get_teams(self, team_ids: list[str]) -> dict[str, dict]:
+        """`get_team` rows for several teams in one query, by team id. Not limited to what anyone may see, so
+        the caller checks `user_id` and `is_public` itself."""
+        if not self.connection or not team_ids:
+            return {}
+        with self.connection.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(self._TEAM_BASE_SELECT + "WHERE t.team_id = ANY(%s::uuid[]) GROUP BY t.team_id", (list(team_ids),))
+            rows = [self._serialize_team_row(dict(row)) for row in cur.fetchall()]
+        return {row['team_id']: row for row in rows}
 
     def record_team_view(self, team_id: str) -> None:
         """Increment a team's view counter. Fire-and-forget — the caller (route) has already
@@ -8962,6 +8985,19 @@ class PostgresDB:
                 {**dict(row), 'rendered_at': row['rendered_at'].isoformat() if row.get('rendered_at') else None}
                 for row in cur.fetchall()
             ]
+
+    def get_release_card_image_path(self, release_card_id: str) -> str | None:
+        """Where one release card's rendered image is stored, if it has one."""
+        rows = self.execute_query(
+            """
+            SELECT i.storage_path
+              FROM internal.release_cards rc
+              JOIN internal.release_card_images i ON i.edition_id = rc.edition_id AND i.source_card_id = rc.source_card_id
+             WHERE rc.id = %s::uuid
+            """,
+            (release_card_id,),
+        )
+        return rows[0]['storage_path'] if rows else None
 
     def get_all_release_card_image_paths(self) -> list[dict]:
         """Storage paths of every release image row (and every release's share image), for the storage janitor."""
@@ -14073,10 +14109,12 @@ class PostgresDB:
     # ----------------------------------------------------------
 
     def build_league_tables(self) -> None:
-        """Create the league tables: league, league_member, league_season, league_team, league_draft_pick.
+        """Create the league tables: league, league_slot, league_slot_manager, league_season, league_team, league_draft_pick.
 
-        A league team is an ordinary `user_teams` row (source 'league') so lineup editing and sim
-        loading work unchanged; `league_team` just ties it to a member and a season. Seasons are
+        A slot is one team's place in a league for as long as the league runs. Who manages it can change
+        (`league_slot_manager` keeps everyone who has), and one person can manage several. A league team
+        is an ordinary `user_teams` row (source 'league') so lineup editing and sim
+        loading work unchanged; `league_team` just ties it to a slot and a season. Seasons are
         never rewritten once complete, so a league's history reads straight from them.
         """
         if not self.connection:
@@ -14106,7 +14144,13 @@ class PostgresDB:
                 ALTER TABLE internal.league
                     ADD COLUMN IF NOT EXISTS visibility        TEXT    NOT NULL DEFAULT 'invite'
                         CONSTRAINT league_visibility_check CHECK (visibility IN ('invite', 'public')),
-                    ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
+                    ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
+                    -- `{changed_at, rules}` PER EDIT SINCE THE LAST SEASON STARTED, OLDEST FIRST: THE RULES AS THEY WERE BEFORE IT
+                    ADD COLUMN IF NOT EXISTS rule_changes      JSONB   NOT NULL DEFAULT '[]',
+                    -- ITS OWN LOOK, NOT ITS TEAMS'. NULL UNTIL THE COMMISSIONER SETS ONE
+                    ADD COLUMN IF NOT EXISTS primary_color     TEXT,
+                    ADD COLUMN IF NOT EXISTS secondary_color   TEXT,
+                    ADD COLUMN IF NOT EXISTS logo_url          TEXT;
             """)
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_league_open_public
@@ -14125,21 +14169,67 @@ class PostgresDB:
                 );
             """)
 
+            # SLOTS USED TO BE MEMBERS, ONE PER PERSON. THE IDS CARRY OVER, SO TEAMS, PICKS AND SEASONS STAY LINKED.
             cur.execute("""
-                CREATE TABLE IF NOT EXISTS internal.league_member (
-                    member_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                DO $$
+                DECLARE linked TEXT;
+                BEGIN
+                    IF to_regclass('internal.league_member') IS NOT NULL AND to_regclass('internal.league_slot') IS NULL THEN
+                        ALTER TABLE internal.league_member RENAME TO league_slot;
+                        ALTER TABLE internal.league_slot DROP CONSTRAINT IF EXISTS league_member_league_id_user_id_key;
+                        ALTER INDEX IF EXISTS internal.idx_league_member_user RENAME TO idx_league_slot_user;
+                        FOREACH linked IN ARRAY ARRAY['league_slot', 'league_team', 'league_draft_pick', 'league_entry'] LOOP
+                            IF to_regclass('internal.' || linked) IS NOT NULL THEN
+                                EXECUTE format('ALTER TABLE internal.%I RENAME COLUMN member_id TO slot_id', linked);
+                            END IF;
+                        END LOOP;
+                    END IF;
+                END $$;
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_slot (
+                    slot_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                     league_id     UUID NOT NULL REFERENCES internal.league(league_id) ON DELETE CASCADE,
-                    user_id       TEXT,                 -- NULL = BOT SEAT
+                    user_id       TEXT,                 -- WHO MANAGES IT NOW. NULL = CPU TEAM
                     display_name  VARCHAR(40) NOT NULL,
                     draft_slot    INT,                  -- 0-BASED, SET WHEN A DRAFT STARTS
-                    joined_at     TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
-                    UNIQUE (league_id, user_id)         -- NULLS ARE DISTINCT, SO ANY NUMBER OF BOTS
+                    joined_at     TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
                 );
             """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_slot_league ON internal.league_slot (league_id);")
             # The CPU drafts for this manager until it's switched off. `user_id` stays put: the team, and every
             # past season, is still theirs.
-            cur.execute("ALTER TABLE internal.league_member ADD COLUMN IF NOT EXISTS is_cpu_controlled BOOLEAN NOT NULL DEFAULT FALSE;")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_member_user ON internal.league_member (user_id) WHERE user_id IS NOT NULL;")
+            cur.execute("ALTER TABLE internal.league_slot ADD COLUMN IF NOT EXISTS is_cpu_controlled BOOLEAN NOT NULL DEFAULT FALSE;")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_slot_user ON internal.league_slot (user_id) WHERE user_id IS NOT NULL;")
+
+            # WHERE THE SLOT SITS IN ITS LEAGUE. A LEAGUE ONLY USES THE ONES ITS SETTINGS TURN ON (`LeagueAlignment`)
+            cur.execute("""
+                ALTER TABLE internal.league_slot
+                    ADD COLUMN IF NOT EXISTS mlb_club    TEXT,                          -- WHOSE SCHEDULE IT PLAYS
+                    ADD COLUMN IF NOT EXISTS division    TEXT,                          -- ONE OF THE LEAGUE'S OWN
+                    ADD COLUMN IF NOT EXISTS card_teams  TEXT[] NOT NULL DEFAULT '{}';  -- CLUBS ITS CARDS MAY COME FROM
+            """)
+            cur.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_league_slot_club
+                    ON internal.league_slot (league_id, mlb_club) WHERE mlb_club IS NOT NULL;
+            """)
+
+            # EVERYONE WHO HAS MANAGED A SLOT, EACH UNTIL THE NEXT ONE'S `started_at`
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_slot_manager (
+                    slot_id       UUID NOT NULL REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
+                    started_at    TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT clock_timestamp(),
+                    user_id       TEXT,                 -- NULL = CPU TEAM
+                    display_name  VARCHAR(40) NOT NULL,
+                    PRIMARY KEY (slot_id, started_at)
+                );
+            """)
+            cur.execute("""
+                INSERT INTO internal.league_slot_manager (slot_id, started_at, user_id, display_name)
+                SELECT ls.slot_id, COALESCE(ls.joined_at, NOW()), ls.user_id, ls.display_name
+                  FROM internal.league_slot ls
+                 WHERE NOT EXISTS (SELECT 1 FROM internal.league_slot_manager sm WHERE sm.slot_id = ls.slot_id);
+            """)
 
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.league_season (
@@ -14161,9 +14251,9 @@ class PostgresDB:
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.league_team (
                     season_id  UUID NOT NULL REFERENCES internal.league_season(season_id) ON DELETE CASCADE,
-                    member_id  UUID NOT NULL REFERENCES internal.league_member(member_id) ON DELETE CASCADE,
+                    slot_id    UUID NOT NULL REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
                     team_id    UUID NOT NULL UNIQUE REFERENCES internal.user_teams(team_id) ON DELETE CASCADE,
-                    PRIMARY KEY (season_id, member_id)
+                    PRIMARY KEY (season_id, slot_id)
                 );
             """)
 
@@ -14175,7 +14265,7 @@ class PostgresDB:
                     season_id        UUID NOT NULL REFERENCES internal.league_season(season_id) ON DELETE CASCADE,
                     overall_pick     INT  NOT NULL,     -- 1-BASED
                     round            INT  NOT NULL,     -- 1-BASED
-                    member_id        UUID NOT NULL REFERENCES internal.league_member(member_id) ON DELETE CASCADE,
+                    slot_id          UUID NOT NULL REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
                     release_card_id  UUID NOT NULL,
                     card_data        JSONB NOT NULL,
                     is_auto          BOOLEAN NOT NULL DEFAULT FALSE,
@@ -14206,11 +14296,13 @@ class PostgresDB:
             # OF A STARTED SEASON'S TEAMS, FROZEN LIKE A PICK'S `card_data` (A CARD CAN BE ON SEVERAL TEAMS).
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.league_entry (
-                    member_id   UUID PRIMARY KEY REFERENCES internal.league_member(member_id) ON DELETE CASCADE,
+                    slot_id     UUID PRIMARY KEY REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
                     team_id     UUID NOT NULL REFERENCES internal.user_teams(team_id) ON DELETE CASCADE,
                     entered_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
                 );
             """)
+            # WHY A TEAM ALREADY ENTERED NO LONGER FITS, AS OF THE LAST CHECK. EMPTY = IT FITS
+            cur.execute("ALTER TABLE internal.league_entry ADD COLUMN IF NOT EXISTS problems TEXT[] NOT NULL DEFAULT '{}';")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_entry_team ON internal.league_entry (team_id);")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS internal.league_card (
@@ -14234,6 +14326,34 @@ class PostgresDB:
                     ADD COLUMN IF NOT EXISTS job_started_at TIMESTAMP WITHOUT TIME ZONE;
             """)
 
+            # THE LEAGUE'S SETTINGS, SET AND EDITIONS AS THE SEASON STARTED WITH THEM (`LeagueRules`)
+            cur.execute("ALTER TABLE internal.league_season ADD COLUMN IF NOT EXISTS rules JSONB;")
+            cur.execute("""
+                UPDATE internal.league_season s
+                   SET rules = jsonb_build_object('settings', l.settings, 'showdown_set', l.showdown_set, 'edition_ids', to_jsonb(l.edition_ids))
+                  FROM internal.league l
+                 WHERE l.league_id = s.league_id AND s.rules IS NULL;
+            """)
+
+            # THE LAST DAY PLAYED, AND THE LAST DAY EACH SLOT'S MANAGER HAS WATCHED THE RECAP OF. GAMES FROM BEFORE
+            # RECAPS EXISTED COUNT AS WATCHED.
+            cur.execute("""
+                DO $$ BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                                    WHERE table_schema = 'internal' AND table_name = 'league_season' AND column_name = 'last_day') THEN
+                        ALTER TABLE internal.league_season ADD COLUMN last_day INT NOT NULL DEFAULT 0;
+                        UPDATE internal.league_season SET last_day = COALESCE((state->>'last_day')::int, 0) WHERE state IS NOT NULL;
+                        ALTER TABLE internal.league_slot
+                            ADD COLUMN recap_season INT NOT NULL DEFAULT 0,
+                            ADD COLUMN recap_day    INT NOT NULL DEFAULT 0;
+                        UPDATE internal.league_slot ls SET recap_season = s.season_number, recap_day = s.last_day
+                          FROM (SELECT DISTINCT ON (league_id) league_id, season_number, last_day
+                                  FROM internal.league_season ORDER BY league_id, season_number DESC) s
+                         WHERE s.league_id = ls.league_id;
+                    END IF;
+                END $$;
+            """)
+
             # ONE ROW PER GAME. REGULAR-SEASON ROWS ARE WRITTEN UP FRONT WHEN THE SEASON STARTS
             # (status 'scheduled') AND FILLED IN AS CHUNKS PLAY THEM; POSTSEASON ROWS ARE WRITTEN AS
             # THEY'RE PLAYED. `result` IS THE GAME'S GameResult (LINESCORE + BOX SCORES, NO LOG).
@@ -14254,6 +14374,58 @@ class PostgresDB:
                 );
             """)
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_game_day ON internal.league_game (season_id, day);")
+
+            # A SEASON SO FAR AS ONE ROW PER TEAM AND PER PLAYER, REWRITTEN AFTER EVERY CHUNK (`LeagueSeasonTotals`),
+            # FOR REPORTS THAT READ SEVERAL SEASONS
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_team_season (
+                    season_id              UUID NOT NULL REFERENCES internal.league_season(season_id) ON DELETE CASCADE,
+                    slot_id                UUID NOT NULL REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
+                    team_key               TEXT NOT NULL,             -- SCHEDULE KEY (TEAM ABBREVIATION)
+                    wins                   INT  NOT NULL,             -- REGULAR SEASON, LIKE EVERYTHING NOT NAMED POSTSEASON
+                    losses                 INT  NOT NULL,
+                    runs_scored            INT  NOT NULL,
+                    runs_allowed           INT  NOT NULL,
+                    league                 TEXT,                      -- AL | NL ON AN MLB SCHEDULE
+                    division               TEXT,
+                    is_division_winner     BOOLEAN NOT NULL,
+                    playoff_seed           INT,
+                    finish                 TEXT,                      -- LAST ROUND REACHED (WC | DIV | CS | WS), CHAMPION, OR NULL
+                    postseason_wins        INT  NOT NULL,
+                    postseason_losses      INT  NOT NULL,
+                    longest_win_streak     INT  NOT NULL,
+                    longest_losing_streak  INT  NOT NULL,
+                    PRIMARY KEY (season_id, slot_id)
+                );
+            """)
+            # `FieldingTally.as_dict`. NULL FOR A SEASON PLAYED BEFORE IT WAS KEPT
+            cur.execute("ALTER TABLE internal.league_team_season ADD COLUMN IF NOT EXISTS fielding JSONB;")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_team_season_slot ON internal.league_team_season (slot_id);")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS internal.league_player_season (
+                    season_id         UUID NOT NULL REFERENCES internal.league_season(season_id) ON DELETE CASCADE,
+                    slot_id           UUID NOT NULL REFERENCES internal.league_slot(slot_id) ON DELETE CASCADE,
+                    card_id           TEXT NOT NULL,
+                    stage             TEXT NOT NULL,                  -- REG | POST
+                    player_type       TEXT NOT NULL,                  -- Hitter | Pitcher
+                    player_id         TEXT NOT NULL,                  -- BREF ID: THE SAME FOR EVERY CARD OF A PLAYER
+                    name              TEXT NOT NULL,
+                    card_year         TEXT,
+                    card_team         TEXT,
+                    card_source       TEXT NOT NULL,
+                    points            INT  NOT NULL,
+                    command           REAL NOT NULL,
+                    position          TEXT,                           -- THE CARD'S OWN
+                    roster_position   TEXT,                           -- WHERE THE TEAM HAS IT
+                    totals            JSONB NOT NULL,                 -- `Stats.totals`
+                    positions_played  JSONB NOT NULL DEFAULT '{}',    -- PLATE APPEARANCES BY POSITION
+                    expected          JSONB,                          -- CHANCE OF EACH RESULT PER PA, FROM THE CHARTS (`MatchupOdds`)
+                    PRIMARY KEY (season_id, slot_id, card_id, stage)
+                );
+            """)
+            # FIELDING OR ARM AT EACH POSITION PLAYED. NULL UNTIL `get_league_seasons_without_totals` HAS AN OLD SEASON REBUILT
+            cur.execute("ALTER TABLE internal.league_player_season ADD COLUMN IF NOT EXISTS fielding JSONB;")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_player_season_slot ON internal.league_player_season (slot_id);")
 
     @contextmanager
     def _transaction(self):
@@ -14293,29 +14465,28 @@ class PostgresDB:
     )"""
     # edition_ids::text[] - psycopg2 doesn't parse uuid[] into a list
     _LEAGUE_COLUMNS = f"""l.league_id, l.name, l.commissioner_user_id, l.join_code, l.showdown_set, l.edition_ids::text[] AS edition_ids,
-        l.settings, l.status, l.visibility, l.requires_approval, {_LEAGUE_POOL_IS_SHARED} AS is_pool_shared, l.created_at, l.updated_at"""
+        l.settings, l.status, l.visibility, l.requires_approval, {_LEAGUE_POOL_IS_SHARED} AS is_pool_shared,
+        l.rule_changes, l.primary_color, l.secondary_color, l.logo_url, l.created_at, l.updated_at"""
 
     def create_league(self, commissioner_user_id: str, commissioner_display_name: str, name: str, join_code: str,
                       showdown_set: str, edition_ids: list[str], settings: dict, visibility: str = 'invite',
-                      requires_approval: bool = False) -> str:
-        """Insert a league plus its commissioner as the first member. Returns the league id."""
+                      requires_approval: bool = False, primary_color: str | None = None, secondary_color: str | None = None) -> str:
+        """Insert a league, with its commissioner managing the first slot. Returns the league id."""
         if not self.connection:
             raise RuntimeError("No database connection")
         with self._transaction() as cur:
             cur.execute(
                 """
                 INSERT INTO internal.league (name, commissioner_user_id, join_code, showdown_set, edition_ids, settings,
-                                             visibility, requires_approval)
-                VALUES (%s, %s, %s, %s, %s::uuid[], %s, %s, %s)
+                                             visibility, requires_approval, primary_color, secondary_color)
+                VALUES (%s, %s, %s, %s, %s::uuid[], %s, %s, %s, %s, %s)
                 RETURNING league_id
                 """,
-                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings), visibility, requires_approval),
+                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings), visibility, requires_approval,
+                 primary_color, secondary_color),
             )
             league_id = str(cur.fetchone()['league_id'])
-            cur.execute(
-                "INSERT INTO internal.league_member (league_id, user_id, display_name) VALUES (%s, %s, %s)",
-                (league_id, commissioner_user_id, commissioner_display_name),
-            )
+            self._insert_league_slot(cur, league_id, commissioner_user_id, commissioner_display_name)
         return league_id
 
     def get_league(self, league_id: str) -> dict | None:
@@ -14343,7 +14514,7 @@ class PostgresDB:
     def list_user_leagues(self, user_id: str) -> list[dict]:
         """Leagues `user_id` belongs to, newest first."""
         return self._list_leagues(user_id, """
-            EXISTS (SELECT 1 FROM internal.league_member m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
+            EXISTS (SELECT 1 FROM internal.league_slot m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
               AND l.status <> 'archived'
              ORDER BY l.updated_at DESC
         """)
@@ -14351,11 +14522,11 @@ class PostgresDB:
     def list_open_leagues(self, user_id: str, limit: int) -> list[dict]:
         """Public leagues `user_id` could still join: not drafted, with a seat left and a card pool anyone may
         see, and not gone quiet. Closest to full first, since those start soonest."""
-        member_count = "(SELECT COUNT(*) FROM internal.league_member mm WHERE mm.league_id = l.league_id)"
+        member_count = "(SELECT COUNT(*) FROM internal.league_slot mm WHERE mm.league_id = l.league_id)"
         return self._list_leagues(user_id, f"""
             l.visibility = 'public' AND l.status = 'open'
               AND l.updated_at > NOW() - INTERVAL '{self._OPEN_LEAGUE_STALE_DAYS} days'
-              AND NOT EXISTS (SELECT 1 FROM internal.league_member m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
+              AND NOT EXISTS (SELECT 1 FROM internal.league_slot m WHERE m.league_id = l.league_id AND m.user_id = %(user_id)s)
               AND {member_count} < (l.settings->>'team_count')::int
               AND {self._LEAGUE_POOL_IS_SHARED}
              ORDER BY {member_count}::float / (l.settings->>'team_count')::int DESC, l.updated_at DESC
@@ -14364,20 +14535,20 @@ class PostgresDB:
 
     def _list_leagues(self, user_id: str, where: str, **params) -> list[dict]:
         """List rows for the leagues matching `where` (conditions on `l`, then any ORDER BY / LIMIT): the
-        commissioner's name, member count, `user_id`'s own join request, and the latest season's
-        number/status, teams in draft-slot order, standings, champion and draft progress (NULL or
-        empty before the first draft starts). `LeagueListItem` shapes these rows for the list."""
+        commissioner's name, slot count (`member_count`), `user_id`'s own join request, and the latest season's
+        number/status, teams in draft-slot order, standings, champion, draft progress and how many games
+        each of `user_id`'s teams has that they haven't watched the replay of (NULL or empty before the first draft starts). `LeagueListItem` shapes these rows for the list."""
         if not self.connection:
             return []
         rows = self.execute_query(
             f"""
             SELECT l.league_id, l.name, l.commissioner_user_id, l.showdown_set, l.edition_ids::text[] AS edition_ids, l.settings, l.status,
-                   l.visibility, l.requires_approval, l.created_at, l.updated_at,
-                   (SELECT cm.display_name FROM internal.league_member cm
-                     WHERE cm.league_id = l.league_id AND cm.user_id = l.commissioner_user_id) AS commissioner_name,
+                   l.visibility, l.requires_approval, l.primary_color, l.secondary_color, l.logo_url, l.created_at, l.updated_at,
+                   (SELECT cm.display_name FROM internal.league_slot cm
+                     WHERE cm.league_id = l.league_id AND cm.user_id = l.commissioner_user_id ORDER BY cm.joined_at LIMIT 1) AS commissioner_name,
                    (SELECT jr.status FROM internal.league_join_request jr
                      WHERE jr.league_id = l.league_id AND jr.user_id = %(user_id)s) AS my_request_status,
-                   (SELECT COUNT(*) FROM internal.league_member mm WHERE mm.league_id = l.league_id) AS member_count,
+                   (SELECT COUNT(*) FROM internal.league_slot mm WHERE mm.league_id = l.league_id) AS member_count,
                    s.season_number AS current_season_number, s.status AS current_season_status,
                    s.champion_team_id, s.config->>'games_per_team' AS games_per_team,
                    s.summary->'standings'->'divisions' AS standing_divisions,
@@ -14385,18 +14556,33 @@ class PostgresDB:
                    COALESCE((
                        SELECT json_agg(
                                   json_build_object(
-                                      'team_id', t.team_id, 'user_id', tm.user_id, 'name', t.name, 'abbreviation', t.abbreviation,
+                                      'team_id', t.team_id, 'user_id', t.user_id, 'name', t.name, 'abbreviation', t.abbreviation,
                                       'primary_color', t.primary_color, 'secondary_color', t.secondary_color
                                   ) ORDER BY tm.draft_slot NULLS LAST
                               )
                          FROM internal.league_team lt
                          JOIN internal.user_teams t ON t.team_id = lt.team_id
-                         JOIN internal.league_member tm ON tm.member_id = lt.member_id
+                         JOIN internal.league_slot tm ON tm.slot_id = lt.slot_id
                         WHERE lt.season_id = s.season_id
-                   ), '[]'::json) AS teams
+                   ), '[]'::json) AS teams,
+                   (
+                       SELECT json_agg(json_build_object('regular', unwatched.regular, 'postseason', unwatched.postseason))
+                         FROM internal.league_slot me
+                         JOIN internal.league_team mt ON mt.slot_id = me.slot_id AND mt.season_id = s.season_id
+                         JOIN internal.user_teams mine ON mine.team_id = mt.team_id
+                        CROSS JOIN LATERAL (SELECT CASE WHEN me.recap_season = s.season_number THEN me.recap_day ELSE 0 END AS day) watched
+                        CROSS JOIN LATERAL (
+                            SELECT COUNT(*) FILTER (WHERE lg.round = 'REG') AS regular, COUNT(*) FILTER (WHERE lg.round <> 'REG') AS postseason
+                              FROM internal.league_game lg
+                             WHERE lg.season_id = s.season_id AND lg.status = 'final' AND lg.day > watched.day
+                               AND mine.abbreviation IN (lg.home_key, lg.away_key)
+                        ) unwatched
+                        WHERE me.league_id = l.league_id AND me.user_id = %(user_id)s
+                          AND me.recap_season <= s.season_number AND watched.day < s.last_day
+                   ) AS unwatched_games
               FROM internal.league l
               LEFT JOIN LATERAL (
-                  SELECT season_id, season_number, status, config, summary, champion_team_id FROM internal.league_season
+                  SELECT season_id, season_number, status, config, summary, champion_team_id, last_day FROM internal.league_season
                    WHERE league_id = l.league_id ORDER BY season_number DESC LIMIT 1
               ) s ON TRUE
              WHERE {where}
@@ -14405,9 +14591,11 @@ class PostgresDB:
         )
         return [self._stringify_uuid_fields(dict(row), (*self._LEAGUE_UUID_FIELDS, 'champion_team_id')) for row in rows]
 
-    def update_league(self, league_id: str, name: str | None = None, settings: dict | None = None,
-                      status: str | None = None, visibility: str | None = None, requires_approval: bool | None = None) -> None:
-        """Update a league's name, settings (merged into the stored JSONB), status, and/or who can join."""
+    def update_league(self, league_id: str, name: str | None = None,
+                      status: str | None = None, visibility: str | None = None, requires_approval: bool | None = None,
+                      primary_color: str | None = None, secondary_color: str | None = None) -> None:
+        """Update a league's name, status, colors, and/or who can join. Its rules go through `set_league_rules`
+        and its logo through `set_league_logo`."""
         if not self.connection:
             return
         with self.connection.cursor() as cur:
@@ -14415,15 +14603,62 @@ class PostgresDB:
                 """
                 UPDATE internal.league
                    SET name       = COALESCE(%s, name),
-                       settings   = settings || COALESCE(%s, '{}'::jsonb),
                        status     = COALESCE(%s, status),
                        visibility = COALESCE(%s, visibility),
                        requires_approval = COALESCE(%s, requires_approval),
+                       primary_color   = COALESCE(%s, primary_color),
+                       secondary_color = COALESCE(%s, secondary_color),
                        updated_at = NOW()
                  WHERE league_id = %s::uuid
                 """,
-                (name, extras.Json(settings) if settings is not None else None, status, visibility, requires_approval, league_id),
+                (name, status, visibility, requires_approval, primary_color, secondary_color, league_id),
             )
+
+    def set_league_logo(self, league_id: str, logo_url: str | None) -> None:
+        """Set a league's logo, or clear it with None."""
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute("UPDATE internal.league SET logo_url = %s, updated_at = NOW() WHERE league_id = %s::uuid", (logo_url, league_id))
+
+    _LEAGUE_RULE_CHANGES_KEPT = 5
+
+    def set_league_rules(self, league_id: str, rules: dict, clubs: dict[str, str | None], replaced: dict | None = None) -> bool:
+        """Replace a league's rules (`LeagueRules.as_row`) and give `clubs`' slots their new club codes. `replaced`
+        is the old rules, to keep for showing members what changed. False if a season is under way, or
+        someone joined and there's no longer room under the new team count."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                # A SEASON STARTING TOUCHES THIS ROW TOO, SO ONE OF THE TWO WAITS AND SEES WHAT THE OTHER DID
+                cur.execute("SELECT rule_changes FROM internal.league WHERE league_id = %s::uuid FOR UPDATE", (league_id,))
+                league = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT EXISTS (SELECT 1 FROM internal.league_season WHERE league_id = %(id)s::uuid AND status <> 'complete') AS is_playing,
+                           (SELECT COUNT(*) FROM internal.league_slot WHERE league_id = %(id)s::uuid) AS slot_count
+                    """,
+                    {'id': league_id},
+                )
+                now = cur.fetchone()
+                if league is None or now['is_playing'] or now['slot_count'] > rules['settings']['team_count']:
+                    raise _LeagueWriteRejected()
+                changes = league['rule_changes']
+                if replaced is not None:
+                    changes = [*changes, {'changed_at': datetime.now(timezone.utc).isoformat(), 'rules': replaced}][-self._LEAGUE_RULE_CHANGES_KEPT:]
+                cur.execute(
+                    """
+                    UPDATE internal.league SET settings = %s, showdown_set = %s, edition_ids = %s::uuid[], rule_changes = %s, updated_at = NOW()
+                     WHERE league_id = %s::uuid
+                    """,
+                    (extras.Json(rules['settings']), rules['showdown_set'], rules['edition_ids'], extras.Json(changes), league_id),
+                )
+                for slot_id, club in clubs.items():
+                    cur.execute("UPDATE internal.league_slot SET mlb_club = %s WHERE slot_id = %s::uuid AND league_id = %s::uuid", (club, slot_id, league_id))
+        except _LeagueWriteRejected:
+            return False
+        return True
 
     def create_league_join_request(self, league_id: str, user_id: str, display_name: str) -> bool:
         """Ask to join. False if they already have (still pending, or declined)."""
@@ -14477,15 +14712,17 @@ class PostgresDB:
             )
             return cur.rowcount > 0
 
-    def get_league_members(self, league_id: str) -> list[dict]:
-        """Members in join order (bots last among equals), with their profile username/avatar."""
+    def get_league_slots(self, league_id: str) -> list[dict]:
+        """Slots in the order they were filled (bots last among equals), each with its manager's profile
+        username/avatar. Someone managing several teams is in here once for each."""
         if not self.connection:
             return []
         rows = self.execute_query(
             """
-            SELECT m.member_id, m.league_id, m.user_id, m.display_name, m.draft_slot, m.joined_at, m.is_cpu_controlled,
+            SELECT m.slot_id, m.league_id, m.user_id, m.display_name, m.draft_slot, m.joined_at, m.is_cpu_controlled,
+                   m.mlb_club, m.division, m.card_teams, m.recap_season, m.recap_day,
                    p.username, us.avatar_url
-              FROM internal.league_member m
+              FROM internal.league_slot m
               LEFT JOIN public.profiles p ON p.id::text = m.user_id
               LEFT JOIN internal.user_settings us ON us.user_id = m.user_id
              WHERE m.league_id = %s::uuid
@@ -14493,12 +14730,39 @@ class PostgresDB:
             """,
             (league_id,),
         )
-        return [self._stringify_uuid_fields(dict(row), ('member_id', 'league_id')) for row in rows]
+        return [self._stringify_uuid_fields(dict(row), ('slot_id', 'league_id')) for row in rows]
 
-    def add_league_members(self, league_id: str, members: list[tuple[str | None, str]], max_members: int) -> list[str] | None:
-        """Add `(user_id, display_name)` members (user_id None = bot) if they all fit under
-        `max_members`, clearing any join request they had. Locks the league row so two joins can't both take the last seat. Returns the
-        new member ids, or None when the league is full, not open, or a user is already a member."""
+    # Who managed slot `ls` in season `s`: whoever had it when the season ended, or has it now if it hasn't
+    _LEAGUE_SLOT_SEASON_MANAGER = """LATERAL (
+        SELECT sm.user_id, sm.display_name FROM internal.league_slot_manager sm
+         WHERE sm.slot_id = ls.slot_id AND sm.started_at <= COALESCE(s.completed_at, 'infinity')
+         ORDER BY sm.started_at DESC LIMIT 1
+    )"""
+
+    @staticmethod
+    def _insert_league_slot(cur, league_id: str, user_id: str | None, display_name: str) -> str:
+        # clock_timestamp(), not NOW(): slots added together keep the order they were given
+        cur.execute(
+            """
+            WITH slot AS (
+                INSERT INTO internal.league_slot (league_id, user_id, display_name, joined_at)
+                VALUES (%s, %s, %s, clock_timestamp()) RETURNING slot_id, joined_at, user_id, display_name
+            )
+            INSERT INTO internal.league_slot_manager (slot_id, started_at, user_id, display_name)
+            SELECT slot_id, joined_at, user_id, display_name FROM slot
+            RETURNING slot_id
+            """,
+            (league_id, user_id, display_name),
+        )
+        return str(cur.fetchone()['slot_id'])
+
+    def add_league_slots(self, league_id: str, managers: list[tuple[str | None, str]], max_slots: int, allow_extra: bool = False,
+                         seats: list[dict] | None = None) -> list[str] | None:
+        """Add a slot for each `(user_id, display_name)` manager (user_id None = CPU team) if they all fit
+        under `max_slots`, clearing any join request they had. Locks the league row so two joins can't both take
+        the last seat. `seats` gives each slot, in the same order, the `team_id` entered for it, its `mlb_club` and
+        its `card_teams`. Returns the new slot ids, or None when the league is full or not open, one of the clubs is
+        taken, or, unless `allow_extra`, when one of them already manages a team in it."""
         if not self.connection:
             raise RuntimeError("No database connection")
         try:
@@ -14507,46 +14771,236 @@ class PostgresDB:
                 league = cur.fetchone()
                 if league is None or league['status'] != 'open':
                     raise _LeagueWriteRejected()
-                cur.execute("SELECT COUNT(*) AS n FROM internal.league_member WHERE league_id = %s::uuid", (league_id,))
-                if cur.fetchone()['n'] + len(members) > max_members:
+                cur.execute("SELECT COUNT(*) AS n FROM internal.league_slot WHERE league_id = %s::uuid", (league_id,))
+                if cur.fetchone()['n'] + len(managers) > max_slots:
                     raise _LeagueWriteRejected()
-                member_ids = []
-                for user_id, display_name in members:
-                    # clock_timestamp(), not NOW(): members added together keep the order they were given
-                    cur.execute(
-                        """
-                        INSERT INTO internal.league_member (league_id, user_id, display_name, joined_at)
-                        VALUES (%s, %s, %s, clock_timestamp()) RETURNING member_id
-                        """,
-                        (league_id, user_id, display_name),
-                    )
-                    member_ids.append(str(cur.fetchone()['member_id']))
+                user_ids = [user_id for user_id, _ in managers if user_id]
+                cur.execute("SELECT 1 FROM internal.league_slot WHERE league_id = %s::uuid AND user_id = ANY(%s) LIMIT 1", (league_id, user_ids))
+                if cur.fetchone() and not allow_extra:
+                    raise _LeagueWriteRejected()
+                slot_ids = [self._insert_league_slot(cur, league_id, user_id, display_name) for user_id, display_name in managers]
+                for slot_id, seat in zip(slot_ids, seats or []):
+                    self._seat_league_team(cur, slot_id, seat)
                 cur.execute(
-                    "DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = ANY(%s)",
-                    (league_id, [user_id for user_id, _ in members if user_id]),
+                    "DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = ANY(%s)", (league_id, user_ids),
                 )
                 cur.execute("UPDATE internal.league SET updated_at = NOW() WHERE league_id = %s::uuid", (league_id,))
-        except (_LeagueWriteRejected, psycopg2.errors.UniqueViolation):
+        except (psycopg2.errors.UniqueViolation, _LeagueWriteRejected):
             return None
-        return member_ids
+        return slot_ids
 
-    def remove_league_member(self, league_id: str, member_id: str) -> bool:
-        """Remove a member while the league is still open (before any draft). Returns True if removed."""
+    @classmethod
+    def _seat_league_team(cls, cur, slot_id: str, seat: dict) -> None:
+        """Enter `seat`'s team for a slot, and give it the club and card limit that go with it. With `copy_for`, a
+        user id, it's their own private copy of the team that's entered. Drops a copy it replaces."""
+        team_id, old_team_id = seat['team_id'], cls._league_entry_team(cur, slot_id)
+        if seat.get('copy_for'):
+            team_id = cls._copy_team_for_cpu(cur, team_id, seat['copy_for'])
+        cur.execute(
+            "UPDATE internal.league_slot SET mlb_club = %s, card_teams = %s::text[] WHERE slot_id = %s::uuid",
+            (seat.get('mlb_club'), seat.get('card_teams') or [], slot_id),
+        )
+        cur.execute(cls._SET_LEAGUE_ENTRY, (slot_id, team_id))
+        cls._drop_cpu_copy(cur, old_team_id)
+
+    @classmethod
+    def _copy_team_for_cpu(cls, cur, team_id: str, user_id: str) -> str:
+        """Fork a team for a CPU team in `user_id`'s league, so nothing its owner does later changes the league."""
+        columns = ', '.join(sorted(cls._USER_TEAM_FIELDS - {'is_public', 'is_archived', 'creation_source', 'forked_from_id', 'origin_template_id'}))
+        cur.execute(
+            f"""
+            INSERT INTO internal.user_teams ({columns}, user_id, source, is_public, creation_source, forked_from_id)
+            SELECT {columns}, %s, 'user', FALSE, 'league_cpu', team_id FROM internal.user_teams WHERE team_id = %s::uuid
+            RETURNING team_id
+            """,
+            (user_id, team_id),
+        )
+        copy = cur.fetchone()
+        if copy is None:  # DELETED SINCE IT WAS CHECKED
+            raise _LeagueWriteRejected()
+        copy_id = str(copy['team_id'])
+        cls._copy_team_roster(cur, team_id, copy_id)
+        cls._copy_team_lineups(cur, team_id, copy_id)
+        cur.execute("UPDATE internal.user_teams SET fork_count = fork_count + 1 WHERE team_id = %s::uuid", (team_id,))
+        return copy_id
+
+    @staticmethod
+    def _league_entry_team(cur, slot_id: str) -> str | None:
+        cur.execute("SELECT team_id FROM internal.league_entry WHERE slot_id = %s::uuid", (slot_id,))
+        entry = cur.fetchone()
+        return str(entry['team_id']) if entry else None
+
+    @staticmethod
+    def _drop_cpu_copy(cur, team_id: str | None) -> None:
+        """Delete a copy made for a CPU team once nothing has it entered. Leaves any other team alone."""
+        if team_id:
+            cur.execute(
+                """
+                DELETE FROM internal.user_teams t WHERE t.team_id = %s::uuid AND t.creation_source = 'league_cpu'
+                   AND NOT EXISTS (SELECT 1 FROM internal.league_entry e WHERE e.team_id = t.team_id)
+                """,
+                (team_id,),
+            )
+
+    def set_league_cpu_team(self, league_id: str, slot_id: str, display_name: str, seat: dict) -> bool:
+        """Have a CPU slot play `seat`'s team next season, under its name (past seasons keep the old one). False
+        if it isn't a CPU slot, its club is taken, or a season is under way."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                cur.execute("SELECT 1 FROM internal.league WHERE league_id = %s::uuid FOR UPDATE", (league_id,))
+                cur.execute("SELECT 1 FROM internal.league_season WHERE league_id = %s::uuid AND status <> 'complete'", (league_id,))
+                if cur.fetchone():
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    "UPDATE internal.league_slot SET display_name = %s WHERE slot_id = %s::uuid AND league_id = %s::uuid AND user_id IS NULL",
+                    (display_name, slot_id, league_id),
+                )
+                if cur.rowcount == 0:
+                    raise _LeagueWriteRejected()
+                cur.execute("INSERT INTO internal.league_slot_manager (slot_id, user_id, display_name) VALUES (%s::uuid, NULL, %s)", (slot_id, display_name))
+                self._seat_league_team(cur, slot_id, seat)
+        except (psycopg2.errors.UniqueViolation, _LeagueWriteRejected):
+            return False
+        return True
+
+    def remove_league_slot(self, league_id: str, slot_id: str) -> bool:
+        """Remove a slot while the league is still open (before any draft). Returns True if removed."""
+        if not self.connection:
+            return False
+        with self._transaction() as cur:
+            team_id = self._league_entry_team(cur, slot_id)
+            cur.execute(
+                """
+                DELETE FROM internal.league_slot m
+                 USING internal.league l
+                 WHERE m.slot_id = %s::uuid AND m.league_id = %s::uuid
+                   AND l.league_id = m.league_id AND l.status = 'open'
+                """,
+                (slot_id, league_id),
+            )
+            is_removed = cur.rowcount > 0
+            if is_removed:
+                self._drop_cpu_copy(cur, team_id)
+        return is_removed
+
+    def set_league_slot_manager(self, league_id: str, slot_id: str, user_id: str, display_name: str) -> bool:
+        """Hand a slot, and its team in any season still going, to another manager. Past seasons stay with whoever
+        ran the team then, and a team the old manager had entered for the next season comes out. Returns False if
+        they already manage it, or games are being simulated."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                # THE SEASON ROW LOCK KEEPS A SIM FROM STARTING (IT CLAIMS THAT ROW) UNTIL THIS IS DONE
+                cur.execute(
+                    "SELECT season_id, job_status FROM internal.league_season WHERE league_id = %s::uuid AND status <> 'complete' FOR UPDATE",
+                    (league_id,),
+                )
+                seasons = cur.fetchall()
+                if any(season['job_status'] == 'running' for season in seasons):
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    """
+                    UPDATE internal.league_slot SET user_id = %s, display_name = %s, is_cpu_controlled = FALSE
+                     WHERE slot_id = %s::uuid AND league_id = %s::uuid AND user_id IS DISTINCT FROM %s
+                    """,
+                    (user_id, display_name, slot_id, league_id, user_id),
+                )
+                if cur.rowcount == 0:
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    "INSERT INTO internal.league_slot_manager (slot_id, user_id, display_name) VALUES (%s::uuid, %s, %s)",
+                    (slot_id, user_id, display_name),
+                )
+                old_team_id = self._league_entry_team(cur, slot_id)
+                cur.execute("DELETE FROM internal.league_entry WHERE slot_id = %s::uuid", (slot_id,))
+                self._drop_cpu_copy(cur, old_team_id)
+                cur.execute(
+                    """
+                    UPDATE internal.user_teams t SET user_id = %s, updated_at = NOW()
+                      FROM internal.league_team lt
+                     WHERE t.team_id = lt.team_id AND lt.slot_id = %s::uuid AND lt.season_id = ANY(%s::uuid[])
+                    """,
+                    (user_id, slot_id, [str(season['season_id']) for season in seasons]),
+                )
+        except _LeagueWriteRejected:
+            return False
+        return True
+
+    def set_league_slot_club(self, league_id: str, slot_id: str, club: str | None, can_swap: bool = False) -> bool:
+        """Give a slot an MLB club, or none. If another slot has it, `can_swap` gives that one this slot's old club.
+        Returns False if the club is taken and can't be swapped, or a season is under way."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                # ONE CLUB CHANGE AT A TIME PER LEAGUE, SO TWO MANAGERS CAN'T BOTH TAKE ONE
+                cur.execute("SELECT 1 FROM internal.league WHERE league_id = %s::uuid FOR UPDATE", (league_id,))
+                cur.execute("SELECT 1 FROM internal.league_season WHERE league_id = %s::uuid AND status <> 'complete'", (league_id,))
+                if cur.fetchone():
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    "SELECT slot_id, mlb_club FROM internal.league_slot WHERE league_id = %s::uuid AND (slot_id = %s::uuid OR mlb_club = %s)",
+                    (league_id, slot_id, club),
+                )
+                old_clubs = {str(row['slot_id']): row['mlb_club'] for row in cur.fetchall()}
+                holder = next((other for other in old_clubs if other != slot_id), None)
+                if slot_id not in old_clubs or (holder and not can_swap):
+                    raise _LeagueWriteRejected()
+                new_clubs = {slot_id: club, **({holder: old_clubs[slot_id]} if holder else {})}
+                # EMPTIED FIRST: A CLUB CAN'T BE ON TWO SLOTS, EVEN HALFWAY THROUGH A SWAP
+                cur.execute("UPDATE internal.league_slot SET mlb_club = NULL WHERE slot_id = ANY(%s::uuid[])", (list(new_clubs),))
+                for changed_slot_id, new_club in new_clubs.items():
+                    cur.execute("UPDATE internal.league_slot SET mlb_club = %s WHERE slot_id = %s::uuid", (new_club, changed_slot_id))
+        except _LeagueWriteRejected:
+            return False
+        return True
+
+    def update_league_slot(self, league_id: str, slot_id: str, division: str | None = None, card_teams: list[str] | None = None) -> bool:
+        """Set a slot's division and/or the clubs its cards may come from. False while a season is under way."""
         if not self.connection:
             return False
         with self.connection.cursor() as cur:
             cur.execute(
                 """
-                DELETE FROM internal.league_member m
-                 USING internal.league l
-                 WHERE m.member_id = %s::uuid AND m.league_id = %s::uuid
-                   AND l.league_id = m.league_id AND l.status = 'open'
+                UPDATE internal.league_slot
+                   SET division = COALESCE(%s, division), card_teams = COALESCE(%s::text[], card_teams)
+                 WHERE slot_id = %s::uuid AND league_id = %s::uuid
+                   AND NOT EXISTS (SELECT 1 FROM internal.league_season s WHERE s.league_id = %s::uuid AND s.status <> 'complete')
                 """,
-                (member_id, league_id),
+                (division, card_teams, slot_id, league_id, league_id),
             )
             return cur.rowcount > 0
 
-    def set_league_member_cpu_controlled(self, league_id: str, member_id: str, is_cpu_controlled: bool) -> bool:
+    def place_league_slots(self, placements: dict[str, dict]) -> None:
+        """Save the `{mlb_club, division}` each slot starts its season with."""
+        if not self.connection or not placements:
+            return
+        with self.connection.cursor() as cur:
+            execute_values(cur, """
+                UPDATE internal.league_slot ls
+                   SET mlb_club = COALESCE(v.mlb_club, ls.mlb_club), division = COALESCE(v.division, ls.division)
+                  FROM (VALUES %s) AS v(slot_id, mlb_club, division)
+                 WHERE ls.slot_id = v.slot_id
+            """, [(slot_id, placed['mlb_club'], placed['division']) for slot_id, placed in placements.items()],
+                template="(%s::uuid, %s::text, %s::text)")
+
+    def mark_league_recap_seen(self, slot_ids: list[str], season_number: int, day: int) -> None:
+        """The slots' manager has watched their teams' games through `day` of a season. Never moves backwards."""
+        if not self.connection or not slot_ids:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE internal.league_slot SET recap_season = %s, recap_day = %s
+                 WHERE slot_id = ANY(%s::uuid[]) AND (recap_season, recap_day) < (%s, %s)
+                """,
+                (season_number, day, slot_ids, season_number, day),
+            )
+
+    def set_league_slot_cpu_controlled(self, league_id: str, slot_id: str, is_cpu_controlled: bool) -> bool:
         """Hand a manager's drafting to the CPU, or give it back. Returns True if that changed anything
         (False too for a CPU team, which has no manager to give it back to)."""
         if not self.connection:
@@ -14554,28 +15008,28 @@ class PostgresDB:
         with self.connection.cursor() as cur:
             cur.execute(
                 """
-                UPDATE internal.league_member SET is_cpu_controlled = %s
-                 WHERE member_id = %s::uuid AND league_id = %s::uuid AND user_id IS NOT NULL AND is_cpu_controlled <> %s
+                UPDATE internal.league_slot SET is_cpu_controlled = %s
+                 WHERE slot_id = %s::uuid AND league_id = %s::uuid AND user_id IS NOT NULL AND is_cpu_controlled <> %s
                 """,
-                (is_cpu_controlled, member_id, league_id, is_cpu_controlled),
+                (is_cpu_controlled, slot_id, league_id, is_cpu_controlled),
             )
             return cur.rowcount > 0
 
     # `state` (the sim carry-over) is deliberately left out - only the season runner reads it, via
     # `get_league_season_state`.
-    _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, status, config, seed, champion_team_id, awards, summary,
-        created_at, completed_at, job_status, job_progress, job_total, job_error, job_started_at"""
+    _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, status, config, rules, seed, champion_team_id, awards, summary,
+        created_at, completed_at, last_day, job_status, job_progress, job_total, job_error, job_started_at"""
     _LEAGUE_SEASON_UUID_FIELDS = ('season_id', 'league_id', 'champion_team_id')
 
     def start_league_season(self, league_id: str, season_number: int, status: str, draft_slots: dict[str, int],
-                            teams: dict[str, dict], seed: int, cards: dict[str, dict] | None = None) -> str | None:
-        """Create season `season_number` and one `user_teams` row per member (source 'league'),
-        and set each member's draft slot. `teams` maps member_id -> user_teams column values
+                            teams: dict[str, dict], seed: int, rules: dict) -> str | None:
+        """Create season `season_number` and one `user_teams` row per league slot (source 'league'),
+        and set each one's draft slot. `teams` maps slot_id -> user_teams column values
         (name, abbreviation, colors, showdown_set, roster rules); `status` is 'drafting' for a
         draft, 'setup' when the teams come with a `roster` (slots of card_id, card_source and
-        roster_position) and maybe `lineups_from_team_id`, a team whose saved lineups to copy; `cards`
-        (card_id -> full card) then freezes the cards on them. Returns the season id, or None if that
-        season already exists."""
+        roster_position) and maybe `lineups_from_team_id`, a team whose saved lineups to copy. `rules`
+        (`LeagueRules.as_row`) are the season's own copy. Returns the season id, or None if that season
+        already exists or the league's rules are no longer `rules`."""
         if not self.connection:
             raise RuntimeError("No database connection")
         team_columns = ('user_id', 'name', 'abbreviation', 'primary_color', 'secondary_color', 'showdown_set',
@@ -14585,19 +15039,29 @@ class PostgresDB:
             with self._transaction() as cur:
                 cur.execute(
                     """
-                    INSERT INTO internal.league_season (league_id, season_number, status, seed)
-                    VALUES (%s::uuid, %s, %s, %s)
+                    SELECT 1 FROM internal.league
+                     WHERE league_id = %s::uuid AND settings = %s::jsonb AND showdown_set = %s AND edition_ids = %s::uuid[]
+                       FOR UPDATE
+                    """,
+                    (league_id, extras.Json(rules['settings']), rules['showdown_set'], rules['edition_ids']),
+                )
+                if cur.fetchone() is None:
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    """
+                    INSERT INTO internal.league_season (league_id, season_number, status, seed, rules)
+                    VALUES (%s::uuid, %s, %s, %s, %s)
                     RETURNING season_id
                     """,
-                    (league_id, season_number, status, seed),
+                    (league_id, season_number, status, seed, extras.Json(rules)),
                 )
                 season_id = str(cur.fetchone()['season_id'])
-                for member_id, draft_slot in draft_slots.items():
+                for slot_id, draft_slot in draft_slots.items():
                     cur.execute(
-                        "UPDATE internal.league_member SET draft_slot = %s WHERE member_id = %s::uuid AND league_id = %s::uuid",
-                        (draft_slot, member_id, league_id),
+                        "UPDATE internal.league_slot SET draft_slot = %s WHERE slot_id = %s::uuid AND league_id = %s::uuid",
+                        (draft_slot, slot_id, league_id),
                     )
-                for member_id, team in teams.items():
+                for slot_id, team in teams.items():
                     # ONLY THE VALUES GIVEN - AN EXPLICIT NULL WOULD OVERRIDE A COLUMN'S DEFAULT
                     columns = [column for column in team_columns if team.get(column) is not None]
                     cur.execute(
@@ -14610,8 +15074,8 @@ class PostgresDB:
                     )
                     team_id = cur.fetchone()['team_id']
                     cur.execute(
-                        "INSERT INTO internal.league_team (season_id, member_id, team_id) VALUES (%s::uuid, %s::uuid, %s)",
-                        (season_id, member_id, team_id),
+                        "INSERT INTO internal.league_team (season_id, slot_id, team_id) VALUES (%s::uuid, %s::uuid, %s)",
+                        (season_id, slot_id, team_id),
                     )
                     if team.get('roster'):
                         extras.execute_values(
@@ -14626,18 +15090,24 @@ class PostgresDB:
                         )
                     if team.get('lineups_from_team_id'):
                         self._copy_team_lineups(cur, team['lineups_from_team_id'], team_id)
-                if cards:
-                    extras.execute_values(
-                        cur, "INSERT INTO internal.league_card (season_id, card_id, card_data) VALUES %s",
-                        [(season_id, card_id, extras.Json(card)) for card_id, card in cards.items()],
-                    )
                 cur.execute(
-                    "UPDATE internal.league SET status = 'active', updated_at = NOW() WHERE league_id = %s::uuid",
+                    "UPDATE internal.league SET status = 'active', rule_changes = '[]', updated_at = NOW() WHERE league_id = %s::uuid",
                     (league_id,),
                 )
-        except psycopg2.errors.UniqueViolation:
+        except (psycopg2.errors.UniqueViolation, _LeagueWriteRejected):
             return None
         return season_id
+
+    @staticmethod
+    def _copy_team_roster(cur, from_team_id: str, to_team_id: str) -> None:
+        cur.execute(
+            """
+            INSERT INTO internal.user_team_roster (team_id, card_id, card_source, roster_position, sort_order, draft_order, pick_source, updated_at)
+            SELECT %s, card_id, card_source, roster_position, sort_order, draft_order, pick_source, NOW()
+              FROM internal.user_team_roster WHERE team_id = %s
+            """,
+            (to_team_id, from_team_id),
+        )
 
     @staticmethod
     def _copy_team_lineups(cur, from_team_id: str, to_team_id: str) -> None:
@@ -14651,36 +15121,69 @@ class PostgresDB:
         )
 
     def get_league_entries(self, league_id: str) -> list[dict]:
-        """The team each member has entered for the next season (leagues without a draft), as it is now."""
+        """The team each slot has entered for the next season (leagues without a draft), as it is now, oldest entry
+        first. `problems` is why it doesn't fit the league, as of the last check. `copied_from_id` is the team a CPU
+        team's copy was made from."""
         if not self.connection:
             return []
         rows = self.execute_query(
             """
-            SELECT e.member_id, e.team_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
+            SELECT e.slot_id, e.team_id, e.problems,
+                   (CASE WHEN t.creation_source = 'league_cpu' THEN t.forked_from_id END)::text AS copied_from_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_entry e
-              JOIN internal.league_member m ON m.member_id = e.member_id
+              JOIN internal.league_slot m ON m.slot_id = e.slot_id
               JOIN internal.user_teams t ON t.team_id = e.team_id
+             WHERE m.league_id = %s::uuid
+             ORDER BY e.entered_at, e.slot_id
+            """,
+            (league_id,),
+        )
+        return [self._stringify_uuid_fields(dict(row), ('slot_id', 'team_id')) for row in rows]
+
+    def get_league_entry_cards(self, league_id: str) -> list[dict]:
+        """Every card on the teams entered for a league's next season, with the slot it's entered for."""
+        if not self.connection:
+            return []
+        rows = self.execute_query(
+            """
+            SELECT e.slot_id, r.card_id, r.card_source
+              FROM internal.league_entry e
+              JOIN internal.league_slot m ON m.slot_id = e.slot_id
+              JOIN internal.user_team_roster r ON r.team_id = e.team_id
              WHERE m.league_id = %s::uuid
             """,
             (league_id,),
         )
-        return [self._stringify_uuid_fields(dict(row), ('member_id', 'team_id')) for row in rows]
+        return [self._stringify_uuid_fields(dict(row), ('slot_id',)) for row in rows]
 
-    def set_league_entry(self, member_id: str, team_id: str | None) -> None:
-        """Enter a member's team for the next season, or take it out (None)."""
+    # clock_timestamp(), not NOW(): teams entered together keep the order they were given
+    _SET_LEAGUE_ENTRY = """
+        INSERT INTO internal.league_entry (slot_id, team_id, entered_at) VALUES (%s::uuid, %s::uuid, clock_timestamp())
+        ON CONFLICT (slot_id) DO UPDATE SET team_id = EXCLUDED.team_id, entered_at = EXCLUDED.entered_at, problems = '{}'
+    """
+
+    def set_league_entry(self, slot_id: str, team_id: str | None) -> None:
+        """Enter a slot's team for the next season, or take it out (None)."""
+        if not self.connection:
+            return
+        with self._transaction() as cur:
+            old_team_id = self._league_entry_team(cur, slot_id)
+            if team_id is None:
+                cur.execute("DELETE FROM internal.league_entry WHERE slot_id = %s::uuid", (slot_id,))
+            else:
+                cur.execute(self._SET_LEAGUE_ENTRY, (slot_id, team_id))
+            self._drop_cpu_copy(cur, old_team_id)
+
+    def set_league_entry_problems(self, problems: dict[str, list[str]]) -> None:
+        """Save what keeps each slot's entered team from fitting its league (slot id -> problems, empty if it fits)."""
         if not self.connection:
             return
         with self.connection.cursor() as cur:
-            if team_id is None:
-                cur.execute("DELETE FROM internal.league_entry WHERE member_id = %s::uuid", (member_id,))
-                return
-            cur.execute(
-                """
-                INSERT INTO internal.league_entry (member_id, team_id) VALUES (%s::uuid, %s::uuid)
-                ON CONFLICT (member_id) DO UPDATE SET team_id = EXCLUDED.team_id, entered_at = NOW()
-                """,
-                (member_id, team_id),
-            )
+            for slot_id, found in problems.items():
+                cur.execute(
+                    "UPDATE internal.league_entry SET problems = %s::text[] WHERE slot_id = %s::uuid AND problems <> %s::text[]",
+                    (found, slot_id, found),
+                )
 
     def get_league_season(self, league_id: str, season_number: int | None = None) -> dict | None:
         """A league's season by number, or its latest when `season_number` is None."""
@@ -14702,6 +15205,14 @@ class PostgresDB:
             return {}
         rows = self.execute_query("SELECT state FROM internal.league_season WHERE season_id = %s::uuid", (season_id,))
         return (rows[0]['state'] or {}) if rows else {}
+
+    def get_league_season_calendar(self, season_id: str) -> dict:
+        """Just the part of `get_league_season_state` that turns a day number into a date."""
+        if not self.connection:
+            return {}
+        rows = self.execute_query(
+            "SELECT state->>'year' AS year, state->>'start_date' AS start_date FROM internal.league_season WHERE season_id = %s::uuid", (season_id,))
+        return dict(rows[0]) if rows else {}
 
     def update_league_season_config(self, season_id: str, config: dict) -> bool:
         """Replace a season's config before its regular season starts (while drafting or in setup)."""
@@ -14777,11 +15288,12 @@ class PostgresDB:
             )
 
     def save_league_chunk(self, season_id: str, played: list[dict], status: str, state: dict, summary: dict,
+                          team_totals: list[dict], player_totals: list[dict],
                           champion_team_id: str | None = None, awards: dict | None = None) -> None:
         """Write everything one sim chunk produced, atomically: each played game (a scheduled
         regular-season row is filled in, a postseason row inserted), the new sim state and
-        summary, the season status, and - once it's complete - the champion and awards. Ends the
-        running job."""
+        summary, its team and player rows, the season status, and - once it's complete - the champion and
+        awards. Ends the running job."""
         if not self.connection:
             raise RuntimeError("No database connection")
         with self._transaction() as cur:
@@ -14801,16 +15313,202 @@ class PostgresDB:
             cur.execute(
                 """
                 UPDATE internal.league_season
-                   SET status = %s, state = %s, summary = %s,
+                   SET status = %s, state = %s, summary = %s, last_day = %s,
                        champion_team_id = COALESCE(%s::uuid, champion_team_id),
                        awards = COALESCE(%s, awards),
                        completed_at = CASE WHEN %s = 'complete' THEN NOW() ELSE completed_at END,
                        job_status = 'idle', job_progress = job_total, job_error = NULL
                  WHERE season_id = %s::uuid
                 """,
-                (status, extras.Json(state), extras.Json(summary), champion_team_id,
+                (status, extras.Json(state), extras.Json(summary), state['last_day'], champion_team_id,
                  extras.Json(awards) if awards is not None else None, status, season_id),
             )
+            self._write_league_season_totals(cur, season_id, team_totals, player_totals)
+
+    _LEAGUE_TEAM_SEASON_COLUMNS = (
+        'slot_id', 'team_key', 'wins', 'losses', 'runs_scored', 'runs_allowed', 'league', 'division', 'is_division_winner', 'playoff_seed',
+        'finish', 'postseason_wins', 'postseason_losses', 'longest_win_streak', 'longest_losing_streak', 'fielding',
+    )
+    _LEAGUE_PLAYER_SEASON_COLUMNS = (
+        'slot_id', 'card_id', 'stage', 'player_type', 'player_id', 'name', 'card_year', 'card_team', 'card_source', 'points', 'command',
+        'position', 'roster_position', 'totals', 'positions_played', 'fielding', 'expected',
+    )
+
+    @classmethod
+    def _write_league_season_totals(cls, cur, season_id: str, teams: list[dict], players: list[dict]) -> None:
+        """Swap in a season's `LeagueSeasonTotals` rows."""
+        for table, columns, rows in (('league_team_season', cls._LEAGUE_TEAM_SEASON_COLUMNS, teams), ('league_player_season', cls._LEAGUE_PLAYER_SEASON_COLUMNS, players)):
+            cur.execute(f"DELETE FROM internal.{table} WHERE season_id = %s::uuid", (season_id,))
+            if rows:
+                execute_values(
+                    cur, f"INSERT INTO internal.{table} (season_id, {', '.join(columns)}) VALUES %s",
+                    [(season_id, *(extras.Json(row[column]) if isinstance(row[column], dict) else row[column] for column in columns)) for row in rows],
+                    template=f"(%s::uuid, %s::uuid, {', '.join(['%s'] * (len(columns) - 1))})",
+                )
+
+    def save_league_season_totals(self, season_id: str, last_day: int, teams: list[dict], players: list[dict]) -> None:
+        """Save rebuilt rows, unless the season has been played past `last_day` since. Its own save wrote newer ones."""
+        with self._transaction() as cur:
+            # LOCKED SO TWO REBUILDS TAKE TURNS: BOTH DELETING FIRST WOULD MAKE THE SECOND'S INSERT A DUPLICATE
+            cur.execute("SELECT 1 FROM internal.league_season WHERE season_id = %s::uuid AND last_day = %s FOR UPDATE", (season_id, last_day))
+            if cur.fetchone():
+                self._write_league_season_totals(cur, season_id, teams, players)
+
+    def get_league_seasons_without_totals(self, league_id: str) -> list[int]:
+        """The numbers of seasons played before their team and player rows, or the players' fielding, were kept."""
+        if not self.connection:
+            return []
+        return [row['season_number'] for row in self.execute_query(
+            """
+            SELECT s.season_number FROM internal.league_season s
+             WHERE s.league_id = %s::uuid AND s.last_day > 0 AND s.job_status <> 'running'
+               AND (NOT EXISTS (SELECT 1 FROM internal.league_team_season t WHERE t.season_id = s.season_id)
+                    OR EXISTS (SELECT 1 FROM internal.league_player_season p WHERE p.season_id = s.season_id AND p.fielding IS NULL))
+             ORDER BY s.season_number
+            """,
+            (league_id,),
+        )]
+
+    def get_league_team_seasons(self, league_id: str, season_id: str | None = None) -> list[dict]:
+        """Every team's record in every season (or just one), oldest first, with its name then and who managed it."""
+        if not self.connection:
+            return []
+        columns = ', '.join(f'ts.{column}' for column in self._LEAGUE_TEAM_SEASON_COLUMNS)
+        rows = self.execute_query(
+            f"""
+            SELECT s.season_id, s.season_number, s.status, {columns}, manager.user_id, manager.display_name,
+                   t.team_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
+              FROM internal.league_season s
+              JOIN internal.league_team_season ts ON ts.season_id = s.season_id
+              JOIN internal.league_slot ls ON ls.slot_id = ts.slot_id
+              JOIN internal.league_team lt ON lt.season_id = s.season_id AND lt.slot_id = ts.slot_id
+              JOIN internal.user_teams t ON t.team_id = lt.team_id
+              LEFT JOIN {self._LEAGUE_SLOT_SEASON_MANAGER} manager ON TRUE
+             WHERE s.league_id = %s::uuid AND (%s::uuid IS NULL OR s.season_id = %s::uuid)
+             ORDER BY s.season_number, ts.wins DESC
+            """,
+            (league_id, season_id, season_id),
+        )
+        return [self._stringify_uuid_fields(dict(row), ('season_id', 'slot_id', 'team_id')) for row in rows]
+
+    def get_league_player_seasons(self, league_id: str, season_id: str | None = None, card_id: str | None = None,
+                                  stage: str | None = None, include_expected: bool = False) -> list[dict]:
+        """Every player's season rows, oldest season first, narrowed to a season, a card or a stage."""
+        if not self.connection:
+            return []
+        columns = ', '.join(f'ps.{column}' for column in self._LEAGUE_PLAYER_SEASON_COLUMNS if include_expected or column != 'expected')
+        rows = self.execute_query(
+            f"""
+            SELECT s.season_id, s.season_number, {columns}
+              FROM internal.league_season s
+              JOIN internal.league_player_season ps ON ps.season_id = s.season_id
+             WHERE s.league_id = %s::uuid
+               AND (%s::uuid IS NULL OR s.season_id = %s::uuid)
+               AND (%s::text IS NULL OR ps.card_id = %s::text)
+               AND (%s::text IS NULL OR ps.stage = %s::text)
+             ORDER BY s.season_number, ps.points DESC
+            """,
+            (league_id, season_id, season_id, card_id, card_id, stage, stage),
+        )
+        return [self._stringify_uuid_fields(dict(row), ('season_id', 'slot_id')) for row in rows]
+
+    def get_league_season_stat_sums(self, league_id: str) -> list[dict]:
+        """`{season_id, player_type, totals}`: every regular season's league-wide counting stats."""
+        if not self.connection:
+            return []
+        return [self._stringify_uuid_fields(dict(row), ('season_id',)) for row in self.execute_query(
+            """
+            SELECT season_id, player_type, jsonb_object_agg(stat, total) AS totals
+              FROM (SELECT ps.season_id, ps.player_type, item.key AS stat, SUM(item.value::float) AS total
+                      FROM internal.league_player_season ps
+                      JOIN internal.league_season s ON s.season_id = ps.season_id
+                     CROSS JOIN LATERAL jsonb_each_text(ps.totals) item
+                     WHERE s.league_id = %s::uuid AND ps.stage = 'REG'
+                     GROUP BY 1, 2, 3) sums
+             GROUP BY 1, 2
+            """,
+            (league_id,),
+        )]
+
+    def get_league_player_games(self, season_id: str, team_key: str, card_id: str) -> list[dict]:
+        """A card's box score line in each game it played for a team, in order."""
+        if not self.connection:
+            return []
+        return [dict(row) for row in self.execute_query(
+            f"""
+            SELECT {self._LEAGUE_GAME_LIST_COLUMNS}, line.value AS line
+              FROM internal.league_game g
+             CROSS JOIN LATERAL (SELECT g.result->(CASE WHEN g.home_key = %s THEN 'home_box_score' ELSE 'away_box_score' END) AS box) side
+             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(side.box->'batting', '[]') || COALESCE(side.box->'pitching', '[]')) line
+             WHERE g.season_id = %s::uuid AND g.status = 'final' AND (g.home_key = %s OR g.away_key = %s)
+               AND line.value->>'id' = %s
+             ORDER BY g.game_index
+            """,
+            (team_key, season_id, team_key, team_key, card_id),
+        )]
+
+    def get_league_team_box_scores(self, season_id: str, team_key: str) -> list[dict]:
+        """A team's own side of each regular season game it has played, in order: `batting` and `pitching` lines, and
+        both teams' runs by inning."""
+        if not self.connection:
+            return []
+        return [dict(row) for row in self.execute_query(
+            """
+            SELECT g.game_index, g.day, g.home_key = %s AS is_home, g.result->'linescore'->'innings' AS innings,
+                   side.box->'batting' AS batting, side.box->'pitching' AS pitching
+              FROM internal.league_game g
+             CROSS JOIN LATERAL (SELECT g.result->(CASE WHEN g.home_key = %s THEN 'home_box_score' ELSE 'away_box_score' END) AS box) side
+             WHERE g.season_id = %s::uuid AND g.status = 'final' AND g.round = 'REG' AND (g.home_key = %s OR g.away_key = %s)
+               AND jsonb_typeof(side.box) = 'object'
+             ORDER BY g.game_index
+            """,
+            (team_key, team_key, season_id, team_key, team_key),
+        )]
+
+    def get_league_team_cards(self, season_id: str, slot_id: str) -> list[dict]:
+        """Every card on a team's roster this season with where it's rostered, whether or not it has played. Fields
+        are named as in `league_player_season`, plus the card's `ip`."""
+        if not self.connection:
+            return []
+        return [dict(row) for row in self.execute_query(
+            """
+            SELECT r.card_id, r.card_source, UPPER(r.roster_position) AS roster_position, kept.card_data->>'player_type' AS player_type,
+                   COALESCE(kept.card_data->>'bref_id', r.card_id) AS player_id, kept.card_data->>'name' AS name,
+                   kept.card_data->>'year' AS card_year, kept.card_data->>'team' AS card_team,
+                   COALESCE((kept.card_data->>'points')::float, 0)::int AS points,
+                   COALESCE((kept.card_data->'chart'->>'command')::float, 0) AS command,
+                   COALESCE((kept.card_data->>'ip')::float, 0)::int AS ip
+              FROM internal.league_team lt
+              JOIN internal.user_team_roster r ON r.team_id = lt.team_id
+             CROSS JOIN LATERAL (
+                    SELECT card_data FROM internal.league_draft_pick WHERE season_id = lt.season_id AND release_card_id::text = r.card_id
+                     UNION ALL
+                    SELECT card_data FROM internal.league_card WHERE season_id = lt.season_id AND card_id = r.card_id
+                     LIMIT 1
+                   ) kept
+             WHERE lt.season_id = %s::uuid AND lt.slot_id = %s::uuid
+            """,
+            (season_id, slot_id),
+        )]
+
+    def get_league_extreme_games(self, league_id: str) -> dict[str, dict]:
+        """The league's most lopsided game (`margin`) and the one with the most runs by a team (`runs`)."""
+        if not self.connection:
+            return {}
+        games = {}
+        for record, amount in (('margin', 'ABS(home_score - away_score)'), ('runs', 'GREATEST(home_score, away_score)')):
+            rows = self.execute_query(
+                f"""
+                SELECT s.season_number, {self._LEAGUE_GAME_LIST_COLUMNS.replace('status', 'g.status')}
+                  FROM internal.league_game g JOIN internal.league_season s ON s.season_id = g.season_id
+                 WHERE s.league_id = %s::uuid AND g.status = 'final'
+                 ORDER BY {amount} DESC, s.season_number, g.game_index LIMIT 1
+                """,
+                (league_id,),
+            )
+            if rows:
+                games[record] = dict(rows[0])
+        return games
 
     _LEAGUE_GAME_LIST_COLUMNS = "game_index, day, round, series_id, home_key, away_key, home_score, away_score, status"
 
@@ -14857,20 +15555,67 @@ class PostgresDB:
             )
         return {row['release_card_id']: row['card_data'] for row in rows}
 
+    def get_league_card(self, league_id: str, card_id: str) -> dict | None:
+        """The full card behind a roster card id, as frozen the last season the league had it."""
+        if not self.connection:
+            return None
+        rows = self.execute_query(
+            """
+            SELECT kept.card_data
+              FROM internal.league_season s
+             CROSS JOIN LATERAL (
+                    SELECT card_data FROM internal.league_draft_pick WHERE season_id = s.season_id AND release_card_id::text = %s
+                     UNION ALL
+                    SELECT card_data FROM internal.league_card WHERE season_id = s.season_id AND card_id = %s
+                   ) kept
+             WHERE s.league_id = %s::uuid
+             ORDER BY s.season_number DESC LIMIT 1
+            """,
+            (card_id, card_id, league_id),
+        )
+        return rows[0]['card_data'] if rows else None
+
+    def get_league_unfrozen_cards(self, season_id: str) -> list[dict]:
+        """`{card_id, card_source}` for each rostered card of a brought-team season not in `league_card` yet."""
+        if not self.connection:
+            return []
+        return [dict(row) for row in self.execute_query(
+            """
+            SELECT DISTINCT r.card_id, r.card_source
+              FROM internal.league_team lt
+              JOIN internal.user_team_roster r ON r.team_id = lt.team_id
+             WHERE lt.season_id = %s::uuid
+               AND NOT EXISTS (SELECT 1 FROM internal.league_card c WHERE c.season_id = lt.season_id AND c.card_id = r.card_id)
+             ORDER BY r.card_id
+            """,
+            (season_id,),
+        )]
+
+    def freeze_league_cards(self, season_id: str, cards: dict[str, dict]) -> None:
+        """Keep full cards (card_id -> card) for a season. One already kept stays as it is."""
+        if not self.connection or not cards:
+            return
+        with self.connection.cursor() as cur:
+            execute_values(
+                cur, "INSERT INTO internal.league_card (season_id, card_id, card_data) VALUES %s ON CONFLICT DO NOTHING",
+                [(season_id, card_id, extras.Json(card)) for card_id, card in cards.items()], template="(%s::uuid, %s, %s)",
+            )
+
     def get_league_history(self, league_id: str) -> list[dict]:
-        """Every season of a league, newest first, with its champion's identity."""
+        """Every season of a league, newest first, with its champion's identity and who managed it then."""
         if not self.connection:
             return []
         rows = self.execute_query(
-            """
-            SELECT s.season_id, s.season_number, s.status, s.awards, s.completed_at, s.champion_team_id,
+            f"""
+            SELECT s.season_id, s.season_number, s.status, s.awards, s.rules, s.completed_at, s.champion_team_id,
                    t.name AS champion_name, t.abbreviation AS champion_abbreviation,
                    t.primary_color AS champion_primary_color, t.secondary_color AS champion_secondary_color,
-                   CASE WHEN m.member_id IS NOT NULL AND m.user_id IS NULL THEN 'CPU' ELSE m.display_name END AS champion_member_name
+                   CASE WHEN ls.slot_id IS NOT NULL AND manager.user_id IS NULL THEN 'CPU' ELSE manager.display_name END AS champion_manager_name
               FROM internal.league_season s
               LEFT JOIN internal.user_teams t ON t.team_id = s.champion_team_id
               LEFT JOIN internal.league_team lt ON lt.team_id = s.champion_team_id
-              LEFT JOIN internal.league_member m ON m.member_id = lt.member_id
+              LEFT JOIN internal.league_slot ls ON ls.slot_id = lt.slot_id
+              LEFT JOIN {self._LEAGUE_SLOT_SEASON_MANAGER} manager ON TRUE
              WHERE s.league_id = %s::uuid
              ORDER BY s.season_number DESC
             """,
@@ -14880,8 +15625,8 @@ class PostgresDB:
 
     def copy_league_season(self, league_id: str, from_season_id: str, season_number: int, seed: int, is_drafted: bool = True) -> str | None:
         """Run it back: create season `season_number` in `setup` with every team copied from
-        `from_season_id` - a fresh `user_teams` row per member carrying the same identity, roster
-        slots and saved lineups - plus that season's picks (or its frozen cards, if `is_drafted` is
+        `from_season_id` - a fresh `user_teams` row per slot carrying the same identity, roster
+        slots and saved lineups - plus that season's rules and picks (or its frozen cards, if `is_drafted` is
         False), so each card keeps the version it was frozen at. Returns the new season id, or None if that season already exists."""
         if not self.connection:
             raise RuntimeError("No database connection")
@@ -14889,15 +15634,19 @@ class PostgresDB:
             with self._transaction() as cur:
                 cur.execute(
                     """
-                    INSERT INTO internal.league_season (league_id, season_number, status, seed, config)
-                    SELECT league_id, %s, 'setup', %s, config FROM internal.league_season WHERE season_id = %s::uuid
+                    INSERT INTO internal.league_season (league_id, season_number, status, seed, config, rules)
+                    SELECT league_id, %s, 'setup', %s, config, rules FROM internal.league_season WHERE season_id = %s::uuid
                     RETURNING season_id
                     """,
                     (season_number, seed, from_season_id),
                 )
                 season_id = str(cur.fetchone()['season_id'])
                 cur.execute(
-                    "SELECT member_id, team_id FROM internal.league_team WHERE season_id = %s::uuid",
+                    """
+                    SELECT lt.slot_id, lt.team_id, ls.user_id
+                      FROM internal.league_team lt JOIN internal.league_slot ls ON ls.slot_id = lt.slot_id
+                     WHERE lt.season_id = %s::uuid
+                    """,
                     (from_season_id,),
                 )
                 for old in cur.fetchall():
@@ -14906,32 +15655,25 @@ class PostgresDB:
                         INSERT INTO internal.user_teams
                             (user_id, name, abbreviation, primary_color, secondary_color, showdown_set, logo_url,
                              pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, bullpen_order_custom, source, is_public)
-                        SELECT user_id, name, abbreviation, primary_color, secondary_color, showdown_set, logo_url,
+                        SELECT %s, name, abbreviation, primary_color, secondary_color, showdown_set, logo_url,
                                pts_limit, roster_size, min_bench, min_bullpen, num_starters, bench_pts_multiplier, bullpen_order_custom, 'league', FALSE
                           FROM internal.user_teams WHERE team_id = %s
                         RETURNING team_id
                         """,
-                        (old['team_id'],),
+                        (old['user_id'], old['team_id']),  # WHOEVER MANAGES THE SLOT NOW
                     )
                     new_team_id = cur.fetchone()['team_id']
-                    cur.execute(
-                        """
-                        INSERT INTO internal.user_team_roster (team_id, card_id, card_source, roster_position, sort_order, draft_order, pick_source, updated_at)
-                        SELECT %s, card_id, card_source, roster_position, sort_order, draft_order, pick_source, NOW()
-                          FROM internal.user_team_roster WHERE team_id = %s
-                        """,
-                        (new_team_id, old['team_id']),
-                    )
+                    self._copy_team_roster(cur, old['team_id'], new_team_id)
                     self._copy_team_lineups(cur, old['team_id'], new_team_id)
                     cur.execute(
-                        "INSERT INTO internal.league_team (season_id, member_id, team_id) VALUES (%s::uuid, %s, %s)",
-                        (season_id, old['member_id'], new_team_id),
+                        "INSERT INTO internal.league_team (season_id, slot_id, team_id) VALUES (%s::uuid, %s, %s)",
+                        (season_id, old['slot_id'], new_team_id),
                     )
                 cur.execute(
                     """
                     INSERT INTO internal.league_draft_pick
-                        (season_id, overall_pick, round, member_id, release_card_id, source_card_id, card_data, is_auto, picked_at)
-                    SELECT %s::uuid, overall_pick, round, member_id, release_card_id, source_card_id, card_data, is_auto, picked_at
+                        (season_id, overall_pick, round, slot_id, release_card_id, source_card_id, card_data, is_auto, picked_at)
+                    SELECT %s::uuid, overall_pick, round, slot_id, release_card_id, source_card_id, card_data, is_auto, picked_at
                       FROM internal.league_draft_pick WHERE season_id = %s::uuid
                     """,
                     (season_id, from_season_id),
@@ -14966,22 +15708,24 @@ class PostgresDB:
             return cur.rowcount > 0
 
     def get_league_teams(self, season_id: str) -> list[dict]:
-        """A season's teams with their member and team identity, in draft-slot order."""
+        """A season's teams with their identity and who managed them that season, in draft-slot order."""
         if not self.connection:
             return []
         rows = self.execute_query(
-            """
-            SELECT lt.season_id, lt.member_id, lt.team_id, m.user_id, m.display_name, m.draft_slot, m.is_cpu_controlled,
+            f"""
+            SELECT lt.season_id, lt.slot_id, lt.team_id, manager.user_id, manager.display_name, ls.draft_slot, ls.is_cpu_controlled,
                    t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_team lt
-              JOIN internal.league_member m ON m.member_id = lt.member_id
+              JOIN internal.league_season s ON s.season_id = lt.season_id
+              JOIN internal.league_slot ls ON ls.slot_id = lt.slot_id
               JOIN internal.user_teams t ON t.team_id = lt.team_id
+              LEFT JOIN {self._LEAGUE_SLOT_SEASON_MANAGER} manager ON TRUE
              WHERE lt.season_id = %s::uuid
-             ORDER BY m.draft_slot ASC NULLS LAST, m.joined_at ASC
+             ORDER BY ls.draft_slot ASC NULLS LAST, ls.joined_at ASC
             """,
             (season_id,),
         )
-        return [self._stringify_uuid_fields(dict(row), ('season_id', 'member_id', 'team_id')) for row in rows]
+        return [self._stringify_uuid_fields(dict(row), ('season_id', 'slot_id', 'team_id')) for row in rows]
 
     def get_league_draft_picks(self, season_id: str, include_card_data: bool = False) -> list[dict]:
         """A season's picks in order, each with the roster position its card holds now. Without
@@ -14995,18 +15739,18 @@ class PostgresDB:
                    p.card_data->'positions_and_defense' AS positions_and_defense, p.card_data->>'bref_id' AS bref_id"""
         rows = self.execute_query(
             f"""
-            SELECT p.overall_pick, p.round, p.member_id, p.release_card_id, p.source_card_id, p.is_auto, p.picked_at,
+            SELECT p.overall_pick, p.round, p.slot_id, p.release_card_id, p.source_card_id, p.is_auto, p.picked_at,
                    r.roster_position, {card_columns}
               FROM internal.league_draft_pick p
               -- WHERE THE CARD SITS ON ITS TEAM NOW (THE OWNER MAY HAVE MOVED IT SINCE THE PICK)
-              LEFT JOIN internal.league_team lt ON lt.season_id = p.season_id AND lt.member_id = p.member_id
+              LEFT JOIN internal.league_team lt ON lt.season_id = p.season_id AND lt.slot_id = p.slot_id
               LEFT JOIN internal.user_team_roster r ON r.team_id = lt.team_id AND r.card_id = p.release_card_id::text
              WHERE p.season_id = %s::uuid
              ORDER BY p.overall_pick ASC
             """,
             (season_id,),
         )
-        return [self._stringify_uuid_fields(dict(row), ('member_id', 'release_card_id')) for row in rows]
+        return [self._stringify_uuid_fields(dict(row), ('slot_id', 'release_card_id')) for row in rows]
 
     def get_league_edition_summaries(self, edition_ids: list[str], user_id: str) -> list[dict]:
         """Lightweight rows for the editions `user_id` may build a league from (published, or
@@ -15037,20 +15781,20 @@ class PostgresDB:
         return rows[0]['username'] if rows else None
 
     def get_league_team_context(self, team_id: str) -> dict | None:
-        """The league season a `user_teams` row belongs to (league_id, season status, member), or
+        """The league season a `user_teams` row belongs to (league_id, season status, slot), or
         None for an ordinary team."""
         if not self.connection:
             return None
         rows = self.execute_query(
             """
-            SELECT s.league_id, s.season_id, s.season_number, s.status AS season_status, s.job_status, lt.member_id
+            SELECT s.league_id, s.season_id, s.season_number, s.status AS season_status, s.job_status, lt.slot_id
               FROM internal.league_team lt
               JOIN internal.league_season s ON s.season_id = lt.season_id
              WHERE lt.team_id = %s::uuid
             """,
             (team_id,),
         )
-        return self._stringify_uuid_fields(dict(rows[0]), ('league_id', 'season_id', 'member_id')) if rows else None
+        return self._stringify_uuid_fields(dict(rows[0]), ('league_id', 'season_id', 'slot_id')) if rows else None
 
     def get_team_roster_cards(self, team_id: str) -> list[tuple[str, str]]:
         """`(card_source, card_id)` for every slot on a team's roster."""
@@ -15140,7 +15884,7 @@ class PostgresDB:
         filters, filter_values = self._league_pool_filters(pool)
         return [dict(row) for row in self.execute_query(
             sql.SQL("""
-                SELECT DISTINCT ON (c.pool_card_id) {columns}, c.year::text AS year, {is_two_way} AS is_two_way_card,
+                SELECT DISTINCT ON (c.pool_card_id) {columns}, c.year::text AS year, c.team, {is_two_way} AS is_two_way_card,
                        COALESCE(c.in_pool_source AND {filters}, FALSE) AS is_in_pool
                   FROM {source}
                  ORDER BY c.pool_card_id
@@ -15196,7 +15940,7 @@ class PostgresDB:
         return [dict(row) for row in rows]
 
     def get_league_roster_slots(self, season_id: str) -> list[dict]:
-        """Every league team's current roster slots this season (member_id, card_id, roster_position),
+        """Every league team's current roster slots this season (slot_id, card_id, roster_position),
         in draft order, with each drafted card's draft fields (points, player type, bref id). Read
         from user_team_roster rather than the picks so a slot the owner moved (e.g. SS to 2B) is
         counted where it is now."""
@@ -15204,7 +15948,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             """
-            SELECT lt.member_id, r.card_id, r.card_id AS release_card_id, r.roster_position, p.release_card_id IS NOT NULL AS is_drafted,
+            SELECT lt.slot_id, r.card_id, r.card_id AS release_card_id, r.roster_position, p.release_card_id IS NOT NULL AS is_drafted,
                    COALESCE((rc.card_snapshot->>'points')::float, (p.card_data->>'points')::float, 0) AS points,
                    UPPER(COALESCE(rc.card_snapshot->>'player_type', p.card_data->>'player_type')) AS player_type,
                    COALESCE(rc.card_snapshot->>'bref_id', p.card_data->>'bref_id') AS bref_id
@@ -15213,11 +15957,11 @@ class PostgresDB:
               LEFT JOIN internal.league_draft_pick p ON p.season_id = lt.season_id AND p.release_card_id::text = r.card_id
               LEFT JOIN internal.release_cards rc ON rc.id = CASE WHEN r.card_source = 'RELEASE' THEN p.release_card_id::text::uuid END
              WHERE lt.season_id = %s::uuid
-             ORDER BY lt.member_id, p.overall_pick NULLS LAST, r.draft_order NULLS LAST, r.id
+             ORDER BY lt.slot_id, p.overall_pick NULLS LAST, r.draft_order NULLS LAST, r.id
             """,
             (season_id,),
         )
-        return [self._stringify_uuid_fields(dict(row), ('member_id',)) for row in rows]
+        return [self._stringify_uuid_fields(dict(row), ('slot_id',)) for row in rows]
 
     # A pick's card id, source card id, frozen card and `is_auto`, by card source. Binds `is_auto`, then the card id.
     _LEAGUE_PICK_CARD_SELECT = {
@@ -15232,10 +15976,10 @@ class PostgresDB:
                          WHERE w.card_id = %s AND w.card_data IS NOT NULL LIMIT 1""",
     }
 
-    def record_league_draft_pick(self, season_id: str, overall_pick: int, round: int, member_id: str, team_id: str,
+    def record_league_draft_pick(self, season_id: str, overall_pick: int, round: int, slot_id: str, team_id: str,
                                  release_card_id: str, card_source: str, roster_position: str, is_auto: bool,
                                  expected_positions: list[str] | None = None) -> bool:
-        """Record one pick and add the card to the member's roster, atomically. The pick's
+        """Record one pick and add the card to the team's roster, atomically. The pick's
         `card_data` (and source card id) are copied from the card's `card_source` in the same statement,
         freezing the card as drafted.
 
@@ -15270,7 +16014,7 @@ class PostgresDB:
                     f"""
                     WITH pick AS (
                         INSERT INTO internal.league_draft_pick
-                            (season_id, overall_pick, round, member_id, release_card_id, source_card_id, card_data, is_auto)
+                            (season_id, overall_pick, round, slot_id, release_card_id, source_card_id, card_data, is_auto)
                         SELECT %s::uuid, %s, %s, %s::uuid, {self._LEAGUE_PICK_CARD_SELECT[card_source]}
                         RETURNING release_card_id
                     ), slot AS (
@@ -15283,7 +16027,7 @@ class PostgresDB:
                       FROM slot WHERE t.team_id = slot.team_id
                     RETURNING t.team_id
                     """,
-                    (season_id, overall_pick, round, member_id, is_auto, release_card_id,
+                    (season_id, overall_pick, round, slot_id, is_auto, release_card_id,
                      team_id, card_source, roster_position, overall_pick, overall_pick),
                 )
                 if cur.fetchone() is None:  # THE CARD (OR ITS CARD DATA) IS GONE

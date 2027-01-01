@@ -3,17 +3,13 @@ import { FaTrophy } from 'react-icons/fa6';
 import type { SeasonSimSummary, SeriesMVP, SimGameStarter, SimSeriesLine, SimTeamIdentity } from '../../../api/sim';
 import { TeamChip } from '../../shared/TeamChip';
 import { fromSimTeamIdentity, fallbackIdentity } from '../../../domain/adapters/fromSim';
-import { roundLabel } from './roundLabel';
+import { ROUND_ORDER, roundLabel } from './roundLabel';
 import CardIdentityCell from '../../cards/card_elements/CardIdentityCell';
 import { CardDetail } from '../../cards/CardDetail';
 import { Modal } from '../../shared/Modal';
 import { useCardDetailModal } from '../../../hooks/useCardDetailModal';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 import { EmptyState } from '../../shared/EmptyState';
-
-// Mirrors PostseasonRound in models.py (oldest to newest); WS is pulled out and rendered
-// separately since it's the one round with no league.
-const ROUND_ORDER = ['WC', 'DIV', 'CS', 'WS'];
 
 /** Groups a league's series by round, in play order — however many rounds that league's format actually used. */
 function groupByRound(seriesList: SimSeriesLine[]): [string, SimSeriesLine[]][] {

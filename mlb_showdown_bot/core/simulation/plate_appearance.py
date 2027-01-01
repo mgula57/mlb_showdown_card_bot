@@ -82,6 +82,9 @@ class Roll:
 
 class PlateAppearance:
 
+    # HOW OFTEN A PITCH OR SWING ROLL IS NUDGED (`random_plus_or_minus_to_roll`)
+    PITCH_NUDGE_CHANCE, SWING_NUDGE_CHANCE = 0.15, 0.35
+
     def __init__(self, hitter: SimPlayer, pitcher: SimPitcher, inning: Inning, rng: Random, was_last_result_single_plus: bool = False, manager: Optional[ManagerPreference] = None, year: Optional[int] = None, rules: GameRules = SEASON_RULES, pitcher_fatigue: int = 0, throw_gate: Optional[Callable[[RollKind], None]] = None,
                  choose_steals: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
                  choose_sends: Optional[Callable[[list['Roll']], Optional[list[str]]]] = None,
@@ -132,6 +135,10 @@ class PlateAppearance:
         self.double_play_roll = None
         self.steal_attempts = []
         self.advance_attempts = []
+        # THE RUNNER THE SIM'S OWN MANAGER COULD HAVE SENT, WHETHER OR NOT HE WENT (NO ROLL). NEVER MORE THAN ONE,
+        # AND LEFT None WHEN A PERSON MAKES THE CALL.
+        self.steal_chance: Optional[Roll] = None
+        self.send_chance: Optional[Roll] = None
         self.runners = inning.runners
         self.outs_start = inning.outs
         self.outs = 0
@@ -162,7 +169,7 @@ class PlateAppearance:
 
     def execute_pitch(self) -> None:
         if self.total_outs < 3:
-            random_adjustment = self.random_plus_or_minus_to_roll(occurance_probability=0.15)
+            random_adjustment = self.random_plus_or_minus_to_roll(occurance_probability=self.PITCH_NUDGE_CHANCE)
             dice_roll = self.__random_dice_roll(adjustment=random_adjustment)
             # A SAME-HANDED MATCHUP NUDGES total_pitch UP (MORE LIKELY PITCHER_ADVANTAGE); AN
             # OPPOSITE-HANDED ONE NUDGES IT DOWN (MORE LIKELY HITTER_ADVANTAGE).
@@ -174,7 +181,7 @@ class PlateAppearance:
         if self.total_outs < 3:
             hitter_has_advantage = self.pitch.result == Result.HITTER_ADVANTAGE
             player_with_advantage = self.hitter if hitter_has_advantage else self.pitcher
-            random_adjustment = self.random_plus_or_minus_to_roll(occurance_probability=0.35)
+            random_adjustment = self.random_plus_or_minus_to_roll(occurance_probability=self.SWING_NUDGE_CHANCE)
             # THE PLATOON EDGE ALWAYS PUSHES THE ROLL IN THE HITTER'S FAVOR (POSITIVE) OR THE
             # PITCHER'S (NEGATIVE), REGARDLESS OF WHOSE CHART THE ROLL IS BEING READ AGAINST - SO
             # IT'S FLIPPED WHEN THE PITCHER HAS THE ADVANTAGE, SINCE A HIGHER ROLL THERE TRENDS
@@ -247,6 +254,19 @@ class PlateAppearance:
         if self.hitter.hand == Hand.SWITCH:
             return 1
         return 1 if self.hitter.hand != self.pitcher.hand else -1
+
+    @staticmethod
+    def nudge_odds(occurance_probability: float) -> dict[int, float]:
+        """The chance of each nudge `random_plus_or_minus_to_roll` can give."""
+        odds = {nudge: 0.0 for nudge in range(-3, 4)}
+        reached = 0
+        for widest, share in ((3, 4), (2, 2), (1, 1)):
+            limit = int(occurance_probability * 100 / share)  # IT DRAWS WHOLE NUMBERS UP TO 100
+            for nudge in range(-widest, widest + 1):
+                odds[nudge] += (limit - reached) / 100 / (2 * widest + 1)
+            reached = limit
+        odds[0] += 1 - reached / 100
+        return odds
 
     def random_plus_or_minus_to_roll(self, occurance_probability:float = 0.25) -> int:
         """A small symmetric nudge to a dice roll so identical matchups don't replay identically.
@@ -329,39 +349,38 @@ class PlateAppearance:
             if runner:
                 is_base_open = self.runners.runner_for_base(runner.base + 1) is None
                 if is_base_open:
-                    # DECIDE WHETHER TO SEND THE RUNNER BASED ON:
-                    # 1. PROBABILITY OF BEING SAFE
-                    # 2. OUTS IN THE INNING
-                    # 3. BASE STEALING TO
-
-                    # START AT 1% CHANCE
-                    probability_of_steal_attempt = 1
-
-                    # ADD RUNNER'S PROBABILITY OF SUCCESS, SCALED BY THE MANAGER'S STEAL AGGRESSION
-                    # (`steal_attempt_factor` IS EXACTLY 1.0 FOR A NEUTRAL MANAGER).
                     option = self.steal_option(runner, catcher_arm)
-                    probability_of_safe = self.probability_of_advance(defense=option.defense, speed=option.target)
-                    probability_of_steal_attempt += (probability_of_safe * 85) * self.manager.steal_attempt_factor
-
-                    # REMOVE IF 2 OUTS AND RUNNER IS ON SECOND
-                    if self.outs_start == 2 and runner.base == 2:
-                        probability_of_steal_attempt -= 40
-
-                    probability_of_steal_attempt = max(min(probability_of_steal_attempt, 90),1) # ALWAYS LEAVE ROOM TO NOT ATTEMPT
-
-                    # THE ABOVE SCORE IS GATED AGAINST A rng.randint(35, 100) DRAW BELOW, WHICH IS
-                    # EQUIVALENT TO A CLOSED-FORM ATTEMPT PROBABILITY OF (score - 34) / 66 FOR ANY
-                    # SCORE >= 35 (AND EXACTLY 0 BELOW IT - THE GATE'S OWN FLOOR). `league_steal_factor`
-                    # SCALES THAT FINAL PROBABILITY DIRECTLY, NOT THE SCORE FEEDING INTO IT - SCALING
-                    # THE SCORE INSTEAD WOULD PUSH BORDERLINE RUNNERS BELOW THE GATE'S 35 FLOOR AND
-                    # WIPE OUT THEIR ATTEMPTS ENTIRELY RATHER THAN SMOOTHLY THROTTLING EVERYONE THE
-                    # WAY A REAL YEAR-OVER-YEAR LEAGUE RATE CHANGE WOULD.
-                    attempt_probability = max(0.0, min(1.0, ((probability_of_steal_attempt - 34) / 66) * self.league_steal_factor))
-                    if self.rng.random() < attempt_probability:
+                    self.steal_chance = option
+                    if self.rng.random() < self.steal_attempt_probability(option, catcher_arm):
                         self._run_on_one_throw(RollKind.STEAL, [option], self.steal_attempts)
 
         if self.steal_attempts:
             self.bases_snapshot_after_steal = self.runners.snapshot()
+
+    def steal_attempt_probability(self, option: Roll, catcher_arm: int) -> float:
+        """How often the sim's manager sends the runner in `option` against `catcher_arm`, from his odds of being
+        safe, the outs and the base he's going to."""
+        # START AT 1% CHANCE
+        probability_of_steal_attempt = 1
+
+        # ADD RUNNER'S PROBABILITY OF SUCCESS, SCALED BY THE MANAGER'S STEAL AGGRESSION
+        # (`steal_attempt_factor` IS EXACTLY 1.0 FOR A NEUTRAL MANAGER).
+        probability_of_safe = self.probability_of_advance(defense=catcher_arm, speed=option.target)
+        probability_of_steal_attempt += (probability_of_safe * 85) * self.manager.steal_attempt_factor
+
+        # REMOVE IF 2 OUTS AND RUNNER IS ON SECOND
+        if self.outs_start == 2 and option.base == 2:
+            probability_of_steal_attempt -= 40
+
+        probability_of_steal_attempt = max(min(probability_of_steal_attempt, 90),1) # ALWAYS LEAVE ROOM TO NOT ATTEMPT
+
+        # THE ABOVE SCORE ONCE GATED A randint(35, 100) DRAW, WHICH IS EQUIVALENT TO A CLOSED-FORM
+        # ATTEMPT PROBABILITY OF (score - 34) / 66 FOR ANY SCORE >= 35 (AND EXACTLY 0 BELOW IT - THE
+        # GATE'S OWN FLOOR). `league_steal_factor` SCALES THAT FINAL PROBABILITY DIRECTLY, NOT THE
+        # SCORE FEEDING INTO IT - SCALING THE SCORE INSTEAD WOULD PUSH BORDERLINE RUNNERS BELOW THE
+        # GATE'S 35 FLOOR AND WIPE OUT THEIR ATTEMPTS ENTIRELY RATHER THAN SMOOTHLY THROTTLING
+        # EVERYONE THE WAY A REAL YEAR-OVER-YEAR LEAGUE RATE CHANGE WOULD.
+        return max(0.0, min(1.0, ((probability_of_steal_attempt - 34) / 66) * self.league_steal_factor))
 
     def check_and_execute_single_plus_steal(self) -> bool:
         """1B+: the batter who hit it takes second automatically on the next plate appearance of
@@ -414,6 +433,7 @@ class PlateAppearance:
                     # WERE 2 OUTS BEFORE THE SWING.
                     runner_bonus = (5 if runner.base == 3 else 0) + (5 if self.outs_start == 2 else 0)
 
+                    self.send_chance = Roll(runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + runner_bonus)
                     probability_of_safe = self.probability_of_advance(defense=outfield_defense, speed=runner.speed, runner_bonus=runner_bonus)
                     if probability_of_safe >= threshold:
                         dice_roll, defense = self._throw_roll(RollKind.ADVANCE, Roll(runner=runner, base=runner.base, defense=outfield_defense, target=runner.speed + runner_bonus))

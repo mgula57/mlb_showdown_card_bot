@@ -24,7 +24,7 @@ type Props = {
  * fills under mobile Safari's toolbar, like any full-screen overlay (see frontend/DESIGN.md).
  */
 export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComplete }: Props) {
-    const { league, season, is_commissioner: isCommissioner, my_member_id: myMemberId } = state;
+    const { league, season, is_commissioner: isCommissioner, my_slot_ids: mySlotIds } = state;
     useBodyScrollLock(true);
 
     // The live draft status shares this bar - on phones it gets the room the title would take
@@ -51,7 +51,7 @@ export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComp
                     league={league}
                     seasonNumber={season.season_number}
                     token={token}
-                    myMemberId={myMemberId}
+                    mySlotIds={mySlotIds}
                     isCommissioner={isCommissioner}
                     topBarLeading={topBarLeading}
                     onOpenBigBoard={onOpenBigBoard}

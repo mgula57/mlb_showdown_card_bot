@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchTeamHierarchy, type TeamHierarchyRecord } from '../../api/card_db/cardDatabase';
 import { TeamHierarchy } from '../cards/TeamHierarchy';
+import FormEnabler from '../customs/FormEnabler';
 import RangeFilter from '../customs/RangeFilter';
 import { choiceClass } from '../shared/choiceStyles';
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
@@ -10,11 +11,13 @@ type PlayerRestrictionFieldsProps = {
     filters: PlayerFilters;
     /** Gets the whole set of restrictions, with empty ones left out. */
     onChange: (filters: PlayerFilters) => void;
+    /** Off for cards without real stats behind them (WOTC). */
+    hasSampleSizes?: boolean;
 };
 
-/** Which players may be used: years, organization, league, team and batting hand. For a team's settings
+/** Which players may be used: years, organization, league, team, batting hand and sample size. For a team's settings
  *  and a league's card pool. Lays out in the two-column grid of whatever holds it. */
-export function PlayerRestrictionFields({ filters, onChange }: PlayerRestrictionFieldsProps) {
+export function PlayerRestrictionFields({ filters, onChange, hasSampleSizes = true }: PlayerRestrictionFieldsProps) {
     const [hierarchyData, setHierarchyData] = useState<TeamHierarchyRecord[]>([]);
     useEffect(() => {
         fetchTeamHierarchy().then(setHierarchyData).catch(() => {});
@@ -22,6 +25,7 @@ export function PlayerRestrictionFields({ filters, onChange }: PlayerRestriction
 
     const update = (patch: PlayerFilters) => onChange(cleanPlayerFilters({ ...filters, ...patch }));
     const hands = filters.hand ?? [];
+    const excludesSmallSamples = filters.include_small_sample_size?.[0] === 'false';
 
     return (
         <>
@@ -58,6 +62,15 @@ export function PlayerRestrictionFields({ filters, onChange }: PlayerRestriction
                     );
                 })}
             </div>
+            {hasSampleSizes && (
+                <FormEnabler
+                    className="col-span-full"
+                    label="No small sample sizes"
+                    description="Leaves out seasons with too little playing time, like the filter in Explore."
+                    isEnabled={excludesSmallSamples}
+                    onChange={wasEnabled => update({ include_small_sample_size: wasEnabled ? undefined : ['false'] })}
+                />
+            )}
         </>
     );
 }

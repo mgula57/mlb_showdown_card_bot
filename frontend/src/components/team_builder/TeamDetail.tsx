@@ -860,6 +860,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         : isMlbTeam ? 'MLB roster'
         : team.source === 'asg' ? 'All-Star roster'
         : isMyOwnTeam ? 'Your team'
+        // Someone else's private team is only ever reached through a league they share
+        : team.source === 'league' || (team.source === 'user' && !team.is_public) ? 'League team'
         : 'Community team';
 
     async function handleUnpublish() {
@@ -2272,7 +2274,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                 <Modal
                     title="Team Settings"
                     onClose={closeSettingsModal}
-                    size="sm"
+                    size="lg"
                     footer={
                         <>
                             {pendingSettings && settingsChanges.length > 0 && (

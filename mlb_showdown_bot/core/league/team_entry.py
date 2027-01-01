@@ -1,17 +1,21 @@
 """Leagues without a draft (`roster_mode` 'bring'): each manager enters a team they built in the Team
 Builder, checked against the league's rules, and the season starts from copies of those teams.
 
-The same card may be on several teams. A CPU seat gets a roster the CPU drafter picks from the pool.
+Whether teams may share cards or players is the league's `team_overlap`. The commissioner can have a CPU seat play a
+team they built, or a copy of anyone's public one. Any other CPU seat gets a roster the CPU drafter picks from the pool.
 """
 
 import random
-from collections import Counter
-from typing import Optional
+from dataclasses import replace
+from collections import Counter, defaultdict
+from typing import Iterable, Optional
 
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES
+from .alignment import LeagueAlignment
 from .card_pool import LeagueCardPool
 from .draft import DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft, LeagueDraftBot
+from .rules import LeagueRules
 from .settings import LeagueSettings
 
 
@@ -25,15 +29,30 @@ class LeagueTeamCheck:
         self.db = db
         self.settings = LeagueSettings(**(league.get('settings') or {}))
         self.card_pool = LeagueCardPool.from_league(league)
+        self._cards_by_id: dict[str, Optional[dict]] = {}
+
+    def load_cards(self, teams: Iterable[dict]) -> None:
+        """Read the cards on all of `teams` at once, ahead of checking them one by one."""
+        self.cards([slot for team in teams for slot in team.get('roster') or []])
+
+    def cards(self, slots: list[dict]) -> list[dict]:
+        """The league's version of each card on these roster slots, leaving out any from another card source."""
+        card_ids = list(dict.fromkeys(slot['card_id'] for slot in slots if slot['card_source'] == self.card_pool.source))
+        unread = [card_id for card_id in card_ids if card_id not in self._cards_by_id]
+        if unread:
+            found = {row['release_card_id']: row for row in self.db.fetch_league_cards(self.card_pool, unread)}
+            self._cards_by_id.update({card_id: found.get(card_id) for card_id in unread})
+        return [row for row in (self._cards_by_id[card_id] for card_id in card_ids) if row]
 
     def roster_size_problem(self, count: int) -> Optional[str]:
         """The one check that doesn't need the roster itself."""
         size = self.settings.roster_size
         return None if count == size else f"Has {count} player{'' if count == 1 else 's'}, needs exactly {size}"
 
-    def check(self, team: dict) -> tuple[Optional[float], list[str]]:
+    def check(self, team: dict, allowed_teams: Optional[list[str]] = None) -> tuple[Optional[float], list[str]]:
         """`(points, problems)` for a `get_team` row, priced the way the league prices a drafted roster.
-        Points are None when a card couldn't be read from the league's card source."""
+        `allowed_teams` is the team codes its cards may have, None for any. Points are None when a card couldn't
+        be read from the league's card source."""
         slots = team.get('roster') or []
         problems = [problem for problem in [self.roster_size_problem(len(slots))] if problem]
         problems += self._shape_problems([str(slot['roster_position']).upper() for slot in slots])
@@ -42,13 +61,16 @@ class LeagueTeamCheck:
         other_sources = sum(1 for slot in slots if slot['card_source'] != source)
         if other_sources:
             problems.append(f"{other_sources} card{' is' if other_sources == 1 else 's are'} not from the league's {self.SOURCE_LABELS[source]} card pool")
-        rows = {row['release_card_id']: row for row in self.db.fetch_league_cards(
-            self.card_pool, [slot['card_id'] for slot in slots if slot['card_source'] == source])}
+        rows = {row['release_card_id']: row for row in self.cards(slots)}
         outside = [self._card_name(row) for row in rows.values() if not row['is_in_pool']]
         if outside:
-            named = ', '.join(outside[:self.MAX_NAMED_CARDS])
-            more = f" and {len(outside) - self.MAX_NAMED_CARDS} more" if len(outside) > self.MAX_NAMED_CARDS else ''
-            problems.append(f"Outside the card pool: {named}{more}")
+            problems.append(f"Outside the card pool: {self.name_list(outside)}")
+        if allowed_teams is not None:
+            wrong_team = [f"{self._card_name(row)} ({row.get('team')})" for row in rows.values() if row['is_in_pool'] and row.get('team') not in allowed_teams]
+            if wrong_team:
+                problems.append(f"This team can only use {'/'.join(allowed_teams)} cards: {self.name_list(wrong_team)}")
+        if self.settings.one_version_per_player:
+            problems += self._repeated_player_problems(list(rows.values()))
         if len(rows) < len(slots) - other_sources:
             problems.append("Some of its cards no longer exist")
 
@@ -66,6 +88,34 @@ class LeagueTeamCheck:
     @staticmethod
     def _card_name(row: dict) -> str:
         return f"{row['name']} {row['year']}" if row.get('year') else row['name']
+
+    @classmethod
+    def name_list(cls, names: list[str]) -> str:
+        more = f" and {len(names) - cls.MAX_NAMED_CARDS} more" if len(names) > cls.MAX_NAMED_CARDS else ''
+        return f"{', '.join(names[:cls.MAX_NAMED_CARDS])}{more}"
+
+    @staticmethod
+    def _repeated_player_problems(rows: list[dict]) -> list[str]:
+        years: dict[str, set[str]] = defaultdict(set)
+        names: dict[str, str] = {}
+        for row in rows:
+            if row.get('bref_id'):
+                years[row['bref_id']].add(str(row.get('year')))
+                names[row['bref_id']] = row['name']
+        repeated = [f"{names[player]} ({', '.join(sorted(seasons))})" for player, seasons in years.items() if len(seasons) > 1]
+        return [f"More than one season of {', '.join(repeated)}"] if repeated else []
+
+    def claims(self, slots: list[dict]) -> dict[tuple, str]:
+        """What a roster keeps other teams from using under `team_overlap`, each with the name to show for it.
+        A two-way player's hitting and pitching cards from one season are the same claim."""
+        if self.settings.team_overlap == 'allowed':
+            return {}
+        by_player = self.settings.team_overlap == 'player'
+        claims = {}
+        for row in self.cards(slots):
+            player = row.get('bref_id') or row['release_card_id']
+            claims[(player,) if by_player else (player, str(row.get('year')))] = row['name'] if by_player else self._card_name(row)
+        return claims
 
     def _shape_problems(self, positions: list[str]) -> list[str]:
         counts = Counter(positions)
@@ -88,139 +138,348 @@ class LeagueTeamCheck:
 class LeagueTeamEntries:
     """The teams entered in one league for its next season."""
 
+    OPEN_SEAT = {'slot_id': None, 'user_id': None}
+
     def __init__(self, db, league: dict) -> None:
         self.db = db
         self.league = league
         self.settings = LeagueSettings(**(league.get('settings') or {}))
         self.team_check = LeagueTeamCheck(db, league)
+        self.alignment = LeagueAlignment(self.settings)
 
-    def options(self, user_id: str) -> list[dict]:
-        """Every team `user_id` has built, with its points and what keeps it out of the league (nothing if
-        it fits)."""
+    def options(self, league_slot: dict) -> list[dict]:
+        """Every team the slot's manager has built, with its points and what keeps it from being entered for
+        the slot (nothing if it fits)."""
+        self._require_bring()
         options = []
-        for summary in self.db.get_user_teams(user_id):
+        user_id = league_slot['user_id']
+        taken = self._taken_by_others(league_slot)
+        entered_elsewhere = self._entered_elsewhere(league_slot)
+        summaries = self.db.get_user_teams(user_id)
+        teams = self._load_teams([s['team_id'] for s in summaries if not self.team_check.roster_size_problem(s['roster_count'])])
+        for summary in summaries:
             size_problem = self.team_check.roster_size_problem(summary['roster_count'])
             if size_problem:  # NO NEED TO READ THE ROSTER
                 options.append({'team_id': summary['team_id'], 'points': None, 'problems': [size_problem]})
                 continue
-            team = self.db.get_team(summary['team_id'], user_id)
+            team = teams.get(summary['team_id'])
             if team is not None:
-                points, problems = self.team_check.check(team)
+                points, problems = self._check(team, league_slot)
+                problems += self._taken_problems(team, taken, entered_elsewhere)
                 options.append({'team_id': summary['team_id'], 'points': points, 'problems': problems})
         return options
 
-    def enter(self, member: dict, team_id: str) -> None:
-        """Enter `member`'s own team, replacing any they had in. Raises DraftError if it doesn't fit."""
+    def enter(self, league_slot: dict, team_id: str) -> None:
+        """Enter one of the slot manager's own teams for the slot, replacing any it had in. Raises DraftError if it doesn't fit."""
         self._require_bring()
-        team = self._own_team(member, team_id)
+        team = self._usable(league_slot, self._load_teams([team_id]).get(team_id))
         if team is None:
             raise DraftError("That team isn't one of yours.")
-        _, problems = self.team_check.check(team)
+        _, problems = self._check(team, league_slot)
+        problems += self._taken_problems(team, self._taken_by_others(league_slot), self._entered_elsewhere(league_slot))
         if problems:
             raise DraftError(f"{team['name']} doesn't fit this league. {'. '.join(problems)}.")
-        self.db.set_league_entry(member['member_id'], team_id)
+        self.db.set_league_entry(league_slot['slot_id'], team_id)
+
+    def _check(self, team: dict, league_slot: dict) -> tuple[Optional[float], list[str]]:
+        points, problems = self.team_check.check(team, self.alignment.allowed_card_teams(league_slot))
+        if self.settings.card_team_limit == 'club' and self.alignment.needs_club(league_slot):
+            problems.append("Pick an MLB club first, since it decides which cards this team can use" if league_slot.get('user_id')
+                            else "Its cards have to come from one MLB club that no other team here plays as")
+        return points, problems
+
+    # MARK: CPU teams
+
+    def cpu_options(self, league_slots: list[dict], team_ids: list[str], league_slot: Optional[dict] = None) -> list[dict]:
+        """Each of `team_ids` with its points and what keeps a CPU team from playing it, in `league_slot` or
+        (None) an open seat."""
+        self._require_bring()
+        seat = league_slot or self.OPEN_SEAT
+        taken, entered_elsewhere = self._taken_by_others(seat), self._entered_elsewhere(seat)
+        teams = self._load_teams(team_ids)
+        options = []
+        for team_id in team_ids:
+            _, points, problems = self._seat_cpu_team(seat, teams.get(team_id), league_slots, taken, entered_elsewhere)
+            options.append({'team_id': team_id, 'points': points, 'problems': problems})
+        return options
+
+    def add_cpu_teams(self, league_slots: list[dict], team_ids: list[str]) -> list[dict]:
+        """Give each of `team_ids` that fits an open seat of its own, run by the CPU. Returns the ones that didn't,
+        as `{team_id, name, problems}`: two teams that each fit can still clash with each other."""
+        self._require_bring()
+        open_seats = self.settings.team_count - len(league_slots)
+        if len(team_ids) > open_seats:
+            raise DraftConflict(f"This league has {open_seats} open seat{'' if open_seats == 1 else 's'}, but you picked {len(team_ids)} teams.")
+        taken, entered = self._taken_by_others(self.OPEN_SEAT), self._entered_elsewhere(self.OPEN_SEAT)
+        teams = self._load_teams(team_ids)
+        seats, skipped = [], []
+        for team_id in team_ids:
+            team = teams.get(team_id)
+            seat, _, problems = self._seat_cpu_team(self.OPEN_SEAT, team, league_slots + seats, taken, entered)
+            if problems:
+                skipped.append({'team_id': team_id, 'name': team['name'] if self._usable(seat, team) else None, 'problems': problems})
+                continue
+            seats.append({**seat, 'slot_id': f'new-{team_id}', **self._cpu_entry(team)})
+            entered.add(team_id)
+            taken |= set(self.team_check.claims(team['roster']))
+        if seats and self.db.add_league_slots(
+            self.league['league_id'], [(None, self._cpu_name(teams[seat['team_id']])) for seat in seats],
+            max_slots=self.settings.team_count, seats=seats,
+        ) is None:
+            raise DraftConflict("Someone just took a seat or a club, or the season already started. Refresh and try again.")
+        return skipped
+
+    def set_cpu_team(self, league_slots: list[dict], league_slot: dict, team_id: str) -> None:
+        """Have a CPU team already in the league play `team_id` next season. Raises DraftError if it doesn't fit."""
+        self._require_bring()
+        team = self._load_teams([team_id]).get(team_id)
+        seat, _, problems = self._seat_cpu_team(
+            league_slot, team, league_slots, self._taken_by_others(league_slot), self._entered_elsewhere(league_slot))
+        if problems:
+            raise DraftError(f"That team doesn't fit this league. {'. '.join(problems)}.")
+        if not self.db.set_league_cpu_team(self.league['league_id'], league_slot['slot_id'], self._cpu_name(team), {**seat, **self._cpu_entry(team)}):
+            raise DraftConflict("That team just changed, or a season is under way. Refresh and try again.")
+
+    def _seat_cpu_team(self, league_slot: dict, team: Optional[dict], league_slots: list[dict], taken: set[tuple],
+                       entered_elsewhere: set[str]) -> tuple[dict, Optional[float], list[str]]:
+        """`(slot, points, problems)` for the CPU playing `team`. When its cards all come from one franchise, the slot
+        gets that club (if it's free) and card limit, whichever the league uses."""
+        if self._usable(league_slot, team) is None:
+            return league_slot, None, ["It was deleted or made private"]
+        league_slot = dict(league_slot)
+        home = self.alignment.home_club({card['team'] for card in self.team_check.cards(team['roster']) if card.get('team')})
+        if home:
+            others = {self.alignment.club_code(slot) for slot in league_slots if slot['slot_id'] != league_slot['slot_id']}
+            if self.settings.is_mlb_schedule and home not in others:
+                league_slot['mlb_club'] = home
+            if self.settings.card_team_limit == 'custom':
+                league_slot['card_teams'] = [home]
+        points, problems = self._check(team, league_slot)
+        return league_slot, points, problems + self._taken_problems(team, taken, entered_elsewhere)
+
+    def _cpu_entry(self, team: dict) -> dict:
+        """What to enter for a CPU seat: the commissioner's own team, or a copy of someone else's to be theirs."""
+        commissioner = self.league['commissioner_user_id']
+        return {'team_id': team['team_id'], 'copy_for': None if team.get('user_id') == commissioner else commissioner}
+
+    @staticmethod
+    def _cpu_name(team: dict) -> str:
+        """A CPU team goes by its team's name, cut to what a slot can hold."""
+        return team['name'][:40].strip()
+
+    # MARK: Repeats
+
+    def _entered_elsewhere(self, league_slot: dict) -> set[str]:
+        """Teams entered for other slots, and the ones CPU teams have copies of, so none is used twice."""
+        others = [entry for entry in self.db.get_league_entries(self.league['league_id']) if entry['slot_id'] != league_slot['slot_id']]
+        return {team_id for entry in others for team_id in (entry['team_id'], entry.get('copied_from_id')) if team_id}
+
+    def _taken_by_others(self, league_slot: dict) -> set[tuple]:
+        """Every claim held by the teams entered for other slots, as those teams are now."""
+        if self.settings.team_overlap == 'allowed':
+            return set()
+        others = [slot for slot in self.db.get_league_entry_cards(self.league['league_id']) if slot['slot_id'] != league_slot['slot_id']]
+        return set(self.team_check.claims(others))
+
+    def _taken_problems(self, team: dict, taken: set[tuple], entered_elsewhere: set[str]) -> list[str]:
+        if team['team_id'] in entered_elsewhere:
+            return ["Already entered as another team in this league"]
+        if not taken:
+            return []
+        return self._shared_problems(self.team_check.claims(team['roster']), taken)
+
+    def _shared_problems(self, claims: dict[tuple, str], taken: set[tuple]) -> list[str]:
+        shared = [name for claim, name in claims.items() if claim in taken]
+        return [f"Already on another team: {self.team_check.name_list(shared)}"] if shared else []
+
+    # MARK: Rechecking
+
+    def recheck(self, league_slots: list[dict], slot_ids: Optional[set[str]] = None) -> dict[str, list[str]]:
+        """Check the teams already entered (just `slot_ids`' ones, if given) against the league as it is now, and
+        keep what's wrong with each on its entry. A team that no longer fits stays entered, but holds up the start."""
+        entries = {entry['slot_id'] for entry in self.db.get_league_entries(self.league['league_id'])}
+        checked = entries if slot_ids is None else entries & slot_ids
+        if not checked:
+            return {}
+        _, problems = self._review(league_slots, checked)
+        self.db.set_league_entry_problems({slot_id: problems.get(slot_id, []) for slot_id in checked})
+        return problems
+
+    def _review(self, league_slots: list[dict], slot_ids: Optional[set[str]] = None) -> tuple[dict[str, dict], dict[str, list[str]]]:
+        """`(teams, problems)` by slot id for the teams entered (only looking for problems with `slot_ids`' ones,
+        if given). Whoever entered first keeps a card two teams can't share."""
+        slots = {slot['slot_id']: slot for slot in league_slots}
+        teams: dict[str, dict] = {}
+        problems: dict[str, list[str]] = {}
+        taken: set[tuple] = set()
+        entries = self.db.get_league_entries(self.league['league_id'])
+        entered = self._load_teams([entry['team_id'] for entry in entries])
+        for entry in entries:  # OLDEST FIRST
+            slot = slots.get(entry['slot_id'])
+            if slot is None:
+                continue
+            is_checked = slot_ids is None or slot['slot_id'] in slot_ids
+            if not is_checked and self.settings.team_overlap == 'allowed':
+                continue
+            team = self._usable(slot, entered.get(entry['team_id']))
+            if team is None:
+                found = ["That team no longer exists" if slot.get('user_id') else "That team was deleted or made private"]
+            else:
+                teams[slot['slot_id']] = team
+                claims = self.team_check.claims(team['roster'])
+                found = [*(self._check(team, slot)[1] if is_checked else []), *self._shared_problems(claims, taken)]
+                taken |= set(claims)
+            if found and is_checked:
+                problems[slot['slot_id']] = found
+        return teams, problems
 
     def _require_bring(self) -> None:
         if self.settings.is_draft:
             raise DraftError("This league drafts its teams.")
 
-    def _own_team(self, member: dict, team_id: str) -> Optional[dict]:
-        team = self.db.get_team(team_id, member['user_id'])
-        return team if team and team.get('user_id') == member['user_id'] and team.get('source') != 'league' else None
+    def _load_teams(self, team_ids: list[str]) -> dict[str, dict]:
+        """These teams by id, with their cards ready to check."""
+        teams = self.db.get_teams(team_ids)
+        self.team_check.load_cards(teams.values())
+        return teams
+
+    def _usable(self, league_slot: dict, team: Optional[dict]) -> Optional[dict]:
+        """`team`, if the slot may play it: one its manager built, or for a CPU slot, any public one or the commissioner's."""
+        if team is None or team.get('source') == 'league':
+            return None
+        if league_slot.get('user_id'):
+            return team if team.get('user_id') == league_slot['user_id'] else None
+        return team if team.get('is_public') or team.get('user_id') == self.league['commissioner_user_id'] else None
 
     # MARK: Start
 
-    def start(self, members: list[dict], season_number: int) -> str:
+    def start(self, league_slots: list[dict], season_number: int) -> str:
         """Create season `season_number` in `setup` with a copy of every entered team. Each is checked again,
         since it may have changed since it was entered. CPU teams take open seats as they do in a draft.
-        Returns the season id."""
+        Returns the season id. The caller freezes its cards next (`LeagueSeasonCards`)."""
         self._require_bring()
-        open_seats = LeagueDraft.open_cpu_seats(self.league, self.settings, members)
-        entries = {entry['member_id']: entry['team_id'] for entry in self.db.get_league_entries(self.league['league_id'])}
-        waiting = [m['display_name'] for m in members if m['member_id'] not in entries and not LeagueDraft.is_cpu_seat(m)]
+        open_seats = LeagueDraft.open_cpu_seats(self.league, self.settings, league_slots)
+        entries = {entry['slot_id']: entry['team_id'] for entry in self.db.get_league_entries(self.league['league_id'])}
+        missing = Counter(m['display_name'] for m in league_slots if m['slot_id'] not in entries and not LeagueDraft.is_cpu_seat(m))
+        waiting = [name if count == 1 else f"{name} ({count} teams)" for name, count in missing.items()]
         if waiting:
             raise DraftError(f"Still waiting on a team from {', '.join(waiting)}.")
 
-        entered: dict[str, dict] = {}
-        for member in members:
-            if member['member_id'] not in entries:
-                continue
-            team = self._own_team(member, entries[member['member_id']])
-            problems = ["That team no longer exists"] if team is None else self.team_check.check(team)[1]
-            if problems:
-                raise DraftError(f"{member['display_name']}'s team doesn't fit the league anymore. {'. '.join(problems)}.")
-            entered[member['member_id']] = team
-
         seed = random.SystemRandom().getrandbits(62)
-        cpu_rosters = self._cpu_rosters(len(members) + open_seats - len(entered), random.Random(seed))
+        placements = self.alignment.place(league_slots, open_seats, random.Random(seed))
+        entered, problems = self._review(league_slots)
+        if problems:
+            self.db.set_league_entry_problems(problems)
+            names = {slot['slot_id']: slot['display_name'] for slot in league_slots}
+            is_cpu = {slot['slot_id'] for slot in league_slots if not slot.get('user_id')}
+            misfits = [names[slot_id] if slot_id in is_cpu else f"{entered[slot_id]['name']} ({names[slot_id]})" if slot_id in entered else f"{names[slot_id]}'s team" for slot_id in problems]
+            if len(misfits) == 1:
+                raise DraftError(f"{misfits[0]} doesn't fit the league anymore. {'. '.join(next(iter(problems.values())))}.")
+            raise DraftError(f"{len(misfits)} teams don't fit the league anymore: {self.team_check.name_list(misfits)}.")
+
+        claimed_players = {claim[0] for team in entered.values() for claim in self.team_check.claims(team['roster'])}
+        # EACH CPU TEAM'S CARD LIMIT, IN SLOT ORDER, WITH THE CLUB IT'S ABOUT TO GET
+        cpu_limits = [
+            self.alignment.allowed_card_teams({**slot, **placed})
+            for slot, placed in zip(league_slots + [{}] * open_seats, placements) if slot.get('slot_id') not in entered
+        ]
+        cpu_rosters = self._cpu_rosters(cpu_limits, random.Random(seed), claimed_players)
         # ONLY ONCE NOTHING ELSE CAN STOP THE START, SO A FAILED ONE LEAVES THE SEATS OPEN
-        cards = self._season_cards([slot for team in entered.values() for slot in team['roster']] + [slot for roster in cpu_rosters for slot in roster])
         if open_seats:
-            members = members + LeagueDraft._add_cpu_members(
-                self.db, self.league, members, open_seats, self.settings.team_count, random.Random(seed))
+            league_slots = league_slots + LeagueDraft._add_cpu_slots(
+                self.db, self.league, league_slots, open_seats, self.settings.team_count, random.Random(seed))
+
+        self.db.place_league_slots({slot['slot_id']: placed for slot, placed in zip(league_slots, placements)})
 
         teams = {}
-        for member, identity in zip(members, self._identities(members, entered)):
-            team = entered.get(member['member_id'])
-            teams[member['member_id']] = {
-                'user_id': member.get('user_id'),
+        remaining_rosters = iter(cpu_rosters)
+        for league_slot, identity in zip(league_slots, self._identities(league_slots, entered)):
+            team = entered.get(league_slot['slot_id'])
+            teams[league_slot['slot_id']] = {
+                'user_id': league_slot.get('user_id'),
                 **identity,
                 **LeagueDraft.team_rules(self.league, self.settings),
-                'roster': team['roster'] if team else cpu_rosters.pop(),
+                'roster': team['roster'] if team else next(remaining_rosters),
                 **({'lineups_from_team_id': team['team_id'], 'bullpen_order_custom': bool(team.get('bullpen_order_custom'))} if team else {}),
             }
         season_id = self.db.start_league_season(
             league_id=self.league['league_id'],
             season_number=season_number,
             status='setup',
-            draft_slots={member['member_id']: slot for slot, member in enumerate(members)},
+            draft_slots={league_slot['slot_id']: slot for slot, league_slot in enumerate(league_slots)},
             teams=teams,
             seed=seed,
-            cards=cards,
+            rules=LeagueRules.snapshot(self.league),
         )
         if season_id is None:
-            raise DraftConflict(f"Season {season_number} has already started.")
+            raise DraftConflict(f"Season {season_number} has already started, or the rules just changed. Refresh and try again.")
         return season_id
 
     @staticmethod
-    def _identities(members: list[dict], entered: dict[str, dict]) -> list[dict]:
+    def _identities(league_slots: list[dict], entered: dict[str, dict]) -> list[dict]:
         """Each team's name, abbreviation, colors and logo: its own if it was entered, else the ones a
         drafted team starts with."""
-        identities = LeagueDraft._team_identities(members)
-        for index, member in enumerate(members):
-            team = entered.get(member['member_id'])
+        identities = LeagueDraft._team_identities(league_slots)
+        for index, league_slot in enumerate(league_slots):
+            team = entered.get(league_slot['slot_id'])
             if team:
                 identities[index] = {key: team.get(key) for key in ('name', 'abbreviation', 'primary_color', 'secondary_color', 'logo_url')}
         abbreviations = LeagueDraft._unique_abbreviations([identity['abbreviation'] for identity in identities], max_letters=4)
         return [{**identity, 'abbreviation': abbreviation} for identity, abbreviation in zip(identities, abbreviations)]
 
-    def _cpu_rosters(self, count: int, rng: random.Random) -> list[list[dict]]:
-        """`count` full rosters from the card pool, no player on more than one of them."""
-        if count == 0:
+    def _limited_pool(self, allowed_teams: Optional[tuple[str, ...]]) -> LeagueCardPool:
+        """The league's card pool, narrowed to `allowed_teams`' cards."""
+        card_pool = self.team_check.card_pool
+        if allowed_teams is None:
+            return card_pool
+        league_teams = card_pool.filters.get('team')
+        teams = [team for team in allowed_teams if not league_teams or team in league_teams]
+        if not teams:
+            raise DraftError(f"The card pool has no {'/'.join(allowed_teams)} cards for the CPU team limited to them.")
+        return replace(card_pool, filters={**card_pool.filters, 'team': teams})
+
+    def _cpu_rosters(self, limits: list[Optional[list[str]]], rng: random.Random, claimed_players: set[str]) -> list[list[dict]]:
+        """A full roster from the card pool for each of `limits` (the team codes its cards may have, None for
+        any), no player on more than one of them and none of `claimed_players`."""
+        if not limits:
             return []
         card_pool = self.team_check.card_pool
-        LeagueDraft.check_pool(self.db, card_pool, self.settings, count)
-        pool = [DraftCard.from_row(row) for row in self.db.fetch_league_card_pool(None, card_pool)]
+        keys = [tuple(limit) if limit is not None else None for limit in limits]
+        sharing = Counter(keys)
+        if None in sharing:
+            LeagueDraft.check_pool(self.db, card_pool, self.settings, sharing[None])
+        pools = {
+            key: [card for card in map(DraftCard.from_row, self.db.fetch_league_card_pool(None, self._limited_pool(key)))
+                  if (card.player_id or card.release_card_id) not in claimed_players]
+            for key in sharing
+        }
+
+        def without(card: DraftCard) -> dict[Optional[tuple[str, ...]], list[DraftCard]]:
+            return {
+                key: [other for other in pool if not other.is_same_card(card, one_card_per_player=True)]
+                for key, pool in pools.items()
+            }
+
         bot = LeagueDraftBot(rng)
-        rosters = [DraftRoster(settings=self.settings) for _ in range(count)]
+        rosters = [DraftRoster(settings=self.settings) for _ in limits]
         for _ in range(self.settings.roster_size):
-            for roster in rosters:
-                choice = bot.choose(roster, pool, team_count=count, pts_cap=self.settings.pts_cap)
+            for roster, key in zip(rosters, keys):
+                choice = bot.choose(roster, pools[key], team_count=sharing[key], pts_cap=self.settings.pts_cap)
                 if choice is None:
-                    raise DraftError("The card pool ran out of cards for the CPU teams. Widen it or shrink the rosters.")
+                    limit_note = f" limited to {'/'.join(key)}" if key else ''
+                    raise DraftError(f"The card pool ran out of cards for a CPU team{limit_note}. Widen it or shrink the rosters.")
                 card, slot = choice
                 roster.add(slot, card)
-                pool = [other for other in pool if not other.is_same_card(card, one_card_per_player=True)]
+                pools = without(card)
+        # ANOTHER TEAM CAN TAKE THE BARGAINS ONE WAS COUNTING ON, SO A ROSTER MAY END UP A LITTLE OVER THE CAP
+        for roster, key in zip(rosters, keys):
+            while self.settings.pts_cap and roster.points > self.settings.pts_cap:
+                card = bot.swap_for_cheaper(roster, pools[key], self.settings.pts_cap)
+                if card is None:
+                    raise DraftError("The CPU couldn't build a team under the points cap. Raise the cap or widen the card pool.")
+                pools = without(card)
         return [
             [{'card_id': card.release_card_id, 'card_source': card_pool.source, 'roster_position': position}
              for card, position in zip(roster.cards, roster.positions)]
             for roster in rosters
         ]
-
-    def _season_cards(self, slots: list[dict]) -> dict[str, dict]:
-        """card_id -> full card, frozen for the season so a later rebuild of the card doesn't change it."""
-        cards = {card_id: card.as_json() for card_id, card in self.db.fetch_cards_for_roster_slots(slots).items()}
-        if any(slot['card_id'] not in cards for slot in slots):
-            raise DraftError("Some of these teams' cards couldn't be loaded. Try again.")
-        needed = {slot['card_id'] for slot in slots}
-        return {card_id: card for card_id, card in cards.items() if card_id in needed}

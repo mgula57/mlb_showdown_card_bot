@@ -8,6 +8,7 @@ against the database instead.
 import os
 import sys
 from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
 from random import Random
 
@@ -15,7 +16,7 @@ sys.path.append(str(Path(os.path.dirname(__file__)).parent))
 
 from pydantic import ValidationError
 
-from mlb_showdown_bot.core.league import BracketConfig, LeagueBracket, LeagueSchedule
+from mlb_showdown_bot.core.league import BracketConfig, LeagueBracket, LeagueRecap, LeagueSchedule, LeagueSeasonRunner, MlbLeagueSchedule, SeasonConfig
 
 failures: list[str] = []
 
@@ -106,6 +107,60 @@ for teams, lengths in ((2, [7]), (4, [5, 7]), (6, [3, 5, 7]), (8, [1, 5, 7]), (1
                 check(f"{teams} teams: every series decided at {needed} wins", False, s)
     for s in [s for s in result.rounds['WS']]:
         check(f"{teams} teams: better seed hosts the final", s.home_team_seed < s.away_team_seed, (s.home_team_seed, s.away_team_seed))
+
+print("\nTWO LEAGUES")
+al, nl = [f"A{i}" for i in range(1, 7)], [f"N{i}" for i in range(1, 7)]
+by_record = [key for pair in zip(nl, al) for key in pair]  # EVERY NL SEED HAS A BETTER RECORD THAN ITS AL TWIN
+mlb_config = SeasonConfig.mlb().postseason
+mlb = LeagueBracket.create_by_league(mlb_config, {'AL': al, 'NL': nl}, by_record)
+opening = sorted((mlb.seeds[s.high_seed], mlb.seeds[s.low_seed]) for s, *_ in mlb.todays_games())
+check("3v6 and 4v5 open in each league", opening == [('A3', 'A6'), ('A4', 'A5'), ('N3', 'N6'), ('N4', 'N5')], opening)
+while not mlb.is_complete:
+    for series, *_ in mlb.todays_games():
+        mlb.record_game(series.series_id, mlb.seeds[series.high_seed], 1)
+    mlb = LeagueBracket.from_state(mlb.to_state())
+rounds = mlb.as_result({}, {}).rounds
+check("leagues stay apart until the final", all(s.home_team[0] == s.away_team[0] == s.league[0] for name, group in rounds.items() if name != 'WS' for s in group))
+check("the 1 seed waits for 4v5's winner", {(s.home_team, s.away_team) for s in rounds['DIV']} == {('A1', 'A4'), ('A2', 'A3'), ('N1', 'N4'), ('N2', 'N3')}, rounds['DIV'])
+check("both 1 seeds show as 1", [(s.home_team_seed, s.away_team_seed, s.league) for s in rounds['WS']] == [(1, 1, None)])
+check("the better record hosts the final", rounds['WS'][0].home_team == 'N1' and mlb.champion_key == 'N1')
+check("division winners are seeded first", LeagueSeasonRunner._division_winners_first(['a', 'b', 'c', 'd'], [['a', 'b', 'c'], ['d']]) == ['a', 'd', 'b', 'c'])
+
+print("\nMLB SCHEDULE")
+clubs = ['AAA', 'BBB', 'CCC', 'DDD']
+opening_day = date(2026, 3, 25)
+rows = [(opening_day + timedelta(days=game.day - 1), game.home_key, game.away_key) for game in LeagueSchedule(clubs, 30).games()]
+twice = next(row for row in rows if {'AAA', 'BBB'} == set(row[1:]))
+gone = next(row for row in rows if {'CCC', 'DDD'} == set(row[1:]))
+lopsided = [row for row in rows if row is not gone] + [twice]
+for label, source in (("an even season is left alone", rows), ("a doubled game and a missing one even out", lopsided), ("a club two short is made whole", rows[1:-1])):
+    real = MlbLeagueSchedule(2026, {club: club.lower() for club in clubs}, games=source)
+    counts = Counter(key for game in real.games() for key in (game.home_key, game.away_key))
+    check(label, len(set(counts.values())) == 1 and set(counts) == {'aaa', 'bbb', 'ccc', 'ddd'}, dict(counts))
+state = {'year': 2026, 'start_date': '2026-03-25'}
+check("days fall on the real dates", LeagueSeasonRunner._date(state, 8) == date(2026, 4, 1))
+check("opening week in March plays with April", LeagueSeasonRunner._month(state, 1) == LeagueSeasonRunner._month(state, 37) == (2026, 4))
+check("May is its own month", LeagueSeasonRunner._month(state, 38) == (2026, 5))
+
+print("\nRECAPS")
+
+
+def recap(seen: tuple[int, int], last_day: int, games: list[tuple]) -> dict | None:
+    rows = [{'day': day, 'round': kind, 'status': 'final', 'home_key': 'ME' if home else 'XX', 'away_key': 'XX' if home else 'ME',
+             'home_score': mine if home else theirs, 'away_score': theirs if home else mine} for day, kind, home, mine, theirs in games]
+    slot = {'slot_id': 's', 'recap_season': seen[0], 'recap_day': seen[1]}
+    return LeagueRecap({}, {'season_number': 2, 'last_day': last_day, 'config': {'games_per_team': 10}}, slot, {'abbreviation': 'ME'}).payload(rows, state)
+
+
+season_games = [(1, 'REG', True, 5, 2), (2, 'REG', False, 1, 3), (3, 'REG', True, 4, 0), (4, 'REG', False, 6, 5)]
+full = recap((1, 90), 4, season_games)
+check("a new season starts unwatched", full is not None and all(game['is_new'] for game in full['games']))
+check("it carries the running record", [(g['wins'], g['losses'], g['is_win']) for g in full['games']] == [(1, 0, True), (1, 1, False), (2, 1, True), (3, 1, True)])
+later = recap((2, 1), 4, season_games)
+check("only games since you last looked are new", [g['is_new'] for g in later['games']] == [False, True, True, True])
+check("nothing once you're caught up", recap((2, 4), 4, season_games) is None)
+check("a game or two waits for the next batch", recap((2, 2), 4, season_games) is None)
+check("unless it's the postseason", [g['wins'] for g in recap((2, 4), 9, season_games + [(9, 'WC', True, 1, 0)])['games']][-1] == 3)
 
 # ----------------------------------------------------------
 

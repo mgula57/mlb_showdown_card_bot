@@ -475,11 +475,12 @@ class YearlyRecap:
 
     def _gm_recaps(self, cur) -> dict[str, GmRecap]:
         gms: dict[str, GmRecap] = defaultdict(GmRecap)
-        # Teams saved with no cards don't count as built
+        # Teams saved with no cards don't count as built, nor do the copies made for CPU teams in a league
         cur.execute("""
             SELECT user_id, count(*)
             FROM internal.user_teams t
             WHERE created_at >= %s AND created_at < %s AND user_id <> '' AND source = 'user'
+              AND creation_source IS DISTINCT FROM 'league_cpu'
               AND EXISTS (SELECT 1 FROM internal.user_team_roster r WHERE r.team_id = t.team_id)
             GROUP BY 1
         """, self._bounds)

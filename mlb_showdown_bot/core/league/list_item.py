@@ -1,13 +1,15 @@
 from typing import Optional
 
 from .draft import SnakeOrder
+from .recap import LeagueRecap
 from .settings import LeagueSettings
 
 
 class LeagueListItem:
     """Turns a `PostgresDB.list_user_leagues` row into the payload a Leagues list tile draws: the
     current season's teams, in standings order once games are played, each with its record and
-    whether it's on the clock or holds the title, plus how far the draft and the season have got."""
+    whether it's on the clock or holds the title, plus how far the draft and the season have got. While
+    a replay is waiting for the viewer (`has_replay`), the results it would spoil are left out."""
 
     def __init__(self, row: dict) -> None:
         self.row = dict(row)
@@ -16,6 +18,9 @@ class LeagueListItem:
         self.champion_team_id = self.row.pop('champion_team_id', None)
         self.picks_made = int(self.row.pop('picks_made', None) or 0)
         self.records = self._records_by_abbreviation(self.row.pop('standing_divisions', None))
+        self.has_replay = any(LeagueRecap.is_worth_replaying(**games) for games in self.row.pop('unwatched_games', None) or [])
+        if self.has_replay:
+            self.champion_team_id, self.records = None, {}
 
     @staticmethod
     def _records_by_abbreviation(divisions: Optional[dict]) -> dict[str, dict]:
@@ -56,6 +61,7 @@ class LeagueListItem:
         return {
             **self.row,
             'teams': teams,
+            'has_replay': self.has_replay,
             'draft_pick': self.picks_made + 1 if order else None,
             'draft_total_picks': order.total_picks if order else None,
             'games_played': max((team['wins'] + team['losses'] for team in teams), default=0),

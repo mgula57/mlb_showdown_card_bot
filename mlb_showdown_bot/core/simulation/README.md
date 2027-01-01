@@ -379,6 +379,8 @@ appearances runs in milliseconds, so there's no job/poll cycle for it.
 | `season.py` | Top-level season/tournament orchestrator (`Season`, `PlayerLoader`) |
 | `game.py` | One game's play-by-play loop, linescore/box score building |
 | `plate_appearance.py` | The dice-roll at-bat engine |
+| `fielding.py` | Runs a club's defense gave up or saved on steals, double plays and extra bases (`FieldingTally`, kept by league seasons) |
+| `matchup_odds.py` | Each result's chance between two cards, worked out from the charts (`MatchupOdds`) |
 | `runners.py`, `inning.py`, `result.py` | Basepath state, half-inning state, the chart result enum |
 | `team.py` | `SimTeam` — roster/lineup/defense/pitching-usage per game |
 | `roster.py` | 40-man selection, injuries, callups/transactions |

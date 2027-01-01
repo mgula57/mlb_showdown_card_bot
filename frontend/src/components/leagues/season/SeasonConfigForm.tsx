@@ -31,6 +31,8 @@ type Props = {
     seasonNumber: number;
     initial: Partial<SeasonConfig>;
     teamCount: number;
+    /** Division winners are seeded ahead of better records. */
+    hasDivisions: boolean;
     canEdit: boolean;
     onSaved: () => void;
 };
@@ -42,7 +44,7 @@ function bracketLabel(teams: number): string {
 }
 
 /** Schedule length and postseason bracket for a season. Read-only unless `canEdit`. */
-export function SeasonConfigForm({ token, leagueId, seasonNumber, initial, teamCount, canEdit, onSaved }: Props) {
+export function SeasonConfigForm({ token, leagueId, seasonNumber, initial, teamCount, hasDivisions, canEdit, onSaved }: Props) {
     const [config, setConfig] = useState<SeasonConfig>({
         games_per_team: initial.games_per_team ?? DEFAULT_SEASON_CONFIG.games_per_team,
         postseason: initial.postseason ?? (teamCount >= 4 ? DEFAULT_SEASON_CONFIG.postseason : { teams: 2, series_lengths: [7] }),
@@ -109,7 +111,7 @@ export function SeasonConfigForm({ token, leagueId, seasonNumber, initial, teamC
                 ))}
             </fieldset>
             <p className="text-[11px] text-(--text-tertiary)">
-                Every team plays a balanced round robin of 3-game series. The best records make the postseason; ties go to run differential.
+                Every team plays a balanced round robin of 3-game series. {hasDivisions ? 'Division winners get the top postseason seeds, then the best records' : 'The best records make the postseason'}; ties go to run differential.
             </p>
             {error && <InlineError size="md">{error}</InlineError>}
             {canEdit && (

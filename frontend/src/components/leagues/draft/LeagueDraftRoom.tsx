@@ -7,7 +7,7 @@ import { DraftPositionModal, type DraftPositionOption } from '../../team_builder
 import { type PendingSlot, getSearchFiltersForSlot, pendingSlotHighlight, pendingSlotLabel } from '../../team_builder/draftSlot';
 import { PendingSlotChip } from '../../team_builder/PendingSlotChip';
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
-import { makeDraftPick, moveRosterPlayer, setMemberCpuControl, type League } from '../../../api/leagues';
+import { makeDraftPick, moveRosterPlayer, setSlotCpuControl, type League } from '../../../api/leagues';
 import type { RosterMove } from '../../../domain/roster';
 import { useResumeStalledDraft } from '../../../hooks/useResumeStalledDraft';
 import { useLeagueDraft } from '../../../hooks/useLeagueDraft';
@@ -43,7 +43,8 @@ type Props = {
     league: League;
     seasonNumber: number;
     token: string;
-    myMemberId: string | null;
+    /** The teams I manage. Empty for a spectator. */
+    mySlotIds: string[];
     isCommissioner: boolean;
     /** Back button / title the page puts at the start of the top bar, ahead of the draft status. */
     topBarLeading: ReactNode;
@@ -60,14 +61,14 @@ type Props = {
  * with picks as a list since the grid is too wide for a phone, and the teams slide up in a sheet
  * from a floating button so they can be checked without leaving the pool.
  */
-export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCommissioner, topBarLeading, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, onOpenBigBoard, onComplete }: Props) {
     const isDesktop = useMediaQuery('(min-width: 768px)');
     const [mobileTab, setMobileTab] = useState<MobileTab>('pool');
     const [isTeamSheetOpen, setIsTeamSheetOpen] = useState(false);
     const [mainTab, setMainTab] = useState<MainTab>('pool');
     const [confirmCard, setConfirmCard] = useState<CardDatabaseRecord | null>(null);
-    // The empty slot on my roster the drafter clicked - narrows the player pool to cards that fit it
-    const [pendingSlot, setPendingSlot] = useState<PendingSlot | null>(null);
+    // The empty slot the drafter clicked, and the team of theirs it's on
+    const [clickedSlot, setClickedSlot] = useState<{ teamSlotId: string | null; slot: PendingSlot } | null>(null);
     // The roster position being drafted into (or 'auto' / 'any' for an auto-pick / unslotted pick)
     const [picking, setPicking] = useState<string | null>(null);
     const [pickError, setPickError] = useState<string | null>(null);
@@ -76,14 +77,18 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
 
     const { data, setData, error, refresh } = useLeagueDraft(token, league.league_id, seasonNumber, isLive);
     const draft = data?.draft ?? null;
-    const view = useMemo(() => (draft ? draftView(draft, myMemberId) : null), [draft, myMemberId]);
+    const view = useMemo(() => (draft ? draftView(draft, mySlotIds) : null), [draft, mySlotIds]);
+    const isMember = mySlotIds.length > 0;
+    const activeSlotId = view?.activeSlotId ?? null;
+    // Narrows the player pool to cards that fit it, until another of my teams is up
+    const pendingSlot = clickedSlot && clickedSlot.teamSlotId === activeSlotId ? clickedSlot.slot : null;
     const pickSlots = useMemo(
         () => (draft?.picks ?? []).map(pick => pickCardRef(pick, league.settings)),
         [draft?.picks, league.settings],
     );
     const { cardMap, loading: cardsLoading } = useCardMap(pickSlots, token);
     // Only members can restart it
-    useResumeStalledDraft(token, league.league_id, seasonNumber, myMemberId && view?.isCpuUp ? draft?.next_pick ?? null : null, setData);
+    useResumeStalledDraft(token, league.league_id, seasonNumber, isMember && view?.isCpuUp ? draft?.next_pick ?? null : null, setData);
     // With one card per player, a pick takes the rest of that player's cards too
     const takenPlayerIds = useMemo(
         () => (league.settings.one_card_per_player ? (draft?.picks ?? []).flatMap(pick => pick.bref_id ?? []) : []),
@@ -117,9 +122,9 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
         [leagueFilters, pendingSlot],
     );
 
-    /** A click on an empty slot of my roster: open the player pool filtered to what fits it. */
+    /** A click on an empty slot of my active team: open the player pool filtered to what fits it. */
     function fillSlot(slot: PendingSlot) {
-        setPendingSlot(slot);
+        setClickedSlot({ teamSlotId: activeSlotId, slot });
         setMainTab('pool');
         setMobileTab('pool');
         setIsTeamSheetOpen(false);
@@ -133,7 +138,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
         try {
             setData(await makeDraftPick(token, league.league_id, seasonNumber, releaseCardId, rosterPosition));
             setConfirmCard(null);
-            setPendingSlot(null);
+            setClickedSlot(null);
         } catch (err) {
             setPickError(errorMessage(err));
             // A 409 means the board moved - the Realtime ping for that pick brings it up to date
@@ -142,12 +147,12 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
         }
     }
 
-    /** Hand my picks to the CPU, or take them back. */
-    async function setCpuPicking(memberId: string, enabled: boolean) {
+    /** Hand one of my teams' picks to the CPU, or take them back. */
+    async function setCpuPicking(slotId: string, enabled: boolean) {
         setSavingCpu(true);
         setPickError(null);
         try {
-            await setMemberCpuControl(token, league.league_id, memberId, enabled);
+            await setSlotCpuControl(token, league.league_id, slotId, enabled);
             await refresh();
         } catch (err) {
             setPickError(errorMessage(err));
@@ -176,8 +181,8 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
     }
 
     // Where the card picked from the pool can go, with its points impact - the clicked slot first
-    const myRoster = draft.my_roster;
-    const myPicks = draft.picks.filter(pick => pick.member_id === myMemberId);
+    const myRoster = activeSlotId ? draft.my_rosters[activeSlotId] ?? null : null;
+    const myPicks = draft.picks.filter(pick => pick.slot_id === activeSlotId);
     const currentPts = rosterPoints(myPicks);
     const { activePosition, activeRole } = pendingSlotHighlight(pendingSlot);
     const targetPosition = activePosition ?? activeRole;
@@ -198,7 +203,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
     const canPick = view.isMyTurn && !view.isComplete && picking === null;
     const fitsRoster = (card: CardDatabaseRecord) => !!myRoster && legalDraftSlots(card, myRoster, league.settings).length > 0;
     // Spectators (not in the league) and finished drafts have nothing to queue
-    const showQueue = !!myMemberId && !view.isComplete;
+    const showQueue = isMember && !view.isComplete;
     const queueIsPrimary = showQueue && !view.isMyTurn;
     const queueTabLabel = queue.queue.length ? `Queue ${queue.queue.length}` : 'Queue';
     const queuePanel = (
@@ -227,7 +232,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                 enableThumbnailView
                 compact
                 toolbarSlot={pendingSlot && (
-                    <PendingSlotChip label={pendingSlotLabel(pendingSlot)!} onDismiss={() => setPendingSlot(null)} />
+                    <PendingSlotChip label={pendingSlotLabel(pendingSlot)!} onDismiss={() => setClickedSlot(null)} />
                 )}
                 // One main action per card: Draft while I'm up, otherwise Queue (spectators keep the disabled Draft)
                 actionButton={queueIsPrimary ? undefined : {
@@ -257,20 +262,20 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
             <DraftTeamPanel
                 headerClassName={GUTTER_CLASS}
                 draft={draft}
+                view={view}
                 settings={league.settings}
-                myMemberId={myMemberId}
                 cards={cardMap}
                 isLoadingCards={cardsLoading}
                 pendingSlot={pendingSlot}
                 onFillSlot={view.isComplete ? undefined : fillSlot}
-                onMove={myMemberId ? movePlayer : undefined}
+                onMove={isMember ? movePlayer : undefined}
             />
         </div>
     );
 
     const draftBoardPanel = (
         <div className={`min-h-[60vh] overflow-hidden ${GUTTER_CLASS}`}>
-            <DraftBoard draft={draft} view={view} myMemberId={myMemberId} cards={cardMap} />
+            <DraftBoard draft={draft} view={view} cards={cardMap} />
         </div>
     );
 
@@ -280,31 +285,30 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                 <DraftClock
                     draft={draft}
                     view={view}
-                    myMemberId={myMemberId}
                     isCommissioner={isCommissioner}
                     autoPicking={picking === 'auto'}
                     onAutoPick={() => pick(null)}
-                    onHandToCpu={myMemberId ? () => setCpuPicking(myMemberId, true) : undefined}
+                    onHandToCpu={activeSlotId ? () => setCpuPicking(activeSlotId, true) : undefined}
                     handingToCpu={savingCpu}
                     onOpenBigBoard={onOpenBigBoard}
                 />
             </DraftTopBar>
-            <DraftPickStrip draft={draft} view={view} myMemberId={myMemberId} />
+            <DraftPickStrip draft={draft} view={view} />
             <div className={CONTENT_CLASS}>
                 {pickError && !confirmCard && <div className={`${GUTTER_CLASS} md:pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
 
-                {myMemberId && view.isCpuPickingForMe && !view.isComplete && (
-                    <div className={`${GUTTER_CLASS} md:pt-3`}>
+                {!view.isComplete && view.myCpuTeams.map(team => (
+                    <div key={team.slot_id} className={`${GUTTER_CLASS} md:pt-3`}>
                         <SoftNotice>
                             <div className="flex items-center justify-between gap-3">
-                                <span>The CPU is making your picks. It goes by its own judgment, not your queue.</span>
-                                <button type="button" onClick={() => setCpuPicking(myMemberId, false)} disabled={savingCpu} className={buttonClass('primary', 'sm', 'shrink-0')}>
+                                <span>The CPU is making {mySlotIds.length > 1 ? `${team.name}'s` : 'your'} picks. It goes by its own judgment, not your queue.</span>
+                                <button type="button" onClick={() => setCpuPicking(team.slot_id, false)} disabled={savingCpu} className={buttonClass('primary', 'sm', 'shrink-0')}>
                                     {savingCpu && <FaSpinner className="animate-spin" />} Take over
                                 </button>
                             </div>
                         </SoftNotice>
                     </div>
-                )}
+                ))}
 
                 {isDesktop ? (
                     <div className="grid grid-cols-3 items-start">
@@ -355,7 +359,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, myMemberId, isCom
                             <DraftTeamFab
                                 draft={draft}
                                 settings={league.settings}
-                                myMemberId={myMemberId}
+                                activeSlotId={activeSlotId}
                                 isMyTurn={view.isMyTurn && !view.isComplete}
                                 onClick={() => setIsTeamSheetOpen(true)}
                             />
