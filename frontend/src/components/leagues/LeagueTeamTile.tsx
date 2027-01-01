@@ -8,6 +8,8 @@ import { ActionMenu, type MenuAction } from '../shared/ActionMenu';
 import { CardFan, type FanCard } from '../shared/CardFan';
 import { Plate } from '../shared/Plate';
 import { TeamFieldBackdrop, TeamFieldName } from '../team_builder/TeamColorField';
+import type { Accolades } from './accolades';
+import { AccoladePlates } from './TeamAccolades';
 import { leagueInitials } from './leagueUi';
 import { SeatAvatar } from './SeatAvatar';
 
@@ -38,6 +40,8 @@ type LeagueTeamTileProps = {
     status?: string;
     /** Its club, division and card limit. */
     placement: string[];
+    /** What its manager has won with it. Null before its first finished season. */
+    accolades: Accolades | null;
     /** How many reasons it can't play, and what opens them. */
     problemCount: number;
     onShowProblems: () => void;
@@ -51,7 +55,7 @@ type LeagueTeamTileProps = {
 /** A team in the league's Members tab, dealt as a hand of its three best cards on the team's color, with where its
  *  points go and, along the bottom, who runs it and what can be done with it. */
 export function LeagueTeamTile({
-    slot, team, teamPath, preview, onVisible, role, status, placement, problemCount, onShowProblems, primaryAction, actions, isBusy,
+    slot, team, teamPath, preview, onVisible, role, status, placement, accolades, problemCount, onShowProblems, primaryAction, actions, isBusy,
 }: LeagueTeamTileProps) {
     const tileRef = useRef<HTMLDivElement>(null);
     const primary = team?.primary_color || NEUTRAL_TEAM_COLOR;
@@ -118,6 +122,9 @@ export function LeagueTeamTile({
                     </div>
                     <ActionMenu label={`Actions for ${team?.name ?? slot.display_name}`} actions={actions} disabled={isBusy} />
                 </div>
+                {accolades && (
+                    <div className="flex flex-wrap items-center gap-1"><AccoladePlates accolades={accolades} leagueId={slot.league_id} isShort /></div>
+                )}
                 {(problemCount > 0 || primaryAction) && (
                     <div className="flex flex-wrap items-center gap-2">
                         {problemCount > 0 && (

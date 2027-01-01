@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { FaListOl } from 'react-icons/fa6';
+import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import BackButton from '../shared/BackButton';
 import { Heading } from '../shared/Heading';
 import { PageSubtitle } from '../shared/PageSubtitle';
@@ -19,6 +20,7 @@ const HEADER_BAND_CLASS = '-mx-4 -mt-4 sm:-mx-8 border-b border-(--divider) bg-(
 const HEADER_CONTENT_CLASS = `px-4 py-4 sm:px-8 ${HEADER_GRID_CLASS}`;
 
 type Props = LeagueActionsProps & {
+    accoladesFor: AccoladesFor;
     onPickTeam: (slotId: string) => void;
     onBack: () => void;
     /** The page's tabs, along the band's bottom edge. None on a page inside the league (a player, a past season). */
@@ -27,7 +29,7 @@ type Props = LeagueActionsProps & {
 
 /** The top of a league's page, the same on every tab. The viewer's team is the headline, over a smaller league
  *  name; someone without one gets the league's name instead. */
-export function LeagueHeader({ onPickTeam, onBack, children, ...actions }: Props) {
+export function LeagueHeader({ accoladesFor, onPickTeam, onBack, children, ...actions }: Props) {
     const { state, shown, onOpenDraft } = actions;
     const { league, season, is_commissioner: isCommissioner } = state;
     const isVisitor = state.my_slot_ids.length === 0;
@@ -55,7 +57,7 @@ export function LeagueHeader({ onPickTeam, onBack, children, ...actions }: Props
                                 </button>
                             )}
                         </div>
-                        <MyLeagueTeam state={state} shown={shown} token={actions.token} onPick={onPickTeam} />
+                        <MyLeagueTeam state={state} shown={shown} accoladesFor={accoladesFor} onPick={onPickTeam} />
                     </div>
                     <LeagueStatusPanel {...actions} />
                 </div>

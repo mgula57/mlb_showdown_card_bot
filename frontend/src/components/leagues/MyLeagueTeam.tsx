@@ -1,14 +1,13 @@
 import { Link } from 'react-router-dom';
 import { FaUsers } from 'react-icons/fa6';
-import { fetchLeagueAllTimeStandings, type LeagueAllTimeTeam, type LeagueEntry, type LeagueSeason, type LeagueState, type LeagueTeam } from '../../api/leagues';
-import { usePolling } from '../../hooks/usePolling';
+import type { LeagueEntry, LeagueSeason, LeagueState, LeagueTeam } from '../../api/leagues';
+import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import { NEUTRAL_TEAM_COLOR } from '../../functions/colors';
 import { TeamLogo } from '../team_builder/TeamLogo';
 import CustomSelect from '../shared/CustomSelect';
 import { Heading } from '../shared/Heading';
 import { buttonClass } from '../shared/buttonStyles';
 import { AccoladeBanners, AccoladePlates } from './TeamAccolades';
-import { accoladesOf } from './accolades';
 import { teamStanding } from './season/seasonProgress';
 import { isDraftLeague, rosterPath } from './leagueUi';
 
@@ -17,7 +16,7 @@ type Props = {
     state: LeagueState;
     /** The season as far as it can be shown without spoiling a replay (`useRevealedSeason`). */
     shown: LeagueSeason | null;
-    token: string;
+    accoladesFor: AccoladesFor;
     onPick: (slotId: string) => void;
 };
 
@@ -25,18 +24,11 @@ type Identity = Pick<LeagueTeam | LeagueEntry, 'name' | 'abbreviation' | 'primar
 
 /** The viewer's team as the headline of a league's page: how it's doing, or what it still needs before the
  *  first season, and what they've won with it. Someone with several picks which one they're looking at. Nothing for someone looking in. */
-export function MyLeagueTeam({ state, shown, token, onPick }: Props) {
+export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
     const { league, season, teams, entries, slots, my_slot_ids: mySlotIds } = state;
     const [slotId, ...otherSlotIds] = mySlotIds;
-    // The last season whose result can be shown
-    const lastFinished = season ? season.season_number - (shown?.status === 'complete' ? 0 : 1) : 0;
-    const hasHistory = !!slotId && lastFinished > 0;
-    // A nice-to-have: without it, the header just has no accolades
-    const { data: standings } = usePolling<LeagueAllTimeTeam[]>(
-        () => (hasHistory ? fetchLeagueAllTimeStandings(token, league.league_id) : Promise.resolve([])), null, [league.league_id, hasHistory, lastFinished],
-    );
     if (!slotId) return null;
-    const accolades = standings && accoladesOf(standings, slotId, slots.find(slot => slot.slot_id === slotId)?.user_id ?? null, lastFinished);
+    const accolades = accoladesFor(slotId);
 
     const isDraft = isDraftLeague(league.settings);
     const identityOf = (id: string): Identity | undefined => teams.find(team => team.slot_id === id) ?? entries.find(entry => entry.slot_id === id);

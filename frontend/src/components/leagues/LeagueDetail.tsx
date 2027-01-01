@@ -3,6 +3,7 @@ import { FaChartSimple, FaClipboardList, FaClockRotateLeft, FaGear, FaScroll, Fa
 import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import { fetchLeague, type LeagueSeason, type LeagueState } from '../../api/leagues';
+import { useLeagueAccolades } from '../../hooks/useLeagueAccolades';
 import { useLeagueRecaps } from '../../hooks/useLeagueRecaps';
 import { usePostseasonReplay } from '../../hooks/usePostseasonReplay';
 import { usePolling } from '../../hooks/usePolling';
@@ -78,6 +79,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const { replay, close: closeReplay, revealedDay } = usePostseasonReplay(season, recapDay, isBehind);
     // New results wait for their replay
     const { shown, hidesResults } = useRevealedSeason(season, revealedDay);
+    const accoladesFor = useLeagueAccolades(state, shown, token);
 
     // No draft to show until the commissioner starts one, or ever in a league of brought teams
     const hasNoDraft = isDraftOpen && !!state && (!season || !isDraftLeague(state.league.settings));
@@ -151,6 +153,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
             <LeagueHeader
                 state={state}
                 shown={shown}
+                accoladesFor={accoladesFor}
                 onJoin={canJoin ? () => setIsJoinOpen(true) : undefined}
                 onPickTeam={pickTeam}
                 token={token}
@@ -176,6 +179,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             state={state}
                             token={token}
                             userId={userId}
+                            accoladesFor={accoladesFor}
                             onStateChange={setData}
                             onLeft={onBack}
                         />
@@ -190,6 +194,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             season={season}
                             token={token}
                             slotId={rosterSlotId}
+                            accoladesFor={accoladesFor}
                             onSelect={slotId => onNavigate(rosterPath(leagueId, slotId), true)}
                             onSaved={refresh}
                         />

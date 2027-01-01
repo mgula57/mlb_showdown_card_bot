@@ -20,6 +20,7 @@ import { InlineError } from '../shared/InlineError';
 import { Modal } from '../shared/Modal';
 import { ProblemList } from '../shared/ProblemList';
 import type { MenuAction } from '../shared/ActionMenu';
+import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import { useLeagueTeamPreviews } from '../../hooks/useLeagueTeamPreviews';
 import { buttonClass } from '../shared/buttonStyles';
 
@@ -29,6 +30,7 @@ type Props = {
     state: LeagueState;
     token: string;
     userId?: string;
+    accoladesFor: AccoladesFor;
     onStateChange: (state: LeagueState) => void;
     /** The caller gave up their last team. */
     onLeft: () => void;
@@ -37,7 +39,7 @@ type Props = {
 /** The league's teams as tiles, each with who runs it, and (commissioner) changing who runs a team and CPU teams. Without a draft, managers enter their teams here before each season. Visitors to a public
  *  league just see who's in. The rules have their own tab, and inviting people, answering requests
  *  and the league's own settings are in the Commissioner tab. */
-export function LeagueMembersTab({ state, token, userId, onStateChange, onLeft }: Props) {
+export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateChange, onLeft }: Props) {
     const { league, slots, is_commissioner: isCommissioner, is_head_commissioner: isHeadCommissioner } = state;
     const navigate = useNavigate();
     const [busy, setBusy] = useState<string | null>(null);
@@ -185,6 +187,7 @@ export function LeagueMembersTab({ state, token, userId, onStateChange, onLeft }
                 role={[role && COMMISSIONER_ROLE_LABEL[role], !slot.user_id && 'CPU', isMe && 'You'].filter(Boolean).join(' · ') || 'Member'}
                 status={status}
                 placement={slotPlacementNotes(slot, league.settings)}
+                accolades={accoladesFor(slot.slot_id)}
                 problemCount={problems.length}
                 onShowProblems={() => setOpened({ slotId: slot.slot_id, panel: 'problems' })}
                 primaryAction={primaryAction}

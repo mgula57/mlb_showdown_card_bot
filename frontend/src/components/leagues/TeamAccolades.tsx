@@ -53,20 +53,34 @@ function Banner({ label, className, style, children }: { label: string; classNam
 
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
-/** The rest as plates, its all-time place first. `bannerCountClass` shows the titles and finals as counts where the banners don't fit. */
-export function AccoladePlates({ accolades, leagueId, bannerCountClass }: { accolades: Accolades; leagueId: string; bannerCountClass: string }) {
+/** The seasons a count is made of, for its tooltip: "Champion: season 1, 3". */
+const inSeasons = (what: string, seasons: number[]) => `${what}: season ${seasons.join(', ')}`;
+
+type AccoladePlatesProps = {
+    accolades: Accolades;
+    leagueId: string;
+    /** On the title and final counts, e.g. to hide them where the banners show the same. */
+    bannerCountClass?: string;
+    /** Leaves out division titles and playoff trips, to fit one line of a tile. */
+    isShort?: boolean;
+};
+
+/** A team's accolades as plates: titles and lost finals, its all-time place, then the rest. */
+export function AccoladePlates({ accolades, leagueId, bannerCountClass = '', isShort = false }: AccoladePlatesProps) {
     const { titles, finalsLost, divisionTitles, playoffTrips, rank } = accolades;
     return (
         <>
             {titles.length > 0 && (
-                <Plate size="sm" variant="custom" className={`bg-(--gold) text-(--field-ink) ${bannerCountClass}`}><FaTrophy /> {counted(titles.length, 'title')}</Plate>
+                <Plate size="sm" variant="custom" title={inSeasons('Champion', titles)} className={`bg-(--gold) text-(--field-ink) ${bannerCountClass}`}><FaTrophy /> {counted(titles.length, 'title')}</Plate>
             )}
-            {finalsLost.length > 0 && <Plate size="sm" className={bannerCountClass}>{counted(finalsLost.length, 'final')} lost</Plate>}
+            {finalsLost.length > 0 && (
+                <Plate size="sm" title={inSeasons('Lost the final', finalsLost)} className={bannerCountClass}>{counted(finalsLost.length, 'final')} lost</Plate>
+            )}
             <Link to={`/leagues/${leagueId}/history/standings`} title="All-time standings" className="flex hover:opacity-80">
                 <Plate size="sm" variant="navy">{ordinal(rank)} all-time</Plate>
             </Link>
-            {divisionTitles > 0 && <Plate size="sm">{counted(divisionTitles, 'division title')}</Plate>}
-            {playoffTrips > 0 && <Plate size="sm">{counted(playoffTrips, 'playoff trip')}</Plate>}
+            {!isShort && divisionTitles > 0 && <Plate size="sm">{counted(divisionTitles, 'division title')}</Plate>}
+            {!isShort && playoffTrips > 0 && <Plate size="sm">{counted(playoffTrips, 'playoff trip')}</Plate>}
         </>
     );
 }
