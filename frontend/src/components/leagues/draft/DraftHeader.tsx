@@ -87,7 +87,7 @@ export function DraftClock({ draft, view, isCommissioner, autoPicking, onAutoPic
                 <button type="button" onClick={onOpenBigBoard} className={`${SECONDARY_SM} max-md:hidden`}>
                     <FaDisplay /> Big Board
                 </button>
-                {/* Phones hand over from the Members tab - there's no room for it here */}
+                {/* Phones hand over from the Teams tab - there's no room for it here */}
                 {onHandToCpu && !isComplete && !isCpuPickingForMe && (
                     <button type="button" onClick={onHandToCpu} disabled={handingToCpu || autoPicking} className={`${SECONDARY_SM} max-md:hidden`} title="The CPU makes all your picks until you take over again">
                         {handingToCpu ? <FaSpinner className="animate-spin" /> : <FaPersonWalkingArrowRight />} Step away

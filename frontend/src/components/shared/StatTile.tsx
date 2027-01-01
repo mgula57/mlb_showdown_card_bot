@@ -20,6 +20,8 @@ type StatTileProps = {
     label: ReactNode;
     value: ReactNode;
     size?: StatTileSize;
+    /** A few words on what it means, under the label. */
+    hint?: ReactNode;
     /** Blurs the value behind placeholder data (empty states). */
     blurred?: boolean;
     className?: string;
@@ -27,7 +29,7 @@ type StatTileProps = {
 
 /** A number over its caps label, the way a card prints a stat: the value in the upright condensed
  *  face with tabular figures, the label in the card-stat caps (see frontend/DESIGN.md). */
-export function StatTile({ label, value, size = 'tile', blurred = false, className = '' }: StatTileProps) {
+export function StatTile({ label, value, size = 'tile', hint, blurred = false, className = '' }: StatTileProps) {
     const classes = SIZE_CLASSES[size];
     return (
         <div className={`${classes.container} ${className}`}>
@@ -35,6 +37,7 @@ export function StatTile({ label, value, size = 'tile', blurred = false, classNa
                 {value}
             </span>
             <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>{label}</span>
+            {hint && <span className="text-[11px] leading-tight text-(--text-secondary)">{hint}</span>}
         </div>
     );
 }

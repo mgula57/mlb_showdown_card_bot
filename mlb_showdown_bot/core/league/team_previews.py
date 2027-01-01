@@ -1,4 +1,4 @@
-"""A league's teams at a glance, for the tiles in the Members tab: what each costs, where its points go and its best cards."""
+"""A league's teams at a glance, for the tiles in the Teams tab: what each costs, where its points go and its best cards."""
 
 from collections import defaultdict
 from typing import Optional

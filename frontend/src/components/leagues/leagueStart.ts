@@ -35,10 +35,10 @@ export function leagueStart({ league, slots, entries, season }: LeagueState): Le
     function note(): string {
         if (!hasEnoughTeams && isMlbSchedule) return `The MLB schedule needs all ${settings.team_count} teams. Invite more people, or turn on CPU teams.`;
         if (!hasEnoughTeams) return `You need at least 2 teams to ${isDraft ? 'draft' : 'play'}. Invite someone, or turn on CPU teams.`;
-        if (waitingOnClub.length > 0) return `Waiting on an MLB club for ${names(waitingOnClub)}. You can pick one for them in Members.`;
-        if (waitingOn.length > 0) return `Waiting on a team from ${names(waitingOn)}. In Members, you can have the CPU build one for anyone who can't make it.`;
+        if (waitingOnClub.length > 0) return `Waiting on an MLB club for ${names(waitingOnClub)}. You can pick one for them in Teams.`;
+        if (waitingOn.length > 0) return `Waiting on a team from ${names(waitingOn)}. In Teams, you can have the CPU build one for anyone who can't make it.`;
         if (misfits.length > 0) return `${misfits.length === 1 ? "A team doesn't" : `${misfits.length} teams don't`} fit the rules anymore: ${names(misfits)}. ${misfits.every(slot => !slot.user_id) ? 'Pick another roster for the CPU to play.' : 'They can edit or swap theirs, or you can have the CPU build one.'}`;
-        if (season) return isDraft ? '' : "Teams, lineups and settings carry over. Managers can still swap or edit their team in Members.";
+        if (season) return isDraft ? '' : "Teams, lineups and settings carry over. Managers can still swap or edit their team in the Teams tab.";
         const lockNote = isDraft ? 'The draft order is random, and nobody new can join after this.' : 'The season gets its own copy of each team, and nobody new can join after this.';
         if (!isOpen || openSeats <= 0) return lockNote;
         if (cpuFill) return `${openSeats === 1 ? 'A CPU team takes the open seat' : `CPU teams take the ${openSeats} open seats`} when you start. ${lockNote}`;

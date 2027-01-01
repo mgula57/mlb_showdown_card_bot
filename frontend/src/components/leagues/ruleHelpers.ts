@@ -1,6 +1,7 @@
-import { LEAGUE_AWARDS, type League, type LeagueRuleUpdate, type LeagueRulesSnapshot, type LeagueSeason, type LeagueSettings, type LeagueVisibility } from '../../api/leagues';
+import { LEAGUE_AWARDS, leagueGameRules, type League, type LeagueRuleUpdate, type LeagueRulesSnapshot, type LeagueSeason, type LeagueSettings, type LeagueVisibility } from '../../api/leagues';
+import { ruleValueLabel, type RuleDescriptor } from '../../api/gameRules';
 import { cleanPlayerFilters } from '../../domain/playerFilters';
-import { setOptionsForSource } from '../../domain/teamSets';
+import { setHasIcons, setOptionsForSource } from '../../domain/teamSets';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
 import { playerRestrictionsLabel } from '../team_builder/sim/challengeLabels';
 import { CARD_TEAM_LIMIT_LABEL, LEAGUE_AWARD_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leagueAwards, leaguePoolSource, setName } from './leagueUi';
@@ -47,7 +48,7 @@ export function leagueRulesProblems(
     ].filter(problem => problem !== false);
 }
 
-export const RULE_GROUPS = ['Format', 'Roster', 'Points', 'Player limits'] as const;
+export const RULE_GROUPS = ['Format', 'Roster', 'Points', 'Player limits', 'Simulation'] as const;
 
 export type LeagueRuleRow = {
     group: (typeof RULE_GROUPS)[number];
@@ -57,6 +58,8 @@ export type LeagueRuleRow = {
     key?: string;
     /** How it reads in a list of changes, when `value` leaves too much out. */
     changeValue?: string;
+    /** What the rule does, in a few words, for its tile. */
+    summary?: string;
     /** Left out of the rule tiles, since the page already says it elsewhere. */
     isDetail?: boolean;
 };
@@ -64,8 +67,12 @@ export type LeagueRuleRow = {
 export const PLAYERS_ALLOWED = 'Players allowed';
 const EDITIONS = 'Editions';
 
-/** Every rule as a label and its value, in the order they're shown. */
-export function leagueRuleRows({ settings, showdown_set: showdownSet, edition_ids: editionIds }: LeagueRulesSnapshot): LeagueRuleRow[] {
+/** Whether a simulation setting does anything with a set's cards: icons need a set that has them. */
+export const isSimRuleInSet = (rule: RuleDescriptor, showdownSet: string): boolean => rule.key !== 'icons' || setHasIcons(showdownSet);
+
+/** Every rule as a label and its value, in the order they're shown. `simCatalog` is `useLeagueGameRules`'; the
+ *  simulation settings are left out until it loads. */
+export function leagueRuleRows({ settings, showdown_set: showdownSet, edition_ids: editionIds }: LeagueRulesSnapshot, simCatalog: RuleDescriptor[] | null): LeagueRuleRow[] {
     const { roster_size, num_starters, min_bench, min_bullpen, pts_cap, luxury_tax, divisions = [] } = settings;
     const isDraft = isDraftLeague(settings);
     const filters = cleanPlayerFilters(settings.player_filters);
@@ -105,14 +112,19 @@ export function leagueRuleRows({ settings, showdown_set: showdownSet, edition_id
             key: JSON.stringify(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b))),
             isDetail: true,
         },
+        ...(simCatalog ?? []).map((rule): LeagueRuleRow => {
+            const isInSet = isSimRuleInSet(rule, showdownSet);
+            const value = (isInSet ? leagueGameRules(settings)[rule.key] : undefined) ?? rule.default;
+            return { group: 'Simulation', label: rule.label, value: ruleValueLabel(rule, value), summary: rule.summary, isDetail: !isInSet };
+        }),
     ];
 }
 
 export type LeagueRuleChange = { label: string; from: string; to: string };
 
 /** What's different between two sets of rules. */
-export function leagueRuleChanges(before: LeagueRulesSnapshot, after: LeagueRulesSnapshot): LeagueRuleChange[] {
-    const [old, current] = [before, after].map(rules => new Map(leagueRuleRows(rules).map(row => [row.label, row])));
+export function leagueRuleChanges(before: LeagueRulesSnapshot, after: LeagueRulesSnapshot, simCatalog: RuleDescriptor[] | null): LeagueRuleChange[] {
+    const [old, current] = [before, after].map(rules => new Map(leagueRuleRows(rules, simCatalog).map(row => [row.label, row])));
     return [...new Set([...old.keys(), ...current.keys()])].flatMap(label => {
         const [from, to] = [old.get(label), current.get(label)];
         const [fromValue, toValue] = [from, to].map(row => row?.changeValue ?? row?.value ?? 'None');
@@ -126,9 +138,11 @@ export function leagueRuleChanges(before: LeagueRulesSnapshot, after: LeagueRule
 }
 
 /** Each time the rules changed and what was different, newest first. `updates` are the rules that were replaced, oldest first. */
-export function leagueRuleUpdates(rules: LeagueRulesSnapshot, updates: LeagueRuleUpdate[]): { changed_at: string; changes: LeagueRuleChange[] }[] {
+export function leagueRuleUpdates(
+    rules: LeagueRulesSnapshot, updates: LeagueRuleUpdate[], simCatalog: RuleDescriptor[] | null,
+): { changed_at: string; changes: LeagueRuleChange[] }[] {
     return updates
-        .map(({ changed_at, rules: before }, i) => ({ changed_at, changes: leagueRuleChanges(before, updates[i + 1]?.rules ?? rules) }))
+        .map(({ changed_at, rules: before }, i) => ({ changed_at, changes: leagueRuleChanges(before, updates[i + 1]?.rules ?? rules, simCatalog) }))
         .filter(({ changes }) => changes.length > 0)
         .reverse();
 }

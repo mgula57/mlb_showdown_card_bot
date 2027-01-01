@@ -4,7 +4,7 @@ import { FaPenToSquare } from 'react-icons/fa6';
 import { SimResult } from '../../team_builder/sim/SimResult';
 import BackButton from '../../shared/BackButton';
 import type { League, LeagueSeason, LeagueTeam } from '../../../api/leagues';
-import { CHAMPION_PANEL_CLASS, isMlbScheduleLeague, rosterPath, managersByTeam } from '../leagueUi';
+import { CHAMPION_PANEL_CLASS, isMlbScheduleLeague, leagueTeamPath, managersByTeam } from '../leagueUi';
 import { Heading } from '../../shared/Heading';
 import { ManagerName } from '../../shared/ManagerName';
 import { Plate } from '../../shared/Plate';
@@ -42,9 +42,10 @@ type Props = {
  *  are in the league's header (`LeagueActions`). */
 export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, token, mySlotIds, canManage, isPast = false, onChange = () => {}, onBack }: Props) {
     const navigate = useNavigate();
-    // Whose results are open, until I switch which of my teams I'm looking at
-    const [focus, setFocus] = useState<{ mySlotId: string | undefined; abbr: string } | null>(null);
-    const focusAbbr = focus && focus.mySlotId === mySlotIds[0] ? focus.abbr : teams.find(team => team.slot_id === mySlotIds[0])?.abbreviation;
+    // Results open on my team. Without one in this season, on whichever team gets picked.
+    const [visitorFocus, setVisitorFocus] = useState<string>();
+    const myAbbr = teams.find(team => team.slot_id === mySlotIds[0])?.abbreviation;
+    const ownTeamKeys = useMemo(() => teams.filter(team => mySlotIds.includes(team.slot_id)).map(team => team.abbreviation), [teams, mySlotIds]);
     const isMine = (team: LeagueTeam) => mySlotIds.includes(team.slot_id);
     const champion = isPast ? teams.find(team => team.team_id === season.champion_team_id) : undefined;
 
@@ -112,12 +113,11 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                                             <div className="flex"><ManagerName manager={team.manager} /></div>
                                         </div>
                                         {team.is_ready ? <Plate variant="success" size="sm">Ready</Plate> : <Plate variant="outline" size="sm">Not ready</Plate>}
-                                        <ViewTeamButton leagueId={league.league_id} team={team} />
-                                        {isMine(team) && (
-                                            <button type="button" onClick={() => navigate(rosterPath(league.league_id, team.slot_id))} className={buttonClass('secondary', 'sm')}>
+                                        {isMine(team) ? (
+                                            <button type="button" onClick={() => navigate(leagueTeamPath(league.league_id, team.team_id))} className={buttonClass('secondary', 'sm')}>
                                                 <FaPenToSquare /> Edit lineup
                                             </button>
-                                        )}
+                                        ) : <ViewTeamButton leagueId={league.league_id} team={team} />}
                                     </div>
                                 ))}
                             </div>
@@ -132,8 +132,9 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                     <SimResult
                         summary={shown.summary}
                         fullWidth
-                        focusAbbr={focusAbbr}
-                        onFocusChange={abbr => setFocus({ mySlotId: mySlotIds[0], abbr })}
+                        focusAbbr={myAbbr ?? visitorFocus}
+                        onFocusChange={myAbbr ? undefined : setVisitorFocus}
+                        ownTeamKeys={ownTeamKeys}
                         inProgressLabel={inProgressLabel}
                         managers={managers}
                     />

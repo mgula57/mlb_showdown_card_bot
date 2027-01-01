@@ -26,6 +26,8 @@ const BLANK_HAND: FanCard[] = [0, 1, 2].map(i => ({ key: `blank-${i}`, name: nul
 
 type LeagueTeamTileProps = {
     slot: LeagueSlot;
+    /** The viewer runs it, which makes it stand out. */
+    isMine: boolean;
     /** The team it has now. Left out before there's one. */
     team?: Pick<LeagueTeam, 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'>;
     /** The team's page. Left out when the viewer can't open it. */
@@ -34,7 +36,7 @@ type LeagueTeamTileProps = {
     preview?: LeagueTeamPreview;
     /** Called when the tile comes on screen, to load its card images. */
     onVisible: (preview: LeagueTeamPreview) => void;
-    /** Who the manager is to the league: "Commissioner · You". */
+    /** Who the manager is to the league: "Commissioner". */
     role: string;
     /** What the team is waiting on, e.g. "No team yet". */
     status?: string;
@@ -52,10 +54,10 @@ type LeagueTeamTileProps = {
     isBusy: boolean;
 };
 
-/** A team in the league's Members tab, dealt as a hand of its three best cards on the team's color, with where its
+/** A team in the league's Teams tab, dealt as a hand of its three best cards on the team's color, with where its
  *  points go and, along the bottom, who runs it and what can be done with it. */
 export function LeagueTeamTile({
-    slot, team, teamPath, preview, onVisible, role, status, placement, accolades, problemCount, onShowProblems, primaryAction, actions, isBusy,
+    slot, isMine, team, teamPath, preview, onVisible, role, status, placement, accolades, problemCount, onShowProblems, primaryAction, actions, isBusy,
 }: LeagueTeamTileProps) {
     const tileRef = useRef<HTMLDivElement>(null);
     const primary = team?.primary_color || NEUTRAL_TEAM_COLOR;
@@ -99,7 +101,7 @@ export function LeagueTeamTile({
     const fieldClass = 'group relative isolate flex-1 flex flex-col overflow-hidden';
 
     return (
-        <div ref={tileRef} className="min-w-0 flex flex-col overflow-hidden rounded-trading-card border-[3px] border-(--card-edge) ring-1 ring-(--rule-strong) bg-(--background-secondary)">
+        <div ref={tileRef} className={`min-w-0 flex flex-col overflow-hidden rounded-trading-card border-[3px] border-(--card-edge) bg-(--background-secondary) ${isMine ? 'ring-3 ring-(--showdown-red)' : 'ring-1 ring-(--rule-strong)'}`}>
             {teamPath && team ? (
                 <Link
                     to={teamPath}
@@ -120,6 +122,7 @@ export function LeagueTeamTile({
                         <div className="text-[13px] font-bold text-(--text-primary) truncate">{slot.display_name}</div>
                         <div className="text-[11px] text-(--text-tertiary) truncate" title={[role, ...placement].join(' · ')}>{[role, ...placement].join(' · ')}</div>
                     </div>
+                    {isMine && <Plate variant="navy" size="sm">You</Plate>}
                     <ActionMenu label={`Actions for ${team?.name ?? slot.display_name}`} actions={actions} disabled={isBusy} />
                 </div>
                 {accolades && (

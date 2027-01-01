@@ -10,7 +10,7 @@ import { buttonClass } from '../shared/buttonStyles';
 import { RosterDeadlineModal } from './RosterDeadlineModal';
 import { NextSeasonModal } from './NextSeasonModal';
 import { leagueStart } from './leagueStart';
-import { errorMessage, isDraftLeague, isPastDeadline } from './leagueUi';
+import { errorMessage, isDraftLeague, isPastDeadline, leagueTeamsPath } from './leagueUi';
 
 export type LeagueActionsProps = {
     state: LeagueState;
@@ -110,7 +110,7 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
                 if (!ready || !myTeam) return { actions: [] };
                 return {
                     actions: myTeam.is_ready && !canTakeBack ? [] : [ready],
-                    note: !myTeam.is_ready ? 'Finalize your lineup and rotation in Rosters, then say when you\'re ready.'
+                    note: !myTeam.is_ready ? 'Finalize your lineup and rotation in Teams, then say when you\'re ready.'
                         : `${isPast ? 'The deadline has passed, so every team is ready.' : "You're ready."} You can still change your lineup until the commissioner starts the season.`,
                 };
             }
@@ -127,17 +127,17 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
         }
 
         if (status === 'regular' || status === 'postseason') {
-            if (!isCommissioner) return { actions: [], note: isVisitor ? undefined : 'The commissioner sims the games. You can change your lineup in Rosters between sims.' };
+            if (!isCommissioner) return { actions: [], note: isVisitor ? undefined : 'The commissioner sims the games. You can change your lineup in Teams between sims.' };
             return { actions: [{ key: 'sim', label: isRunning ? 'View progress' : 'Simulate', icon: <FaForward className="text-[10px]" />, onClick: onOpenSim }] };
         }
 
         // Complete, which waits for its replay too
         if (shown?.status !== 'complete' || isVisitor) return { actions: [] };
         const hasEntry = state.entries.some(entry => entry.slot_id === state.my_slot_ids[0]);
-        const openMembers = () => navigate(`/leagues/${leagueId}/members`);
+        const openTeams = () => navigate(leagueTeamsPath(leagueId));
         if (!isCommissioner) {
             return isDraft ? { actions: [] } : {
-                actions: [{ key: 'pick', label: hasEntry ? 'Change team' : 'Pick your next team', icon: <FaUsers />, onClick: openMembers }],
+                actions: [{ key: 'pick', label: hasEntry ? 'Change team' : 'Pick your next team', icon: <FaUsers />, onClick: openTeams }],
                 note: hasEntry ? `Your team carries over to season ${start.nextSeasonNumber}, unless you edit it or swap it first.` : `Season ${start.nextSeasonNumber} can't start without your team.`,
             };
         }

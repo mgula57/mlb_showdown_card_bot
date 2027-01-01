@@ -10,7 +10,7 @@ import { buttonClass } from '../shared/buttonStyles';
 import { PostseasonOutPlate } from '../team_builder/sim/PostseasonOutPlate';
 import { AccoladeBanners, AccoladePlates } from './TeamAccolades';
 import { teamPlace, teamStanding } from './season/seasonProgress';
-import { isDraftLeague, rosterPath } from './leagueUi';
+import { isDraftLeague, leagueTeamPath, leagueTeamsPath } from './leagueUi';
 
 type Props = {
     /** With the team being looked at first in `my_slot_ids`. */
@@ -37,7 +37,7 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
     const entry = team ? undefined : entries.find(({ slot_id }) => slot_id === slotId);
     const identity = team ?? entry;
     const needsTeam = !team && !isDraft && (!entry || entry.problems.length > 0);
-    const to = team ? (season?.status === 'drafting' ? undefined : rosterPath(league.league_id, slotId)) : entry && `/teams/${entry.team_id}`;
+    const to = team ? (season?.status === 'drafting' ? undefined : leagueTeamPath(league.league_id, team.team_id)) : entry && `/teams/${entry.team_id}`;
     const place = team && teamPlace(shown, team);
     const detail = team ? seasonDetail(shown, team)
         : entry ? (entry.problems.length > 0 ? "Doesn't fit the league's rules yet" : 'Entered for the next season')
@@ -59,7 +59,7 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
                 {(needsTeam || otherSlotIds.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2">
                         {needsTeam && (
-                            <Link to={`/leagues/${league.league_id}/members`} className={buttonClass('primary', 'sm')}>
+                            <Link to={leagueTeamsPath(league.league_id)} className={buttonClass('primary', 'sm')}>
                                 <FaUsers /> {entry ? 'Fix team' : 'Enter a team'}
                             </Link>
                         )}

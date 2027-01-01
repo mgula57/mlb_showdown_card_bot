@@ -224,7 +224,7 @@ export type SimTeamSeason = {
     longest_losing_streak: number;
 };
 
-/** Mirrors `SimClubRoster` (`club_roster.py`) — a club's depth chart for the My Team field view:
+/** Mirrors `SimClubRoster` (`club_roster.py`) — a club's depth chart for the Team Performance field view:
  *  a takeover club's drafted roster as it ran, or a followed real club's most-used players.
  *  Card ids only; `rotation` holds starters only (the bullpen is read off `roster`). */
 export type SimClubRoster = {
@@ -275,7 +275,7 @@ export type SeasonSimSummary = {
     /** Schedule keys of every club replaced by a builder team this run. Absent for summaries
      *  persisted before open sims existed. */
     takeover_abbrs?: string[];
-    /** Schedule key -> depth chart for the My Team field view: every takeover club's drafted
+    /** Schedule key -> depth chart for the Team Performance field view: every takeover club's drafted
      *  roster, plus a followed real club's most-used one. Absent on summaries persisted before
      *  roster snapshots existed. */
     club_rosters?: Record<string, SimClubRoster>;

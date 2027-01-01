@@ -11,7 +11,7 @@ import { LeagueAccessFields } from './LeagueAccessFields';
 import { LeagueCommissioners } from './LeagueCommissioners';
 import { CopyLinkButton, LeagueInvite } from './LeagueInvite';
 import { LeagueLookForm } from './LeagueLookForm';
-import { errorMessage, isMlbScheduleLeague } from './leagueUi';
+import { errorMessage, isMlbScheduleLeague, leagueTeamsPath } from './leagueUi';
 
 type Props = {
     state: LeagueState;
@@ -21,7 +21,7 @@ type Props = {
 };
 
 /** How the league is set up, for its commissioner: requests to join, its look, inviting people, who can join or view it, CPU teams, and who the commissioners are.
- *  Running it (starting, simming) is in the header, each team's own settings are in Members, and the rules have their own tab. */
+ *  Running it (starting, simming) is in the header, each team's own settings are in Teams, and the rules have their own tab. */
 export function LeagueCommissionerTab({ state, token, userId, onStateChange }: Props) {
     const { league, season } = state;
     // The settings being saved, which save as they're changed
@@ -89,7 +89,7 @@ export function LeagueCommissionerTab({ state, token, userId, onStateChange }: P
                 {isOpen && league.join_code && <LeagueInvite joinCode={league.join_code} />}
                 {!isOpen && (
                     <p className="text-[12px] text-(--text-secondary)">
-                        The league has started, so its seats are set. To bring in someone new, open a team's menu in <Link to={`/leagues/${league.league_id}/members`} className="font-bold text-(--showdown-blue) hover:underline">Members</Link> and invite a new manager.
+                        The league has started, so its seats are set. To bring in someone new, open a team's menu in <Link to={leagueTeamsPath(league.league_id)} className="font-bold text-(--showdown-blue) hover:underline">Teams</Link> and invite a new manager.
                     </p>
                 )}
                 <div className="flex flex-col gap-2 w-full max-w-xl">

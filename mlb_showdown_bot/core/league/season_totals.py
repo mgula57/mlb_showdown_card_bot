@@ -7,6 +7,7 @@ from typing import Iterable, Optional
 from ..shared.player_position import PlayerType, PositionSlot
 from ..simulation.matchup_odds import MatchupOdds
 from ..simulation.player import SimPlayer
+from ..simulation.rules import SEASON_RULES, GameRules
 from ..simulation.stats import StatCategory, real_card_id
 from ..simulation.team import SimTeam
 from .bracket import BracketConfig, LeagueBracket
@@ -19,9 +20,11 @@ class LeagueSeasonTotals:
     CHAMPION = 'CHAMPION'
 
     def __init__(self, state: dict, teams: dict[str, SimTeam], team_rows: list[dict], builder_teams: Iterable, games: list[dict],
-                 is_complete: bool, champion_key: Optional[str]) -> None:
-        """`team_rows` are `get_league_teams`', and `games` every final game. `champion_key` is None until there is one."""
+                 is_complete: bool, champion_key: Optional[str], rules: GameRules = SEASON_RULES) -> None:
+        """`team_rows` are `get_league_teams`', and `games` every final game. `champion_key` is None until there is one.
+        `rules` are what its games were played under."""
         self.state = state
+        self.rules = rules
         self.teams = teams
         self.games = sorted(games, key=lambda game: game['game_index'])
         self.is_complete = is_complete
@@ -154,7 +157,7 @@ class LeagueSeasonTotals:
     def _expected(self, players: dict[str, SimPlayer], totals: dict[str, dict]) -> dict[str, dict[str, float]]:
         """Player -> the chance of each result per plate appearance, against everyone else's hitters or pitchers
         in proportion to how much they've played."""
-        odds = MatchupOdds()
+        odds = MatchupOdds(self.rules)
         facing: dict[PlayerType, dict[str, list[tuple[SimPlayer, float]]]] = {PlayerType.HITTER: defaultdict(list), PlayerType.PITCHER: defaultdict(list)}
         for player_id, stats in totals.items():
             if player_id in players:

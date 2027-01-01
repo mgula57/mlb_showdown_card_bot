@@ -12,6 +12,7 @@ import { ChoiceCards, type ChoiceCardOption } from '../shared/ChoiceCards';
 import { ChoiceRow } from '../shared/ChoiceRow';
 import { PlayerRestrictionFields } from '../team_builder/PlayerRestrictionFields';
 import { setOptionsForSource } from '../../domain/teamSets';
+import { SimulationRulesSection } from './SimulationRulesSection';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
 import { DEFAULT_LEAGUE_AWARDS, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, LEAGUE_AWARDS, type LeagueCardTeamLimit, type LeaguePoolSource, type LeagueRosterMode, type LeagueRulesSnapshot, type LeagueScheduleSource, type LeagueSettings, type LeagueTeamOverlap, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
 import { CARD_TEAM_LIMIT_LABEL, LEAGUE_AWARD_LABEL, POOL_SOURCE_LABEL, TEAM_OVERLAP_LABEL, isDraftLeague, isMlbScheduleLeague, leagueAwards, leaguePoolSource, setName as showdownSetName } from './leagueUi';
@@ -32,7 +33,7 @@ const DIVISION_NAMES = ['East', 'West', 'Central', 'North', 'South', 'Atlantic',
 const CARD_TEAM_LIMIT_HINT: Record<LeagueCardTeamLimit, string> = {
     none: 'Teams can use cards from any club.',
     club: "Each team can only use cards from its MLB club's franchise, old names included (Expos cards for the Nationals).",
-    custom: 'You choose which clubs each team can use cards from, in Members.',
+    custom: 'You choose which clubs each team can use cards from, in Teams.',
 };
 const ROSTER_MODE_OPTIONS: ChoiceCardOption<LeagueRosterMode>[] = [
     { value: 'draft', label: 'Draft', detail: 'Take turns picking from one card pool' },
@@ -73,7 +74,7 @@ type LeagueRulesFormProps = {
     managers?: { fields: ReactNode; summary: (string | false)[] };
 };
 
-/** A league's rules - card pool, schedule, roster and points - for creating one and for changing them later. */
+/** A league's rules - card pool, schedule, roster, points and simulation - for creating one and for changing them later. */
 export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocked = false, minTeams = MIN_TEAMS, lockedTeams = null, managers }: LeagueRulesFormProps) {
     const { settings, edition_ids: editionIds } = rules;
     const update = (patch: Partial<LeagueSettings>) => onChange({ ...rules, settings: { ...settings, ...patch } });
@@ -84,6 +85,8 @@ export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocke
     const isReleasePool = poolSource === 'RELEASE';
     const setOptions = isReleasePool ? [] : setOptionsForSource(poolSource);
     const showdownSet = availableSet(settings, rules.showdown_set);
+    // Releases bring their own set, which the league takes on once it's saved
+    const poolSet = (isReleasePool && editionOptions?.find(option => editionIds.includes(option.value))?.showdownSet) || showdownSet;
     const isMlbSchedule = isMlbScheduleLeague(settings);
     const divisions = settings.divisions ?? [];
     const cardTeamLimit = settings.card_team_limit ?? 'none';
@@ -253,7 +256,7 @@ export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocke
                                 options={[0, 2, 3, 4, 5, 6, 8].map(count => ({ id: count, label: count === 0 ? 'None' : String(count) }))}
                                 value={divisions.length}
                                 onChange={count => update({ divisions: DIVISION_NAMES.slice(0, count).map((name, i) => divisions[i] ?? name) })}
-                                hint={divisions.length > 0 ? 'Put teams in them from Members. Any left over are spread evenly when the season starts.' : undefined}
+                                hint={divisions.length > 0 ? 'Put teams in them from the Teams tab. Any left over are spread evenly when the season starts.' : undefined}
                             />
                             {divisions.length > 0 && (
                                 <div className="grid grid-cols-2 gap-3">
@@ -364,6 +367,8 @@ export function LeagueRulesForm({ rules, onChange, editionOptions, isSourceLocke
                     />
                 ))}
             </FormSection>
+
+            <SimulationRulesSection settings={settings} showdownSet={poolSet} onChange={game_rules => update({ game_rules })} />
         </>
     );
 }

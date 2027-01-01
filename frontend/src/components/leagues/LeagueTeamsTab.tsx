@@ -22,6 +22,7 @@ import { Modal } from '../shared/Modal';
 import { ProblemList } from '../shared/ProblemList';
 import type { MenuAction } from '../shared/ActionMenu';
 import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
+import { useLeagueGameRules } from '../../hooks/useLeagueGameRules';
 import { useLeagueTeamPreviews } from '../../hooks/useLeagueTeamPreviews';
 import { buttonClass } from '../shared/buttonStyles';
 
@@ -37,10 +38,10 @@ type Props = {
     onLeft: () => void;
 };
 
-/** The league's teams as tiles, each with who runs it, and (commissioner) changing who runs a team and CPU teams. Without a draft, managers enter their teams here before each season. Visitors to a public
+/** The league's teams as tiles, each opening its roster (`LeagueTeamRoster`), with who runs it, and (commissioner) changing who runs a team and CPU teams. Without a draft, managers enter their teams here before each season. Visitors to a public
  *  league just see who's in. The rules have their own tab, and inviting people, answering requests
  *  and the league's own settings are in the Commissioner tab. */
-export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateChange, onLeft }: Props) {
+export function LeagueTeamsTab({ state, token, userId, accoladesFor, onStateChange, onLeft }: Props) {
     const { league, slots, is_commissioner: isCommissioner, is_head_commissioner: isHeadCommissioner } = state;
     const navigate = useNavigate();
     const [busy, setBusy] = useState<string | null>(null);
@@ -69,15 +70,17 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
     const { misfits } = leagueStart(state);
     const placementLabel = isMlbSchedule ? 'Change club' : (league.settings.divisions ?? []).length > 0 ? 'Change division' : 'Limit its cards';
     const showsTeamRules = isEnteringTeams && mySlots.length > 0;
-    const [lastRuleChange] = isBetweenSeasons ? leagueRuleUpdates(league, league.rule_changes) : [];
+    const { catalog: simCatalog } = useLeagueGameRules();
+    const [lastRuleChange] = isBetweenSeasons ? leagueRuleUpdates(league, league.rule_changes, simCatalog) : [];
 
     const shownTeams = isEnteringTeams ? state.entries : state.teams;
     const { previews, loadImages } = useLeagueTeamPreviews(
         token, league.league_id, [state.season?.season_id, state.season?.status, ...shownTeams.map(team => team.team_id)].join(),
     );
 
-    // Playing a real schedule, each seat is a club's. Without the clubs (MLB couldn't be reached) they're one list
-    const { divisions, withoutClub } = seatsByDivision(isMlbSchedule ? state.mlb_clubs : [], slots);
+    // Without the clubs of a real schedule (MLB couldn't be reached) they're one list
+    const divisions = seatsByDivision(state);
+    const openSeatTiles = Array.from({ length: isOpen ? Math.max(0, openSeats) : 0 }, (_, i) => <OpenSeatTile key={`open-${i}`} note={cpuFill ? 'CPU if nobody joins' : undefined} />);
 
     async function run(key: string, action: () => Promise<void>) {
         setBusy(key);
@@ -189,11 +192,12 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
             <LeagueTeamTile
                 key={slot.slot_id}
                 slot={slot}
+                isMine={isMe}
                 team={team}
                 teamPath={team && canViewTeams ? leagueTeamPath(league.league_id, team.team_id) : undefined}
                 preview={team && previews?.get(team.team_id)}
                 onVisible={loadImages}
-                role={[role && COMMISSIONER_ROLE_LABEL[role], !slot.user_id && 'CPU', isMe && 'You'].filter(Boolean).join(' · ') || 'Member'}
+                role={[role && COMMISSIONER_ROLE_LABEL[role], !slot.user_id && 'CPU'].filter(Boolean).join(' · ') || 'Member'}
                 status={status}
                 placement={slotPlacementNotes(slot, league.settings)}
                 accolades={accoladesFor(slot.slot_id)}
@@ -245,23 +249,15 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                         <FaArrowRotateRight className={busy === 'check' ? 'animate-spin' : ''} /> Check teams again
                     </button>
                 )}
-                {divisions.length > 0 ? (
-                    <div className="flex flex-col gap-4 mt-2">
-                        {withoutClub.length > 0 && (
-                            <SeatGroup label="No club yet">{withoutClub.map(renderSlot)}</SeatGroup>
-                        )}
-                        {divisions.map(({ name, seats, openClubs }) => (
-                            <SeatGroup key={name} label={name} openClubs={openClubs.map(club => club.abbreviation)}>
-                                {seats.map(renderSlot)}
-                            </SeatGroup>
-                        ))}
-                    </div>
-                ) : (
-                    <SeatGroup>
-                        {slots.map(renderSlot)}
-                        {isOpen && Array.from({ length: Math.max(0, openSeats) }, (_, i) => <OpenSeatTile key={`open-${i}`} note={cpuFill ? 'CPU if nobody joins' : undefined} />)}
-                    </SeatGroup>
-                )}
+                <div className="flex flex-col gap-4 mt-2">
+                    {divisions.map(({ name, seats, openClubs, isMine }) => (
+                        <SeatGroup key={name} label={isMine ? `${name} · Your division` : name} openClubs={openClubs.map(club => club.abbreviation)}>
+                            {seats.map(renderSlot)}
+                            {!name && openSeatTiles}
+                        </SeatGroup>
+                    ))}
+                    {divisions[0].name && !isMlbSchedule && openSeatTiles.length > 0 && <SeatGroup label="Open seats">{openSeatTiles}</SeatGroup>}
+                </div>
                 {isCommissioner && isOpen && openSeats > 0 && (isAddingTeam ? (
                     <ManagerPicker
                         people={people}
@@ -347,7 +343,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
     );
 }
 
-/** A grid of team tiles, under their division's name when the league has clubs, with the clubs nobody has listed below:
+/** A grid of team tiles, under their division's name when the league has them, with the clubs nobody has listed below:
  *  a real schedule has up to 30, too many for a tile each. */
 function SeatGroup({ label, openClubs = [], children }: { label?: string; openClubs?: string[]; children: ReactNode }) {
     return (

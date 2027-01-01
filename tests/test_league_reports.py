@@ -16,7 +16,9 @@ from mlb_showdown_bot.core.league import LeagueCardPoints, LeagueCardRuns, Leagu
 from mlb_showdown_bot.core.league.season_totals import LeagueSeasonTotals
 from mlb_showdown_bot.core.shared.player_position import PlayerType
 from mlb_showdown_bot.core.simulation.fielding import FieldingGroup, FieldingLine, FieldingTally, RunExpectancy
+from mlb_showdown_bot.core.shared.hand import Hand
 from mlb_showdown_bot.core.simulation.matchup_odds import MatchupOdds
+from mlb_showdown_bot.core.simulation.rules import GameRules
 from mlb_showdown_bot.core.simulation.inning import Inning
 from mlb_showdown_bot.core.simulation.plate_appearance import PlateAppearance, Roll
 from mlb_showdown_bot.core.simulation.result import Result
@@ -55,6 +57,13 @@ check("more control wins more pitches", odds.pitcher_advantage(6, 10) > odds.pit
 check("a better pitcher holds a hitter down", odds.against(hitter, [(ace, 1)])['hr'] < odds.against(hitter, [(scrub, 1)])['hr'])
 check("a hitter and a pitcher see the same matchup", all(abs(odds.against(hitter, [(ace, 1)])[key] - odds.against(ace, [(hitter, 1)])[key]) < 1e-9 for key in ('hr', 'so', 'bb', 'gb')))
 check("no opponents, no odds", odds.against(hitter, []) == {})
+
+by_hand = MatchupOdds(GameRules.league(platoon_roll_adjustment=2))
+hitter.hand, ace.hand, scrub.hand = Hand.RIGHT, Hand.RIGHT, Hand.LEFT
+check("a same-handed pitcher has the edge", by_hand.against(hitter, [(ace, 1)])['hr'] < odds.against(hitter, [(ace, 1)])['hr'])
+check("an opposite-handed hitter does", by_hand.against(hitter, [(scrub, 1)])['hr'] > odds.against(hitter, [(scrub, 1)])['hr'])
+check("handed odds still add up", abs(sum(by_hand.against(hitter, [(ace, 1), (scrub, 2)]).values()) - 1) < 1e-9)
+check("and both sides still agree", all(abs(by_hand.against(hitter, [(ace, 1)])[key] - by_hand.against(ace, [(hitter, 1)])[key]) < 1e-9 for key in ('hr', 'so', 'bb', 'gb')))
 
 # ----------------------------------------------------------
 print("\nFIELDING")

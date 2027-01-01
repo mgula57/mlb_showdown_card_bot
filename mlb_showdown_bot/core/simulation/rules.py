@@ -2,7 +2,7 @@
 
 `GameRules` says what the game allows. Who makes each call is a separate question, answered by the
 game's controller (`controller.py`). Every game takes one: `Game.simulate(rules=...)`. A season keeps
-its rules on `SeasonSimulationConfig.rules`, a live game on `LiveMatchSettings.rules`, a Faceoff on
+its rules on `SeasonSimulationConfig.rules`, a league on `LeagueSettings.game_rules`, a live game on `LiveMatchSettings.rules`, a Faceoff on
 its result. So a rule added here reaches every kind of game without new plumbing.
 
 Games come in two kinds (`GameKind`), each with its preset: a season sim, and a tabletop game (a
@@ -16,7 +16,7 @@ ADDING A RULE
      `game.rules` / `team.rules`, never from a separate argument.
   3. Set it in a preset (`season`, `tabletop`) if one of them plays by it.
   4. If players choose it, give the field `json_schema_extra=_choosable(...)`: its section
-     (`RuleSection`, the editor's grouping), label, help line, options, and the kinds of game it's chosen for (leave a kind out when its games can't
+     (`RuleSection`, the editor's grouping), label, help line, a summary of a few words, options, and the kinds of game it's chosen for (leave a kind out when its games can't
      use it, like a dice nudge the live board wouldn't show). That puts it in
      `GameRules.catalog()`, which every rules editor (Account page, game and season setup) draws
      itself from, and in what a saved ruleset keeps (`saved_choices`). The client sends it in a
@@ -34,8 +34,8 @@ from ..card.utils.shared_functions import convert_number_to_ordinal
 class GameKind(str, Enum):
     """The kinds of game a player sets rules for, each with its preset (`GameRules.preset`)."""
 
-    # SEASON SIMS: OPEN SIMS, LOBBIES, A TEAM TAKING OVER A CLUB (AND LEAGUE SEASONS, WHICH DON'T
-    # TAKE CHOICES YET)
+    # SEASON SIMS: OPEN SIMS, LOBBIES, A TEAM TAKING OVER A CLUB, AND LEAGUE SEASONS (WHOSE
+    # COMMISSIONER CHOOSES, OVER `GameRules.league`)
     SEASON = 'season'
     # LIVE GAMES AND FACEOFFS: THE DICE ARE SHOWN
     TABLETOP = 'tabletop'
@@ -87,6 +87,8 @@ class RuleDescriptor(BaseModel):
     section: RuleSectionDescriptor
     label: str
     description: str
+    # WHAT IT DOES IN A FEW WORDS, FOR A TILE SHOWING ITS VALUE
+    summary: str
     # A TOGGLE IS ON/OFF; A CHOICE PICKS ONE OF `options`.
     kind: Literal['toggle', 'choice']
     options: list[RuleOption] = []
@@ -98,7 +100,7 @@ class RuleDescriptor(BaseModel):
 
 def _choosable(
     section: RuleSection, label: str, description: str, options: Optional[list[tuple[Any, str]]] = None,
-    game_kinds: tuple[GameKind, ...] = tuple(GameKind),
+    game_kinds: tuple[GameKind, ...] = tuple(GameKind), *, summary: str,
 ) -> dict:
     """A field's metadata for the rules editor. Marks it as a rule players choose."""
     return {
@@ -106,6 +108,7 @@ def _choosable(
         'section': section.value,
         'label': label,
         'description': description,
+        'summary': summary,
         'options': [{'value': value, 'label': text} for value, text in (options or [])],
         'game_kinds': [kind.value for kind in game_kinds],
     }
@@ -124,6 +127,7 @@ class GameRules(BaseModel):
     icons: bool = Field(False, json_schema_extra=_choosable(
         RuleSection.CARDS, 'Icons',
         'Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none.',
+        summary='Special abilities on the cards',
     ))
     fatigue: FatigueRule = Field(FatigueRule.MANAGED, json_schema_extra=_choosable(
         RuleSection.PITCHING, 'Pitcher fatigue',
@@ -133,6 +137,7 @@ class GameRules(BaseModel):
             (FatigueRule.ALWAYS.value, 'Every club'),
             (FatigueRule.OFF.value, 'Off'),
         ],
+        summary='Tired pitchers lose Control',
     ))
     # SMALL RANDOM +/- NUDGES ON THE PITCH AND SWING, A STAND-IN FOR STRATEGY CARDS
     # (`PlateAppearance.random_plus_or_minus_to_roll`). OFF WHEREVER THE DICE ARE SHOWN, SO THEY'RE
@@ -140,6 +145,7 @@ class GameRules(BaseModel):
     random_roll_adjustments: bool = Field(True, json_schema_extra=_choosable(
         RuleSection.DICE, 'Random roll nudges',
         'Now and then a pitch or swing roll moves up or down 1 to 3, a stand-in for strategy cards, so the same matchup doesn\'t always play out the same way.',
+        summary='Some rolls shift by 1 to 3',
         game_kinds=(GameKind.SEASON,),
     ))
     # HANDEDNESS: HOW MANY PIPS A SAME- OR OPPOSITE-HANDED MATCHUP SHIFTS THE PITCH AND SWING
@@ -148,6 +154,7 @@ class GameRules(BaseModel):
         RuleSection.DICE, 'Handedness',
         'Same-handed matchups (RHP vs RHB, LHP vs LHB) move the pitch and swing rolls toward the pitcher; opposite-handed ones, including every switch hitter, toward the hitter. 1 is roughly real career platoon splits.',
         [(0, 'Off'), (1, '1'), (2, '2'), (3, '3')],
+        summary='Roll edge for lefty/righty matchups',
         game_kinds=(GameKind.SEASON,),
     ))
     # THE FIRST INNING A BACKUP (A BENCH PLAYER BOUGHT AT THE BENCH DISCOUNT) CAN TAKE THE FIELD OR
@@ -156,6 +163,7 @@ class GameRules(BaseModel):
         RuleSection.SUBSTITUTIONS, 'Backups come in',
         'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before.',
         [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
+        summary='First inning bench players can enter',
     ))
 
     # ------------------------------------------------------------------
@@ -164,8 +172,14 @@ class GameRules(BaseModel):
 
     @classmethod
     def season(cls, **overrides: Any) -> 'GameRules':
-        """Season, postseason and league games: the sim as it has always played."""
+        """Season and postseason games: the sim as it has always played."""
         return cls.model_validate(overrides)
+
+    @classmethod
+    def league(cls, **overrides: Any) -> 'GameRules':
+        """League games. A `season` whose pitchers all tire: the sim's manager runs every club, so under
+        MANAGED nobody would."""
+        return cls.season(**{'fatigue': FatigueRule.ALWAYS, **overrides})
 
     @classmethod
     def tabletop(cls, **overrides: Any) -> 'GameRules':
@@ -225,6 +239,7 @@ class GameRules(BaseModel):
                 section=RuleSectionDescriptor(key=section, label=section.label),
                 label=meta['label'],
                 description=meta['description'],
+                summary=meta['summary'],
                 kind='toggle' if cls.model_fields[key].annotation is bool else 'choice',
                 options=meta['options'],
                 game_kinds=game_kinds,

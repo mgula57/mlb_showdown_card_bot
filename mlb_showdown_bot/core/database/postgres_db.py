@@ -14748,6 +14748,9 @@ class PostgresDB:
 
     _LEAGUE_RULE_CHANGES_KEPT = 5
 
+    def _with_league_rule_change(self, changes: list[dict], replaced: dict) -> list[dict]:
+        return [*changes, {'changed_at': datetime.now(timezone.utc).isoformat(), 'rules': replaced}][-self._LEAGUE_RULE_CHANGES_KEPT:]
+
     def set_league_rules(self, league_id: str, rules: dict, clubs: dict[str, str | None], replaced: dict | None = None) -> bool:
         """Replace a league's rules (`LeagueRules.as_row`) and give `clubs`' slots their new club codes. `replaced`
         is the old rules, to keep for showing members what changed. False if a season is under way, or
@@ -14771,7 +14774,7 @@ class PostgresDB:
                     raise _LeagueWriteRejected()
                 changes = league['rule_changes']
                 if replaced is not None:
-                    changes = [*changes, {'changed_at': datetime.now(timezone.utc).isoformat(), 'rules': replaced}][-self._LEAGUE_RULE_CHANGES_KEPT:]
+                    changes = self._with_league_rule_change(changes, replaced)
                 cur.execute(
                     """
                     UPDATE internal.league SET settings = %s, showdown_set = %s, edition_ids = %s::uuid[], rule_changes = %s, updated_at = NOW()
@@ -14781,6 +14784,38 @@ class PostgresDB:
                 )
                 for slot_id, club in clubs.items():
                     cur.execute("UPDATE internal.league_slot SET mlb_club = %s WHERE slot_id = %s::uuid AND league_id = %s::uuid", (club, slot_id, league_id))
+        except _LeagueWriteRejected:
+            return False
+        return True
+
+    def set_league_game_rules(self, league_id: str, season_id: str, game_rules: dict, replaced: dict) -> bool:
+        """Change the simulation settings of a league and of the season it has under way. `replaced` is the rules
+        they were part of, as in `set_league_rules`. False once the season has played a game or is playing one."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                cur.execute("SELECT rule_changes FROM internal.league WHERE league_id = %s::uuid FOR UPDATE", (league_id,))
+                league = cur.fetchone()
+                # A SIM CLAIMS THIS SAME ROW BEFORE IT READS THE RULES, SO IT EITHER STOPS THIS OR PLAYS BY IT
+                cur.execute(
+                    f"""
+                    UPDATE internal.league_season SET rules = jsonb_set(rules, '{{settings,game_rules}}', %s)
+                     WHERE season_id = %s::uuid AND league_id = %s::uuid
+                       AND status IN ('drafting', 'setup', 'regular') AND last_day = 0
+                       AND (job_status <> 'running' OR job_started_at < NOW() - INTERVAL '{self._LEAGUE_JOB_STALE_MINUTES} minutes')
+                    """,
+                    (extras.Json(game_rules), season_id, league_id),
+                )
+                if league is None or cur.rowcount == 0:
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    """
+                    UPDATE internal.league SET settings = jsonb_set(settings, '{game_rules}', %s), rule_changes = %s, updated_at = NOW()
+                     WHERE league_id = %s::uuid
+                    """,
+                    (extras.Json(game_rules), extras.Json(self._with_league_rule_change(league['rule_changes'], replaced)), league_id),
+                )
         except _LeagueWriteRejected:
             return False
         return True

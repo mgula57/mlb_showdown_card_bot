@@ -45,6 +45,8 @@ export type RuleDescriptor = {
     section: { key: RuleSectionKey; label: string };
     label: string;
     description: string;
+    /** What it does in a few words, for a tile showing its value. */
+    summary: string;
     /** `toggle` is on/off; `choice` picks one of `options`. */
     kind: "toggle" | "choice";
     options: { value: RuleValue; label: string }[];
@@ -88,6 +90,13 @@ export function rulesBySection(catalog: RuleDescriptor[]): { key: RuleSectionKey
 /** The rules chosen for one kind of game. */
 export const rulesForKind = (catalog: RuleDescriptor[], gameKind: GameKind): RuleDescriptor[] =>
     catalog.filter((rule) => rule.game_kinds.includes(gameKind));
+
+/** The rules a league chooses: a season's, except that the sim runs every club, so fatigue is on for all of
+ *  them or off. Matches `GameRules.league()`. */
+export const leagueRuleCatalog = (catalog: RuleDescriptor[]): RuleDescriptor[] =>
+    rulesForKind(catalog, "season").map((rule) => (rule.key === "fatigue"
+        ? { ...rule, default: "always", options: rule.options.filter((option) => option.value !== "managed") }
+        : rule));
 
 /** "season sims only" for a rule some kinds of game don't use; null when every kind does. */
 export function ruleScopeLabel(rule: RuleDescriptor): string | null {

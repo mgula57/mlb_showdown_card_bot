@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FaPlay, FaSpinner } from 'react-icons/fa6';
 import { runItBack, startDraft, type League } from '../../api/leagues';
+import { useLeagueGameRules } from '../../hooks/useLeagueGameRules';
 import { ChoiceCards, type ChoiceCardOption } from '../shared/ChoiceCards';
 import { InlineError } from '../shared/InlineError';
 import { Modal } from '../shared/Modal';
@@ -29,10 +30,11 @@ type Props = {
 /** How a draft league starts its next season: with the teams it has, or a new draft. Leagues of brought teams don't
  *  need to ask, since theirs carry over unless a manager changes one. */
 export function NextSeasonModal({ league, seasonNumber, token, onKept, onDraftStarted, onClose }: Props) {
+    const { catalog: simCatalog } = useLeagueGameRules();
     const [teams, setTeams] = useState<NextTeams>('keep');
     const [isStarting, setIsStarting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const hasNewRules = leagueRuleUpdates(league, league.rule_changes).length > 0;
+    const hasNewRules = leagueRuleUpdates(league, league.rule_changes, simCatalog).length > 0;
     const isDraft = teams === 'draft';
 
     async function start() {

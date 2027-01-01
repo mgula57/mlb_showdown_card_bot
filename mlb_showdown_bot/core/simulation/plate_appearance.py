@@ -248,12 +248,16 @@ class PlateAppearance:
         self._resolve_swing()
 
     def _platoon_edge(self) -> int:
+        return self.platoon_edge(self.hitter, self.pitcher)
+
+    @staticmethod
+    def platoon_edge(hitter: SimPlayer, pitcher: SimPlayer) -> int:
         """+1 when the hitter has the handedness advantage (batting opposite the pitcher's
         throwing hand), -1 when they share a hand. A switch hitter always gets to pick the
         opposite side of the plate from the pitcher, so they always count as advantaged."""
-        if self.hitter.hand == Hand.SWITCH:
+        if hitter.hand == Hand.SWITCH:
             return 1
-        return 1 if self.hitter.hand != self.pitcher.hand else -1
+        return 1 if hitter.hand != pitcher.hand else -1
 
     @staticmethod
     def nudge_odds(occurance_probability: float) -> dict[int, float]:

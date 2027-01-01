@@ -1,10 +1,13 @@
 """A league's rules: its settings and card pool, kept as each season started with them.
 
 The commissioner can change a league's rules until its first season starts and between seasons after that. A
-season plays by the copy it started with (`league_season.rules`), so a change only reaches the next one.
+season plays by the copy it started with (`league_season.rules`), so a change only reaches the next one. The
+simulation settings (`LeagueSettings.game_rules`) are the exception: until a season's first game is played they
+can still change, in its copy too, since no roster or schedule depends on them.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Optional
 
 from .alignment import LeagueAlignment
@@ -33,6 +36,18 @@ class LeagueRules:
     def snapshot(league: dict) -> dict:
         """The rules exactly as the league stores them, for a season to keep."""
         return {'settings': league.get('settings') or {}, 'showdown_set': league.get('showdown_set') or '', 'edition_ids': list(league.get('edition_ids') or [])}
+
+    @staticmethod
+    def changes_since_season(league: dict, season: Optional[dict]) -> list[dict]:
+        """The rule changes to show members: the ones `season` didn't play under, once it's over. Simulation
+        settings can change after a season starts, and those aren't news for the next one."""
+        changes = league.get('rule_changes') or []
+        if not season or season['status'] != 'complete' or not season.get('completed_at'):
+            return changes
+        completed_at = season['completed_at']
+        if completed_at.tzinfo is None:  # THE COLUMN HAS NO TIME ZONE: IT'S UTC
+            completed_at = completed_at.replace(tzinfo=timezone.utc)
+        return [change for change in changes if datetime.fromisoformat(change['changed_at']) > completed_at]
 
     def as_row(self) -> dict:
         """The league columns the rules are stored in."""

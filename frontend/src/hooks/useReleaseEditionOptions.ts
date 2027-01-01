@@ -5,8 +5,8 @@ import type { SetMultiSelectOption } from '../components/cards/SetMultiSelect';
 /** Which releases besides the user's own to offer: every published one, or only those they saved. */
 export type ReleaseEditionScope = 'public' | 'saved';
 
-/** `isShared`: anyone may see its cards (published, and not in a private release). */
-export type ReleaseEditionOption = SetMultiSelectOption & { isShared: boolean };
+/** `isShared`: anyone may see its cards (published, and not in a private release). `showdownSet`: the set its release is built in. */
+export type ReleaseEditionOption = SetMultiSelectOption & { isShared: boolean; showdownSet: string | null };
 
 /** One option per selectable edition, grouped under its release: every edition of the user's own
  * releases (drafts included), published editions of the others. */
@@ -20,6 +20,7 @@ const editionOptions = (myReleases: Release[], otherReleases: Release[]): Releas
             label: edition.is_published ? edition.name : `${edition.name} (Draft)`,
             group: release.name,
             isShared: edition.is_published && release.visibility !== 'private',
+            showdownSet: release.default_showdown_set,
         }))
     );
 };

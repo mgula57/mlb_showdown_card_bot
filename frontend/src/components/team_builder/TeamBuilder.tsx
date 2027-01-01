@@ -390,8 +390,9 @@ export default function TeamBuilder() {
         setError(null);
         try {
             const myTeams = token ? await fetchUserTeams(token) : [];
-            // League teams are managed from their league, not the Team Builder.
-            setUserTeams(myTeams.filter(t => t.source !== 'league'));
+            // League teams are managed from their league, not the Team Builder. That includes the copy a
+            // new manager gets of the team they took over, which the API still returns for the league's own pages.
+            setUserTeams(myTeams.filter(t => t.source !== 'league' && t.creation_source !== 'league_handover'));
             setListLoaded(true);
         } catch (err) {
             setError((err as Error).message ?? 'Failed to load teams.');

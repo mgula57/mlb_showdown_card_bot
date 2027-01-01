@@ -261,7 +261,7 @@ export type SimVsReal = {
 };
 
 /** A player's headline sim stat (OPS / ERA) against their card's real-life season - drives the
- * green/red arrows on the My Team roster cards and the Batting/Pitching tables. */
+ * green/red arrows on the Team Performance roster cards and the Batting/Pitching tables. */
 export function simVsReal(line: SimStatLine, card: CardDatabaseRecord | null | undefined): SimVsReal {
     const key = line.player_type === 'Pitcher' ? 'era' : 'ops';
     const label = key.toUpperCase();

@@ -1,13 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-    FaTrophy, FaArrowRotateLeft, FaChartLine, FaCalendarDays, FaBaseballBatBall, FaBaseball,
+    FaTrophy, FaArrowRotateLeft, FaChartLine, FaCalendarDays, FaBaseballBatBall,
     FaTableList, FaRankingStar, FaSitemap, FaCheck, FaXmark, FaRightLeft, FaFire, FaSnowflake,
     FaChevronRight, FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
 import type { ChallengeStanding, SeasonSimSummary } from '../../../api/sim';
 import Standings from '../../seasons/Standings';
-import CustomSelect from '../../shared/CustomSelect';
 import { SimAwardsList } from './SimAwardsList';
 import { SimBracket } from './SimBracket';
 import { PostseasonReplayModal } from './PostseasonReplayModal';
@@ -16,11 +15,11 @@ import { SimSummaryTab } from './SimSummaryTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
 import { SimStatsTable } from './SimStatsTable';
-import { HITTER_COLUMNS, PITCHER_COLUMNS, buildHitterTeamKpis, buildPitcherTeamKpis, buildLeagueStatsKpis } from './simStatColumns';
+import { HITTER_COLUMNS, PITCHER_COLUMNS, buildLeagueStatsKpis } from './simStatColumns';
 import { SimRealLifeComparison } from './SimRealLifeComparison';
 import { SimRecordComparison } from './SimRecordComparison';
 import { SimOutliers } from './SimOutliers';
-import { SimClubRosterView } from './SimClubRosterView';
+import { SimTeamPerformanceTab } from './SimTeamPerformanceTab';
 import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
 import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
@@ -30,6 +29,7 @@ import { radixTabTriggerClass } from '../../shared/tabStyles';
 import { SetBadge } from '../../shared/SetBadge';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
+import { ordinal } from '../../../functions/formatters';
 
 const TAB_TRIGGER_CLASS = radixTabTriggerClass();
 
@@ -56,11 +56,6 @@ function StandingTile({ children, onClick }: { children: ReactNode; onClick?: ()
 }
 const TAB_ICON_CLASS = 'text-[12px]';
 
-function ordinal(n: number): string {
-    const suffix = ['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th';
-    return `${n}${suffix}`;
-}
-
 type Props = {
     summary: SeasonSimSummary;
     /** Set only when this season was a Team Challenge attempt. */
@@ -75,12 +70,14 @@ type Props = {
     /** Challenge runs only: back into the team editor (roster pre-loaded, challenge primed) to
      *  tweak and re-run. Takes precedence over `onRunAgain` when set. */
     onTryAgain?: () => void;
-    /** Club to focus on. Only meaningful for an open sim (no single team) - a takeover/challenge
-     *  run always shows its own fixed team regardless of this prop. */
+    /** Club the page is about. Only meaningful for an open sim or a league (no single team) - a
+     *  takeover/challenge run always shows its own fixed team regardless of this prop. */
     focusAbbr?: string;
-    /** Called when the user switches focus club via the header dropdown. The dropdown only
-     *  renders for an open sim (`season_games` populated), so this is otherwise unused. */
+    /** Set when the viewer has no team of their own here: picking one in the Team Performance tab
+     *  then moves the whole page to it. Without it, only that tab changes. */
     onFocusChange?: (abbr: string) => void;
+    /** Schedule keys of the viewer's own teams, listed first in the Team Performance tab. */
+    ownTeamKeys?: string[];
     /** Set while the season is still being played (a league season between sim chunks): shown in
      *  place of the final outcome ("Won the World Series", "Missed the playoffs"), which isn't
      *  known yet. */
@@ -91,28 +88,25 @@ type Props = {
     managers?: SimManagers;
 };
 
-export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, inProgressLabel, fullWidth = false, managers }: Props) {
+export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, fullWidth = false, managers }: Props) {
     const identityFor = useIdentity(summary);
     const isOpenSim = (summary.season_games?.length ?? 0) > 0;
     const isResumed = Object.keys(summary.seeded_records ?? {}).length > 0;
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
-    const { team, games, players } = useClubSeason(summary, clubAbbr);
+    const { team, games } = useClubSeason(summary, clubAbbr);
     const teamKey = team?.replaced_abbr ?? clubAbbr;
     const teamName = team?.identity?.name || team?.identity?.abbreviation || 'Your team';
 
-    const hitters = useMemo(() => players.filter(p => p.player_type === 'Hitter'), [players]);
-    const pitchers = useMemo(() => players.filter(p => p.player_type === 'Pitcher'), [players]);
-    const teamCount = useMemo(() => Object.keys(summary.identities).length, [summary.identities]);
-    const hitterKpis = useMemo(() => buildHitterTeamKpis(hitters, summary.league_totals['Hitter'], teamCount), [hitters, summary.league_totals, teamCount]);
-    const pitcherKpis = useMemo(() => buildPitcherTeamKpis(pitchers, summary.league_totals['Pitcher'], teamCount), [pitchers, summary.league_totals, teamCount]);
+    // THE TEAM PERFORMANCE TAB'S PICK, UNTIL THE PAGE ITSELF MOVES TO ANOTHER TEAM
+    const [picked, setPicked] = useState<{ from: string; teamKey: string } | null>(null);
+    const performanceKey = picked?.from === teamKey ? picked.teamKey : teamKey;
+    const selectTeam = onFocusChange ?? ((abbr: string) => setPicked({ from: teamKey, teamKey: abbr }));
+
     const leagueStatsKpis = useMemo(() => buildLeagueStatsKpis(summary.league_totals), [summary.league_totals]);
     const standingsEntries = useStandingsEntries(summary, managers);
     const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
     const [isReplayOpen, setIsReplayOpen] = useState(false);
     const postseasonExit = useMemo(() => describePostseasonExit(summary, teamKey), [summary, teamKey]);
-    // A TAKEOVER CLUB'S DRAFTED ROSTER OR A FOLLOWED CLUB'S MOST-USED ONE - ABSENT FOR AN OPEN SIM'S
-    // OTHER CLUBS AND ON SUMMARIES SAVED BEFORE ROSTER SNAPSHOTS EXISTED.
-    const rosterSnapshot = summary.club_rosters?.[teamKey];
 
     const gamesByMonth = useMemo(() => {
         type MonthGroup = { key: string; label: string; games: typeof games; wins: number; losses: number; temp: 'hot' | 'cold' | null };
@@ -156,15 +150,6 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
         }
         return groups;
     }, [games]);
-
-    const clubOptions = useMemo(() => (
-        Object.entries(summary.identities)
-            .map(([abbr, identity]) => ({
-                value: abbr,
-                label: `${identity.name || identity.abbreviation}${summary.takeover_abbrs?.includes(abbr) ? ' ★' : ''}`,
-            }))
-            .sort((a, b) => a.label.localeCompare(b.label))
-    ), [summary.identities, summary.takeover_abbrs]);
 
     const hasAwards = useMemo(() => {
         const awards = summary.awards;
@@ -214,14 +199,6 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                             {isResumed ? ' · resumed mid-season' : ''}
                             {summary.real_stats_as_of ? ` (${new Date(summary.real_stats_as_of).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})` : ''}
                         </p>
-                        {isOpenSim && onFocusChange && (
-                            <CustomSelect
-                                value={clubAbbr}
-                                onChange={onFocusChange}
-                                options={clubOptions}
-                                size="sm"
-                            />
-                        )}
                     </div>
                     <h1 className="font-display-upright text-[28px] leading-none tabular-nums text-(--text-primary)">
                         {team.wins}<span className="text-(--text-tertiary)">-</span>{team.losses}
@@ -316,7 +293,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                     {hasAwards && (
                         <Tabs.Trigger value="awards" className={TAB_TRIGGER_CLASS}><FaTrophy className={TAB_ICON_CLASS} />Awards</Tabs.Trigger>
                     )}
-                    <Tabs.Trigger value="my_team" className={TAB_TRIGGER_CLASS}><FaBaseballBatBall className={TAB_ICON_CLASS} />My Team</Tabs.Trigger>
+                    <Tabs.Trigger value="team_performance" className={TAB_TRIGGER_CLASS}><FaBaseballBatBall className={TAB_ICON_CLASS} />Team Performance</Tabs.Trigger>
                     <Tabs.Trigger value="standings" className={TAB_TRIGGER_CLASS}><FaTableList className={TAB_ICON_CLASS} />Standings</Tabs.Trigger>
                     <Tabs.Trigger value="leaders" className={TAB_TRIGGER_CLASS}><FaRankingStar className={TAB_ICON_CLASS} />League Leaders</Tabs.Trigger>
                     <Tabs.Trigger value="league_stats" className={TAB_TRIGGER_CLASS}><FaDiceD20 className={TAB_ICON_CLASS} />League Stats</Tabs.Trigger>
@@ -390,33 +367,9 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                     </div>
                 </Tabs.Content>
 
-                <Tabs.Content value="my_team" className={`focus:outline-none px-4 pt-3 ${rosterSnapshot ? 'grid gap-4 lg:grid-cols-[minmax(0,460px)_minmax(0,1fr)] items-start' : ''}`}>
-                    {rosterSnapshot && (
-                        <div className="rounded-card border border-(--divider) bg-(--background-secondary) overflow-hidden">
-                            <SimClubRosterView snapshot={rosterSnapshot} players={players} identity={team.identity} />
-                        </div>
-                    )}
-                    <div className="flex flex-col gap-4 min-w-0">
-                        <div className="flex flex-col gap-2">
-                            <p className="flex items-center gap-1.5 text-[12px] font-bold text-(--text-primary)"><FaBaseballBatBall className={TAB_ICON_CLASS} />Batting</p>
-                            {hitterKpis.length > 0 && (
-                                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3">
-                                    {hitterKpis.map(kpi => <KpiTile key={kpi.label} label={kpi.label} value={kpi.value} comparison={kpi.comparison} />)}
-                                </div>
-                            )}
-                            <SimStatsTable rows={hitters} columns={HITTER_COLUMNS} emptyLabel="No hitters on this roster." cardsEnabled identities={summary.identities} showRealTrend />
-                        </div>
-
-                        <div className="flex flex-col gap-2">
-                            <p className="flex items-center gap-1.5 text-[12px] font-bold text-(--text-primary)"><FaBaseball className={TAB_ICON_CLASS} />Pitching</p>
-                            {pitcherKpis.length > 0 && (
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
-                                    {pitcherKpis.map(kpi => <KpiTile key={kpi.label} label={kpi.label} value={kpi.value} comparison={kpi.comparison} />)}
-                                </div>
-                            )}
-                            <SimStatsTable rows={pitchers} columns={PITCHER_COLUMNS} emptyLabel="No pitchers on this roster." cardsEnabled identities={summary.identities} showRealTrend />
-                        </div>
-                    </div>
+                {/* Team Performance */}
+                <Tabs.Content value="team_performance" className="focus:outline-none px-4 pt-3">
+                    <SimTeamPerformanceTab summary={summary} teamKey={performanceKey} onSelectTeam={selectTeam} ownTeamKeys={ownTeamKeys} managers={managers} />
                 </Tabs.Content>
 
                 {/* League Stats */}

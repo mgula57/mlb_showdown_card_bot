@@ -34,6 +34,8 @@ type Props = {
     showScope?: boolean;
 };
 
+type RuleListProps = Omit<Props, "catalog"> & { rules: RuleDescriptor[] };
+
 type RuleFieldProps = { rule: RuleDescriptor; value: RuleValue; onChange: (value: RuleValue) => void; showScope: boolean };
 
 function RuleField({ rule, value, onChange, showScope }: RuleFieldProps) {
@@ -80,6 +82,20 @@ function RuleField({ rule, value, onChange, showScope }: RuleFieldProps) {
     );
 }
 
+/** A field per rule, for a `FormSection` to hold. */
+export function GameRuleList({ rules, value, onChange, showScope = false }: RuleListProps) {
+    return rules.map((rule) => (
+        <div key={rule.key} className="col-span-full">
+            <RuleField
+                rule={rule}
+                value={value[rule.key] ?? rule.default}
+                onChange={(next) => onChange({ ...value, [rule.key]: next })}
+                showScope={showScope}
+            />
+        </div>
+    ));
+}
+
 export function GameRulesFields({ catalog, value, onChange, showScope = false }: Props) {
     return (
         <div className="flex flex-col gap-3">
@@ -95,16 +111,7 @@ export function GameRulesFields({ catalog, value, onChange, showScope = false }:
                             ? () => onChange({ ...value, ...Object.fromEntries(section.rules.map((rule) => [rule.key, rule.default])) })
                             : undefined}
                     >
-                        {section.rules.map((rule) => (
-                            <div key={rule.key} className="col-span-full">
-                                <RuleField
-                                    rule={rule}
-                                    value={value[rule.key] ?? rule.default}
-                                    onChange={(next) => onChange({ ...value, [rule.key]: next })}
-                                    showScope={showScope}
-                                />
-                            </div>
-                        ))}
+                        <GameRuleList rules={section.rules} value={value} onChange={onChange} showScope={showScope} />
                     </FormSection>
                 );
             })}

@@ -30,6 +30,10 @@ export const managersOf = (slots: LeagueSlot[]): Map<string, LeagueSlot> =>
 /** Whether no season is under way, which is when the rules and teams can change. */
 export const isBetweenSeasons = ({ season }: Pick<LeagueState, 'season'>): boolean => !season || season.status === 'complete';
 
+/** Whether a season is under way with no games played or being played, when its simulation settings can still change. */
+export const isBeforeFirstGame = ({ season }: Pick<LeagueState, 'season'>): boolean =>
+    !!season && season.status !== 'complete' && season.last_day === 0 && season.job_status !== 'running';
+
 /** Whether teams play a real MLB season's schedule as its clubs, rather than a round robin. */
 export const isMlbScheduleLeague = (settings: LeagueSettings): boolean => settings.schedule_source === 'mlb';
 
@@ -99,10 +103,13 @@ export const isPastDeadline = ({ ready_by: readyBy }: Pick<LeagueSeason, 'ready_
 /** How many of a season's teams are ready for it to start, and how many there are. */
 export const readyCount = (teams: Pick<LeagueTeam, 'is_ready'>[]): [number, number] => [teams.filter(team => team.is_ready).length, teams.length];
 
-/** A team in the league page's Rosters tab. */
-export const rosterPath = (leagueId: string, slotId: string): string => `/leagues/${leagueId}/rosters/${slotId}`;
+/** In a team's place in a link, the viewer's own, for links made before knowing which that is (`/leagues/:id/teams/mine`). */
+export const MY_TEAM = 'mine';
 
-/** A team's roster on a page of its own, which also opens one only entered for the next season. */
+/** Every team in the league, in its Teams tab. */
+export const leagueTeamsPath = (leagueId: string): string => `/leagues/${leagueId}/teams`;
+
+/** A team's roster in the Teams tab, whether it's from this season, a past one, or only entered for the next. */
 export const leagueTeamPath = (leagueId: string, teamId: string): string => `/leagues/${leagueId}/teams/${teamId}`;
 
 /** What can be set about where a team sits in its league, whichever its settings call for. */
@@ -120,22 +127,42 @@ export function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
-export type DivisionSeats = { name: string; seats: LeagueSlot[]; openClubs: MlbClub[] };
+export type DivisionSeats = { name: string; seats: LeagueSlot[]; openClubs: MlbClub[]; isMine: boolean };
 
-/** The seats of a league playing a real MLB schedule by division, in club order, with the clubs nobody has,
- *  and the seats still without a club. No divisions when there are no clubs. */
-export function seatsByDivision(clubs: MlbClub[], slots: LeagueSlot[]): { divisions: DivisionSeats[]; withoutClub: LeagueSlot[] } {
-    const slotByClub = new Map(slots.map(slot => [slot.mlb_club, slot]));
-    const divisions = new Map<string, DivisionSeats>();
-    for (const club of clubs) {
-        const division = divisions.get(club.division) ?? { name: club.division, seats: [], openClubs: [] };
-        divisions.set(club.division, division);
-        const slot = slotByClub.get(club.abbreviation);
-        if (slot) division.seats.push(slot);
-        else division.openClubs.push(club);
+/** A league's seats by division: the clubs' on a real MLB schedule (in club order, with the clubs nobody has), or the
+ *  ones the league names itself. Seats without one yet are a group of their own. The viewer's teams come first in
+ *  theirs, and their divisions before the others, in the order of `mySlotIds`. Just one unnamed group, the viewer's
+ *  teams first, when there are no divisions or nobody is in one yet. */
+export function seatsByDivision({ slots, league: { settings }, mlb_clubs: clubs, my_slot_ids: mySlotIds }: LeagueState): DivisionSeats[] {
+    const rankOf = (slot: LeagueSlot) => (mySlotIds.includes(slot.slot_id) ? mySlotIds.indexOf(slot.slot_id) : mySlotIds.length);
+    const mineFirst = (seats: LeagueSlot[]) => [...seats].sort((a, b) => rankOf(a) - rankOf(b));
+    const isMlb = isMlbScheduleLeague(settings);
+    const clubByCode = new Map(clubs.map(club => [club.abbreviation, club]));
+    const divisionOf = (slot: LeagueSlot) => (isMlb ? clubByCode.get(slot.mlb_club ?? '')?.division : slot.division) ?? null;
+
+    const names = isMlb ? [...new Set(clubs.map(club => club.division))] : settings.divisions ?? [];
+    const unplaced = slots.filter(slot => !names.includes(divisionOf(slot) ?? ''));
+    if (names.length === 0 || (!isMlb && unplaced.length === slots.length)) {
+        return [{ name: '', seats: mineFirst(slots), openClubs: [], isMine: false }];
     }
-    const codes = new Set(clubs.map(club => club.abbreviation));
-    return { divisions: [...divisions.values()], withoutClub: slots.filter(slot => !slot.mlb_club || !codes.has(slot.mlb_club)) };
+
+    const clubOrder = clubs.map(club => club.abbreviation);
+    const taken = new Set(slots.map(slot => slot.mlb_club));
+    const divisions = names.map(name => {
+        const seats = slots.filter(slot => divisionOf(slot) === name);
+        if (isMlb) seats.sort((a, b) => clubOrder.indexOf(a.mlb_club ?? '') - clubOrder.indexOf(b.mlb_club ?? ''));
+        return {
+            name,
+            seats: mineFirst(seats),
+            openClubs: isMlb ? clubs.filter(club => club.division === name && !taken.has(club.abbreviation)) : [],
+            isMine: seats.some(slot => mySlotIds.includes(slot.slot_id)),
+        };
+    });
+    const waiting = { name: isMlb ? 'No club yet' : 'No division yet', seats: mineFirst(unplaced), openClubs: [], isMine: false };
+    const firstRank = ({ seats }: DivisionSeats) => (seats[0] ? rankOf(seats[0]) : mySlotIds.length);
+    return [waiting, ...divisions]
+        .filter(({ seats, openClubs }) => seats.length > 0 || openClubs.length > 0)
+        .sort((a, b) => firstRank(a) - firstRank(b));
 }
 
 /** The team that won the league's current season, once that can be shown. */

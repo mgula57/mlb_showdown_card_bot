@@ -11,7 +11,7 @@ type Props = {
     showName?: boolean;
 };
 
-/** A league team's chip, and its name on wider screens, linking to its roster (`LeagueTeamPage`). */
+/** A league team's chip, and its name on wider screens, linking to its roster. */
 export function LeagueTeamLink({ leagueId, team, showName = false }: Props) {
     return (
         <Link

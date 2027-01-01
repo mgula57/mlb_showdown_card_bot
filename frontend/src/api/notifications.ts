@@ -81,7 +81,7 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_co_commissioner':
             case 'league_head_commissioner':
             case 'league_request': return `/leagues/${id}/commissioner`;
-            case 'league_lineups_due': return `/leagues/${id}/rosters`;
+            case 'league_lineups_due': return `/leagues/${id}/teams/mine`;
             default: return `/leagues/${id}`;
         }
         case 'league_invite': return notification.invite_code ? `/leagues/join/${notification.invite_code}` : '/leagues';

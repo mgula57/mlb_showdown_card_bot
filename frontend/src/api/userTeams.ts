@@ -56,7 +56,7 @@ export type TeamCreationSource =
     | 'league_cpu'
     /** A league season's own copy of the team someone entered. */
     | 'league_entry'
-    /** A new manager's own copy of the league team they took over. */
+    /** A new manager's own copy of the league team they took over. Left out of My Teams. */
     | 'league_handover';
 
 export type Team = {

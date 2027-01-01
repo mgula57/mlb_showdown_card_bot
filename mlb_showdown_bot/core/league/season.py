@@ -275,7 +275,7 @@ class LeagueSeasonRunner:
                 home_team_game_number=home.games + 1, away_team_game_number=away.games + 1,
             )
             game.setup(home_team=home, away_team=away, postseason=postseason)
-            game.simulate(rng=Random((self.season.get('seed') or 0) + index), collect_box_score=True, keep_innings=False, collect_fielding=not postseason)
+            game.simulate(rng=Random((self.season.get('seed') or 0) + index), rules=self.settings.game_rules, collect_box_score=True, keep_innings=False, collect_fielding=not postseason)
             for team, scored, allowed, fielding in ((home, game.home_team_final_score, game.away_team_final_score, game.home_fielding),
                                                     (away, game.away_team_final_score, game.home_team_final_score, game.away_fielding)):
                 if not postseason:
@@ -543,6 +543,7 @@ class LeagueSeasonRunner:
         return LeagueSeasonTotals(
             state, teams, self.db.get_league_teams(self.season_id), self.builder_teams, games,
             is_complete=is_complete, champion_key=champion_key if is_complete else None,
+            rules=self.settings.game_rules,
         )
 
     def rebuild_totals(self) -> None:

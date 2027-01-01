@@ -2,6 +2,7 @@ import { FaChevronRight, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../shared/TeamChip';
 import { ManagerName } from '../shared/ManagerName';
 import { fetchLeagueAllTimeStandings, fetchLeagueHistory, fetchLeagueHistoryTotals, type LeagueAllTimeTeam, type LeagueHistoryEntry, type LeagueHistoryTotals } from '../../api/leagues';
+import { useLeagueGameRules } from '../../hooks/useLeagueGameRules';
 import { usePolling } from '../../hooks/usePolling';
 import { SEASON_STATUS_LABEL } from './leagueUi';
 import { Heading } from '../shared/Heading';
@@ -75,6 +76,7 @@ function HistoryTotals({ leagueId, token, view, onOpenPlayer }: Pick<Props, 'lea
 /** Every season, newest first: its champion and award winners. Opens a season's full results. */
 function SeasonList({ leagueId, token, onOpenSeason }: Pick<Props, 'leagueId' | 'token' | 'onOpenSeason'>) {
     const { data: seasons, error } = usePolling<LeagueHistoryEntry[]>(() => fetchLeagueHistory(token, leagueId), null, [leagueId]);
+    const { catalog: simCatalog } = useLeagueGameRules();
 
     if (error) return <InlineError size="md">{error}</InlineError>;
     if (!seasons) {
@@ -90,7 +92,7 @@ function SeasonList({ leagueId, token, onOpenSeason }: Pick<Props, 'leagueId' | 
             {seasons.map((season, i) => {
                 // Newest first, so the season before is the next one down
                 const previous = seasons[i + 1];
-                const ruleChanges = previous ? leagueRuleChanges(previous.rules, season.rules) : [];
+                const ruleChanges = previous ? leagueRuleChanges(previous.rules, season.rules, simCatalog) : [];
                 const mvp = season.awards?.mvp?.[0]?.player.name;
                 const cyYoung = season.awards?.cy_young?.[0]?.player.name;
                 return (

@@ -252,7 +252,7 @@ class _LeagueContext:
         return any(entry['team_id'] == team_id for entry in db.get_league_entries(self.league['league_id']))
 
     def team_previews(self, db: PostgresDB, shows_entered: bool) -> tuple[LeagueTeamPreviews, dict[str, str]]:
-        """What previews the teams on the Members tab (the season's, or with `shows_entered` the ones entered for the next,
+        """What previews the teams on the Teams tab (the season's, or with `shows_entered` the ones entered for the next,
         which only members see), and each one's team id -> whose image libraries its cards are shown in: its manager's, or the head
         commissioner's for a CPU team."""
         season = db.get_league_season(self.league['league_id'])
@@ -343,7 +343,8 @@ class _LeagueContext:
     def _payload(self, db: PostgresDB, season: Optional[dict]) -> dict:
         return _jsonable({
             # THE CODE IS FOR MEMBERS TO SHARE; SOMEONE LOOKING IN DOESN'T GET IT
-            'league': self.league if self.is_member else {**self.league, 'join_code': None},
+            'league': {**self.league, 'rule_changes': LeagueRules.changes_since_season(self.league, season),
+                       **({} if self.is_member else {'join_code': None})},
             # `allowed_card_teams`: THE TEAM CODES A SLOT'S CARDS MAY HAVE, NULL FOR ANY
             'slots': [{**slot, 'allowed_card_teams': self.alignment.allowed_card_teams(slot)} for slot in self.slots],
             'mlb_clubs': self.mlb_clubs(),
@@ -585,7 +586,7 @@ class _BotPickRun:
 
 
 class _TopCardImages:
-    """Renders the top cards of a league's full teams before anyone opens the Members tab.
+    """Renders the top cards of a league's full teams before anyone opens the Teams tab.
 
     Leagues wait in line for one background thread, which renders a card at a time, so a big league filling up
     doesn't crowd out requests. Nothing depends on it finishing: a tile asks for any image it finds missing
@@ -663,7 +664,7 @@ def create_league():
     becomes commissioner, managing the first team."""
     payload = request.get_json(silent=True) or {}
     name = _clean_name(payload.get('name'), 'League name', _LEAGUE_NAME_MAX)
-    settings = _parse_settings(payload.get('settings') or {})
+    settings = _parse_settings({'game_rules': {}, **(payload.get('settings') or {})})  # LEFT OUT, A NEW LEAGUE'S DEFAULTS
     access = _parse_access(payload)
     colors = _parse_colors(payload)
 
@@ -802,7 +803,7 @@ def get_league_team(league_id: str, team_id: str):
 @require_auth
 @_json_errors
 def list_team_previews(league_id: str):
-    """Each team's points and best cards, for the Members tab. Apart from the league payload, which is polled."""
+    """Each team's points and best cards, for the Teams tab. Apart from the league payload, which is polled."""
     with PostgresDB() as db:
         context = _LeagueContext.load_for_viewer(db, league_id)
         team_previews, library_owners = context.team_previews(db, shows_entered=context.is_member)
@@ -840,7 +841,8 @@ def league_team_card_thumbnail(league_id: str, team_id: str, card_id: str):
 @_json_errors
 def update_league(league_id: str):
     """Rename the league, change its colors, whether teams show as their MLB clubs (`uses_club_looks`) or who can find and join it anytime. Its rules (`settings`, and `showdown_set` or
-    `edition_ids` for the card pool) can change until the first season starts, and between seasons."""
+    `edition_ids` for the card pool) can change until the first season starts, and between seasons. Its simulation
+    settings alone (`{"settings": {"game_rules"}}`) can change until a season's first game is played."""
     payload = request.get_json(silent=True) or {}
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
@@ -889,6 +891,8 @@ def _change_rules(db: PostgresDB, context: _LeagueContext, payload: dict, is_pub
     league, league_id = context.league, context.league['league_id']
     latest = db.get_league_season(league_id)
     if latest and latest['status'] != 'complete':
+        if set(payload.get('settings') or {}) == {'game_rules'} and not payload.get('showdown_set') and not payload.get('edition_ids'):
+            return _change_game_rules(db, context, latest, payload['settings']['game_rules'])
         raise _ApiError(f"The rules are locked until season {latest['season_number']} is over", 409)
 
     old = LeagueRules.of(league)
@@ -914,6 +918,17 @@ def _change_rules(db: PostgresDB, context: _LeagueContext, payload: dict, is_pub
     if is_news:
         _recheck_entries(db, _LeagueContext.load(db, league_id))
         Notifier(db).league_rules_changed(league, context.slots, g.user_id)
+
+
+def _change_game_rules(db: PostgresDB, context: _LeagueContext, season: dict, game_rules: dict) -> None:
+    """Change the simulation settings `season` will play under, before its first game."""
+    old = LeagueRules.of(LeagueRules.in_season(context.league, season))
+    settings = _parse_settings({**old.settings.model_dump(), 'game_rules': game_rules})
+    if settings == old.settings:
+        return
+    if not db.set_league_game_rules(season['league_id'], season['season_id'], settings.model_dump()['game_rules'], replaced=old.as_row()):
+        raise _ApiError(f"Season {season['season_number']} has started playing, so its simulation settings are locked until it's over", 409)
+    Notifier(db).league_rules_changed(context.league, context.slots, g.user_id)
 
 
 def _check_pool_size(db: PostgresDB, card_pool: LeagueCardPool, settings: LeagueSettings, team_count: int) -> None:
@@ -1549,7 +1564,8 @@ def sim_season(league_id: str, season_number: int):
         try:
             if not db.claim_league_season_job(season['season_id'], runner.games_remaining(target)):
                 raise _ApiError('Games are already being simulated for this season', 409)
-            _LeagueSimJob(context.league, season, target, g.user_id).start()
+            # READ AGAIN: THE SIMULATION SETTINGS COULD CHANGE UP TO THE CLAIM
+            _LeagueSimJob(context.league, context.season(db, season_number), target, g.user_id).start()
         except BaseException:
             _sim_slots.release()
             raise

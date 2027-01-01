@@ -1,22 +1,35 @@
 """Offline checks for league season building blocks: the round-robin schedule and the bracket.
 
-No database, no network. Run as `python tests/test_league_season.py`. The season runner itself
-(chunked play against saved state) needs real cards and the league tables, so it's exercised
-against the database instead.
+No database, no network. Run as `python tests/test_league_season.py`. The season runner (chunked play
+against saved state) needs the league tables, so here it only plays stub teams to check which rules its
+games are simmed under. The rest is exercised against the database instead.
 """
 
+import contextlib
+import io
 import os
 import sys
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 from random import Random
+from types import SimpleNamespace
 
 sys.path.append(str(Path(os.path.dirname(__file__)).parent))
+sys.path.append(os.path.dirname(__file__))
 
 from pydantic import ValidationError
 
+from mlb_showdown_bot.core.card.team_builder.team import Team as BuilderTeam, TeamRosterSlot
 from mlb_showdown_bot.core.league import BracketConfig, LeagueBracket, LeagueRecap, LeagueSchedule, LeagueSeasonRunner, MlbLeagueSchedule, SeasonConfig
+from mlb_showdown_bot.core.league.season import SimTarget
+from mlb_showdown_bot.core.simulation.game import Game
+from mlb_showdown_bot.core.simulation.models import SeasonSimulationConfig
+from mlb_showdown_bot.core.simulation.rules import GameRules
+from mlb_showdown_bot.core.simulation.summary import SeasonSummaryBuilder
+
+with contextlib.redirect_stdout(io.StringIO()):
+    from test_rotation_rest import build_team
 
 failures: list[str] = []
 
@@ -161,6 +174,63 @@ check("only games since you last looked are new", [g['is_new'] for g in later['g
 check("nothing once you're caught up", recap((2, 4), 4, season_games) is None)
 check("a game or two waits for the next batch", recap((2, 2), 4, season_games) is None)
 check("unless it's the postseason", [g['wins'] for g in recap((2, 4), 9, season_games + [(9, 'WC', True, 1, 0)])['games']][-1] == 3)
+
+# ----------------------------------------------------------
+print("\nSIMULATION SETTINGS")
+
+
+class StubRunner(LeagueSeasonRunner):
+    """Plays two stub teams from opening day, keeping what it would have saved."""
+
+    def _builder_teams(self): return {}
+    def _sim_teams(self, state, builder_teams): return {key: build_team(key) for key in state['team_keys']}
+    def _save(self, *args): self.status, self.played = args[-2:]
+
+
+class StubSeasonDB:
+    def get_league_season_state(self, season_id):
+        return {'year': 2023, 'team_keys': {'AAA': 'a', 'BBB': 'b'}, 'teams': {'AAA': {}, 'BBB': {}}, 'regular_days': 4, 'last_day': 0,
+                'player_totals': {}, 'postseason_player_totals': {}, 'series_player_totals': {}}
+
+    def get_league_games(self, season_id, status):
+        return [game.__dict__ for game in LeagueSchedule(['AAA', 'BBB'], 4).games()]
+
+
+def season_rules(season_settings: dict, league_settings: dict) -> tuple[StubRunner, list[GameRules]]:
+    """Play a whole season, and the rules each of its games got."""
+    used, simulate = [], Game.simulate
+    config = {'games_per_team': 4, 'postseason': {'teams': 2, 'series_lengths': [3]}}
+    runner = StubRunner(StubSeasonDB(), {'name': 'Test', 'settings': league_settings},
+                        {'season_id': 's', 'status': 'regular', 'seed': 7, 'config': config, 'rules': {'settings': season_settings}})
+    Game.simulate = lambda game, *args, **kwargs: (used.append(kwargs.get('rules')), simulate(game, *args, **kwargs))[1]
+    try:
+        runner.run(SimTarget.POSTSEASON_END)
+    finally:
+        Game.simulate = simulate
+    return runner, used
+
+
+chosen = {'icons': True, 'fatigue': 'always', 'random_roll_adjustments': False, 'platoon_roll_adjustment': 2, 'backup_inning': 5}
+runner, used = season_rules({'game_rules': chosen}, {})
+check("a season plays to a champion under them", runner.status == 'complete' and len(used) == len(runner.played) >= 6, (runner.status, len(used)))
+check("every game gets them, postseason included", set(used) == {GameRules(**chosen)}, set(used))
+before, used = season_rules({}, {'game_rules': chosen})
+check("a season keeps the ones it started with", set(used) == {GameRules.league(fatigue='off')}, set(used))
+usual = [(game['home_score'], game['away_score']) for game in before.played]
+with_season_rules, _ = season_rules({'game_rules': GameRules.season().model_dump()}, {})
+check("the defaults play out as leagues always have", usual == [(game['home_score'], game['away_score']) for game in with_season_rules.played])
+
+# ----------------------------------------------------------
+print("\nMy Team roster view")
+
+league_teams = [
+    BuilderTeam(name=abbr, abbreviation=abbr, roster=[TeamRosterSlot(card_id=f'{abbr}-card', card_source='BOT', roster_position='C')])
+    for abbr in ('AAA', 'BBB')
+]
+season_config = SeasonSimulationConfig(year=2026, set='EXPANDED', custom_teams=league_teams)
+club_rosters = SeasonSummaryBuilder(result=SimpleNamespace(config=season_config))._build_club_rosters()
+check("every league team's roster is in the summary under its schedule key",
+      {abbr: [slot.card_id for slot in roster.roster] for abbr, roster in club_rosters.items()} == {'AAA': ['AAA-card'], 'BBB': ['BBB-card']}, club_rosters)
 
 # ----------------------------------------------------------
 

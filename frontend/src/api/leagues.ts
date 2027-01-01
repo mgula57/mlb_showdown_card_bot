@@ -3,6 +3,7 @@
  * season play. Every route needs a signed-in user, so every call takes the session token.
  */
 
+import type { RuleChoices } from './gameRules';
 import type { SeasonAwards, SeasonSimSummary } from './sim';
 import type { Team } from './userTeams';
 import type { RosterMove } from '../domain/roster';
@@ -81,6 +82,8 @@ export type LeagueSettings = {
     card_team_limit?: LeagueCardTeamLimit;
     /** Given out once a season is over, or empty for none. Missing (the default ones) on older leagues. */
     awards?: LeagueAward[];
+    /** What every game is simmed under. Any left out play `leagueRuleCatalog`'s defaults. Missing on older leagues: read it with `leagueGameRules`. */
+    game_rules?: RuleChoices;
 };
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
@@ -106,7 +109,11 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     divisions: [],
     card_team_limit: 'none',
     awards: DEFAULT_LEAGUE_AWARDS,
+    game_rules: {},
 };
+
+/** A league's simulation settings. Ones from before it had any play without fatigue, as they always did. Matches `LeagueSettings.game_rules`. */
+export const leagueGameRules = (settings: LeagueSettings): RuleChoices => settings.game_rules ?? { fatigue: 'off' };
 
 /** A league's rules as its next season will play them, or as a season started with them. */
 export type LeagueRulesSnapshot = {
@@ -143,7 +150,7 @@ export type League = LeagueAccess & LeagueLook & LeagueRulesSnapshot & {
     join_code: string | null;
     /** Teams show their MLB club's abbreviation and colors, in a league on an MLB schedule. */
     uses_club_looks: boolean;
-    /** Changes since the last season started, oldest first. */
+    /** Changes since the last season started, or since it ended once it has, oldest first. */
     rule_changes: LeagueRuleUpdate[];
     status: LeagueStatus;
     /** False when a release in the card pool is private or unpublished, which keeps the league from being public. */
@@ -315,7 +322,7 @@ export type LeagueEntry = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'name' | 'abb
 /** What a league team's points go to. The bench counts with the lineup. */
 export type TeamPointsGroup = 'lineup' | 'rotation' | 'bullpen';
 
-/** A league team at a glance, for its tile in the Members tab. */
+/** A league team at a glance, for its tile in the Teams tab. */
 export type LeagueTeamPreview = {
     team_id: string;
     /** Its cards only get images once every roster spot is filled. */

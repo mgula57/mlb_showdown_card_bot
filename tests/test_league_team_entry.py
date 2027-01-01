@@ -15,17 +15,23 @@ Under test:
 import contextlib
 import copy
 import io
+import json
 import os
 import random
 import sys
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.append(str(Path(os.path.dirname(__file__)).parent))
 sys.path.append(os.path.dirname(__file__))
 
+from flask import Flask, g
 from pydantic import ValidationError
 
 from mlb_showdown_bot.core.league import LeagueAlignment, MlbClub, MlbClubs, DraftCard, DraftError, DraftRoster, LeagueCardPool, LeagueRules, LeagueSeasonCards, LeagueSettings, LeagueTeamCheck, LeagueTeamEntries
+from mlb_showdown_bot.api import leagues as leagues_api
+from mlb_showdown_bot.core.simulation.rules import GameRules
 
 with contextlib.redirect_stdout(io.StringIO()):
     from test_league_draft import build_pool, card_row
@@ -272,6 +278,50 @@ def rules(**changes) -> LeagueRules:
 old = rules()
 check("no change is no news", not old.differs(rules()) and not old.differs(rules(cpu_fill=not SETTINGS.cpu_fill)))
 check("a new cap is", old.differs(rules(pts_cap=4321)))
+check("so is a new simulation setting", old.differs(rules(game_rules={'icons': True})))
+check("a league from before simulation settings plays as it did", LeagueSettings().game_rules == GameRules.season(fatigue='off'))
+check("a new one starts with fatigue on", rules(game_rules={}).settings.game_rules == GameRules.season(fatigue='always'))
+check("settings left out keep the league's default", rules(game_rules={'backup_inning': 5}).settings.game_rules == GameRules.league(backup_inning=5))
+check("a stored copy reads back the same", LeagueSettings(**json.loads(json.dumps(rules(game_rules={'fatigue': 'always'}).as_row()['settings']))).game_rules.fatigue == 'always')
+ended = datetime(2027, 1, 1, 12)  # NO TIME ZONE, AS THE COLUMN HAS IT
+changed = {'rule_changes': [{'changed_at': f'2027-01-01T{hour}:00:00+00:00', 'rules': {}} for hour in (11, 13)]}
+check("every change shows until a season is over", len(LeagueRules.changes_since_season(changed, {'status': 'setup', 'completed_at': None})) == 2)
+check("then only ones for the next season", LeagueRules.changes_since_season(changed, {'status': 'complete', 'completed_at': ended}) == changed['rule_changes'][1:])
+
+
+class RulesDB:
+    """A league whose season is on. `is_open` is whether it still takes simulation settings."""
+
+    def __init__(self, is_open: bool) -> None:
+        self.is_open, self.saved = is_open, None
+
+    def get_league_season(self, league_id): return {'season_id': 's1', 'league_id': 'l1', 'season_number': 1, 'status': 'setup', 'rules': LeagueRules.snapshot(LEAGUE)}
+    def set_league_game_rules(self, league_id, season_id, game_rules, replaced):
+        self.saved = (game_rules, replaced) if self.is_open else None
+        return self.is_open
+
+
+LEAGUE = {'league_id': 'l1', 'commissioner_user_id': 'u', 'settings': SETTINGS.model_dump(), 'showdown_set': '2003', 'edition_ids': []}
+
+
+def change_in_season(payload: dict, is_open: bool = True) -> tuple[RulesDB, str]:
+    db, told = RulesDB(is_open), leagues_api.Notifier
+    leagues_api.Notifier = lambda _db: SimpleNamespace(league_rules_changed=lambda *_: None)
+    try:
+        with Flask('test').test_request_context():
+            g.user_id = 'u'
+            return db, error(lambda: leagues_api._change_rules(db, SimpleNamespace(league=LEAGUE, slots=[]), payload, is_public=False), leagues_api._ApiError)
+    finally:
+        leagues_api.Notifier = told
+
+
+db, problem = change_in_season({'settings': {'game_rules': {'icons': True}}})
+check("simulation settings can change before the first game", not problem and db.saved[0]['icons'] is True and db.saved[1]['settings']['game_rules']['icons'] is False, problem)
+check("but not after it", 'locked' in (change_in_season({'settings': {'game_rules': {'icons': True}}}, is_open=False)[1] or ''))
+for label, payload in (("nothing else can", {'settings': {'pts_cap': 9}}), ("nor anything along with them", {'settings': {'game_rules': {'icons': True}, 'pts_cap': 9}}), ("nor the set", {'settings': {'game_rules': {'icons': True}}, 'showdown_set': '2001'})):
+    db, problem = change_in_season(payload)
+    check(label, 'locked' in (problem or '') and db.saved is None, problem)
+check("handedness has a limit", bool(error(lambda: LeagueSettings(game_rules={'platoon_roll_adjustment': 9}), ValidationError)))
 check("so is a new set", old.differs(LeagueRules(old.settings, '2002')))
 check("the card source is fixed", 'card source' in (old.change_problem(rules(pool_source='WOTC'), 'open', 2) or ''))
 check("so is drafting", 'drafts' in (old.change_problem(rules(roster_mode='draft'), 'open', 2) or ''))

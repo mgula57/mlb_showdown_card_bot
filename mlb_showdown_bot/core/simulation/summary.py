@@ -204,9 +204,9 @@ class SeasonSimSummary(BaseModel):
     # CLUB PICKER. EMPTY FOR A PLAIN SIM.
     takeover_abbrs: list[str] = []
 
-    # SCHEDULE KEY -> A DEPTH CHART FOR THE MY TEAM TAB'S FIELD VIEW (SEE `club_roster.py`): EVERY
-    # TAKEOVER CLUB'S DRAFTED ROSTER AS IT RAN, PLUS - WHEN THE SUMMARY FOLLOWS A REAL CLUB - THAT
-    # CLUB'S MOST-USED ROSTER. EMPTY ON SUMMARIES PERSISTED BEFORE THIS FIELD EXISTED (THE CLIENT
+    # SCHEDULE KEY -> A DEPTH CHART FOR THE TEAM PERFORMANCE TAB'S FIELD VIEW (SEE `club_roster.py`): EVERY
+    # TAKEOVER CLUB'S AND LEAGUE/TOURNAMENT TEAM'S DRAFTED ROSTER AS IT RAN, PLUS - WHEN THE
+    # SUMMARY FOLLOWS A REAL CLUB - THAT CLUB'S MOST-USED ROSTER. EMPTY ON SUMMARIES PERSISTED BEFORE THIS FIELD EXISTED (THE CLIENT
     # THEN SKIPS THE FIELD VIEW).
     club_rosters: dict[str, SimClubRoster] = {}
 
@@ -554,16 +554,19 @@ class SeasonSummaryBuilder:
         return [stats for stats in self.result.player_stats if stats.player_type is not None and on_team(stats)]
 
     def _build_club_rosters(self) -> dict[str, SimClubRoster]:
-        """Takeover clubs' drafted rosters (only the focus one outside an open sim), plus a
-        most-used roster for a followed real club. An open sim's other real clubs get none - one
-        per club would roughly double the stored summary."""
+        """Takeover clubs' and league/tournament teams' drafted rosters (only the focus one
+        outside an open sim), plus a most-used roster for a followed real club. An open sim's
+        other real clubs get none - one per club would roughly double the stored summary."""
+        config = self.result.config
+        # A CUSTOM TEAM'S SCHEDULE KEY IS ITS OWN ABBREVIATION
+        drafted_teams = {**{team.abbreviation: team for team in config.custom_teams}, **config.all_takeovers}
         rosters = {
             abbr: SimClubRoster.from_team(team)
-            for abbr, team in self.result.config.all_takeovers.items()
+            for abbr, team in drafted_teams.items()
             if self.team_abbr is None or abbr == self.team_abbr
         }
         if self.team_abbr is not None and self.team_abbr not in rosters:
-            card_sources = self.result.config.card_sources
+            card_sources = config.card_sources
             rosters[self.team_abbr] = MostUsedRosterBuilder(
                 stats=self._selected_stats(),
                 card_source_for=lambda card_id: card_sources.get(card_id, CardSource.BOT.value),

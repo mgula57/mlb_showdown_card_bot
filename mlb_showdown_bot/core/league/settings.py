@@ -1,9 +1,10 @@
-from typing import Literal, Optional, get_args
+from typing import Any, Literal, Optional, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import MAX_STARTERS
+from ..simulation.rules import FatigueRule, GameKind, GameRules
 
 
 DEFAULT_BENCH_PTS_MULTIPLIER = 0.2
@@ -93,6 +94,15 @@ class LeagueSettings(BaseModel):
     card_team_limit: CardTeamLimit = 'none'
     # THE AWARDS GIVEN OUT ONCE A SEASON IS OVER. EMPTY = NONE
     awards: list[LeagueAward] = Field(default_factory=lambda: list(DEFAULT_AWARDS))
+    # WHAT EVERY GAME OF A SEASON, POSTSEASON INCLUDED, IS SIMMED UNDER. MISSING MEANS A LEAGUE OR SEASON FROM
+    # BEFORE THIS WAS A SETTING, WHICH KEEPS PLAYING WITHOUT FATIGUE. A NEW LEAGUE STARTS FROM `GameRules.league`
+    game_rules: GameRules = Field(default_factory=lambda: GameRules.league(fatigue=FatigueRule.OFF))
+
+    @field_validator('game_rules', mode='before')
+    @classmethod
+    def _game_rules_over_defaults(cls, value: Any) -> Any:
+        """Any rule left out plays as new leagues do by default."""
+        return value if isinstance(value, GameRules) else GameRules.from_request(value, GameKind.SEASON, base=GameRules.league())
 
     @property
     def is_mlb_schedule(self) -> bool:

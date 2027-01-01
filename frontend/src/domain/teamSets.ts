@@ -18,6 +18,10 @@ const BOT_SET_VALUES = ['2000', '2001', 'CLASSIC', '2002', '2003', '2004', '2005
 /** WOTC only ever printed 2000-2005 — CLASSIC and EXPANDED are bot-only sets. */
 const WOTC_SET_VALUES = ['2000', '2001', '2002', '2003', '2004', '2005'];
 
+/** Cards got icons in 2003. Matches `Set.has_icons`. */
+const ICON_SETS = ['2003', '2004', '2005', 'CLASSIC', 'EXPANDED'];
+export const setHasIcons = (showdownSet: string): boolean => ICON_SETS.includes(showdownSet);
+
 export type AllowedSetsBySource = Record<string, string[]>;
 
 /** The subset of a team's settings that governs card eligibility. */

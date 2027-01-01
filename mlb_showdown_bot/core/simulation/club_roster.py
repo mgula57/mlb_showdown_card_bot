@@ -1,4 +1,4 @@
-"""Roster snapshots for the sim result screen's field view (My Team tab).
+"""Roster snapshots for the sim result screen's field view (Team Performance tab).
 
 Two sources fill the same `SimClubRoster` shape:
   - DRAFTED: a takeover/challenge club's builder team, exactly as it ran (`from_team`).

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaChartSimple, FaClipboardList, FaClockRotateLeft, FaGear, FaScroll, FaUsers, FaCalendarDays } from 'react-icons/fa6';
+import { FaChartSimple, FaClockRotateLeft, FaGear, FaScroll, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { Tabs, type TabItem } from '../shared/Tabs';
-import { fetchLeague, type LeagueSeason, type LeagueState } from '../../api/leagues';
+import { fetchLeague, type LeagueEntry, type LeagueSeason, type LeagueState, type LeagueTeam } from '../../api/leagues';
 import { useLeagueAccolades } from '../../hooks/useLeagueAccolades';
 import { useLeagueRecaps } from '../../hooks/useLeagueRecaps';
 import { usePostseasonReplay } from '../../hooks/usePostseasonReplay';
@@ -10,13 +10,13 @@ import { usePolling } from '../../hooks/usePolling';
 import { useRevealedSeason } from '../../hooks/useRevealedSeason';
 import { leagueInSeason } from './ruleHelpers';
 import { PostseasonReplayModal } from '../team_builder/sim/PostseasonReplayModal';
-import { LEAGUE_PAGE_CLASS, isDraftLeague, rosterPath } from './leagueUi';
+import { LEAGUE_PAGE_CLASS, MY_TEAM, isDraftLeague, leagueTeamPath, leagueTeamsPath } from './leagueUi';
 import { InlineError } from '../shared/InlineError';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { LeagueHeader, LeagueHeaderSkeleton } from './LeagueHeader';
 import { LeagueCommissionerTab } from './LeagueCommissionerTab';
-import { LeagueMembersTab } from './LeagueMembersTab';
-import { LeagueRostersTab } from './LeagueRostersTab';
+import { LeagueTeamRoster } from './LeagueTeamRoster';
+import { LeagueTeamsTab } from './LeagueTeamsTab';
 import { LeagueRulesTab } from './LeagueRulesTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
@@ -32,7 +32,7 @@ const POLL_MS = 10000;
 /** While games are being simmed, to keep the header's progress moving. */
 const RUNNING_POLL_MS = 3000;
 
-export type LeagueTab = 'members' | 'rules' | 'season' | 'rosters' | 'report' | 'history' | 'commissioner';
+export type LeagueTab = 'teams' | 'rules' | 'season' | 'report' | 'history' | 'commissioner';
 
 type Props = {
     leagueId: string;
@@ -52,20 +52,28 @@ type Props = {
     onOpenPlayer: (cardId: string) => void;
     onLeavePlayer: () => void;
     onBack: () => void;
+    /** Back to wherever this was opened from, or to `path` from a direct link. */
+    onBackOr: (path: string) => void;
 };
 
-/** One league: its header (the viewer's team, the league's status and its actions), then Season / Rosters / Team report /
- *  History / Members / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
+/** A team by its id, or its seat's (old links): this season's, or the one entered for the next. */
+function findTeam({ teams, entries }: LeagueState, key: string | undefined): LeagueTeam | LeagueEntry | undefined {
+    return [...teams, ...entries].find(team => team.team_id === key || team.slot_id === key);
+}
+
+/** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Team report /
+ *  History / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  public league sees the same page read-only, with a Join button while it has seats. */
-export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack }: Props) {
+export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack, onBackOr }: Props) {
     const [isRunning, setIsRunning] = useState(false);
     const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
     const running = loaded?.season?.job_status === 'running';
     if (running !== isRunning) setIsRunning(running);
-    // Which of my teams I'm looking at, when I have several. Opening one in Rosters picks it too
+    // Which of my teams I'm looking at, when I have several. Opening one in Teams picks it too
     const [pickedSlotId, setPickedSlotId] = useState<string | null>(null);
-    const rosterSlotId = tab === 'rosters' ? tabPath[0] : undefined;
-    if (rosterSlotId && rosterSlotId !== pickedSlotId && loaded?.my_slot_ids.includes(rosterSlotId)) setPickedSlotId(rosterSlotId);
+    const openedTeamKey = tab === 'teams' && pastSeasonNumber === null ? tabPath[0] : undefined;
+    const openedTeam = openedTeamKey && loaded ? findTeam(loaded, openedTeamKey) : undefined;
+    if (openedTeam && openedTeam.slot_id !== pickedSlotId && loaded?.my_slot_ids.includes(openedTeam.slot_id)) setPickedSlotId(openedTeam.slot_id);
     const [isJoinOpen, setIsJoinOpen] = useState(false);
     // By season, so it's not still open when the next one starts. Stays open behind a replay, which takes its place
     const [simSeasonId, setSimSeasonId] = useState<string | null>(null);
@@ -127,16 +135,22 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const tabs: TabItem<LeagueTab>[] = [
         ...(season ? [
             { id: 'season' as const, label: 'Season', icon: <FaCalendarDays /> },
-            ...(!isDrafting ? [{ id: 'rosters' as const, label: 'Rosters', icon: <FaClipboardList /> }] : []),
+        ] : []),
+        { id: 'teams', label: 'Teams', icon: <FaUsers /> },
+        ...(season ? [
             { id: 'report' as const, label: 'Team report', shortLabel: 'Report', icon: <FaChartSimple /> },
             { id: 'history' as const, label: 'History', icon: <FaClockRotateLeft /> },
         ] : []),
-        { id: 'members', label: 'Members', icon: <FaUsers /> },
         { id: 'rules', label: 'Rules', icon: <FaScroll /> },
         ...(isCommissioner ? [{ id: 'commissioner' as const, label: waitingCount > 0 ? `Commissioner (${waitingCount})` : 'Commissioner', icon: <FaGear /> }] : []),
     ];
-    const defaultTab: LeagueTab = !season || isDrafting ? 'members' : 'season';
+    const defaultTab: LeagueTab = !season || isDrafting ? 'teams' : 'season';
     const activeTab = tab && tabs.some(t => t.id === tab) ? tab : defaultTab;
+
+    // 'mine' is whichever of my teams I'm looking at. Without one there's only the league's teams to show. Any other
+    // team that isn't found is a past season's
+    const myTeam = findTeam(state, mySlotIds[0]);
+    const openedTeamId = openedTeamKey === MY_TEAM ? myTeam?.team_id : openedTeam?.team_id ?? openedTeamKey;
 
     /** The season tab shows the same season the header does, so both move together. */
     const currentSeason = (current: LeagueSeason) => ({
@@ -146,7 +160,12 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     function pickTeam(slotId: string) {
         setPickedSlotId(slotId);
         if (pastSeasonNumber !== null) return;
-        if (activeTab === 'rosters') onNavigate(rosterPath(leagueId, slotId), true);
+        if (activeTab === 'teams' && openedTeamId) {
+            // Stays on the teams entered for the next season when that's what's open
+            const isEntry = !state?.teams.some(team => team.team_id === openedTeamId) && state?.entries.some(entry => entry.team_id === openedTeamId);
+            const picked = (isEntry && state?.entries.find(entry => entry.slot_id === slotId)) || (state && findTeam(state, slotId));
+            onNavigate(picked ? leagueTeamPath(leagueId, picked.team_id) : leagueTeamsPath(leagueId), true);
+        }
         // Drops the team the report's URL names
         else if (activeTab === 'report') onNavigate(`${base}/report`, true);
     }
@@ -178,8 +197,20 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
             ) : (
                 <>
-                    {activeTab === 'members' && (
-                        <LeagueMembersTab
+                    {activeTab === 'teams' && (openedTeamId ? (
+                        <LeagueTeamRoster
+                            state={state}
+                            token={token}
+                            userId={userId}
+                            teamId={openedTeamId}
+                            accoladesFor={accoladesFor}
+                            onSelect={teamId => onNavigate(leagueTeamPath(leagueId, teamId), true)}
+                            onShowAll={() => onNavigate(leagueTeamsPath(leagueId))}
+                            onBack={() => onBackOr(leagueTeamsPath(leagueId))}
+                            onSaved={refresh}
+                        />
+                    ) : (
+                        <LeagueTeamsTab
                             state={state}
                             token={token}
                             userId={userId}
@@ -187,21 +218,10 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onStateChange={setData}
                             onLeft={onBack}
                         />
-                    )}
+                    ))}
                     {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} />}
                     {activeTab === 'season' && season && (
                         <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
-                    )}
-                    {activeTab === 'rosters' && season && (
-                        <LeagueRostersTab
-                            state={state}
-                            season={season}
-                            token={token}
-                            slotId={rosterSlotId}
-                            accoladesFor={accoladesFor}
-                            onSelect={slotId => onNavigate(rosterPath(leagueId, slotId), true)}
-                            onSaved={refresh}
-                        />
                     )}
                     {activeTab === 'commissioner' && <LeagueCommissionerTab state={state} token={token} userId={userId} onStateChange={setData} />}
                     {hidesResults && (activeTab === 'report' || activeTab === 'history') && <ReportSkeleton tiles={8} />}
