@@ -18,10 +18,10 @@ import AdvantageBadge from "./card_elements/AdvantageBadge";
 
 /** The rendered card's shape (1488 x 2079, cropped to 63 x 88 mm), as width / height. */
 export const CARD_ASPECT = 1488 / 2079;
-const CARD_ASPECT_CLASS = "aspect-[1488/2079]";
+const CARD_ASPECT_CLASS = "aspect-1488/2079";
 /** The short window's shape, width / height: about as tall as a `CardItem`. */
 const SHORT_WINDOW_ASPECT = 2;
-const SHORT_WINDOW_ASPECT_CLASS = "aspect-[2/1]";
+const SHORT_WINDOW_ASPECT_CLASS = "aspect-2/1";
 /** Room left around the focused part, as a share of the window. */
 const FOCUS_PADDING = 0.85;
 /** Whether the chart's results run across in columns (2004+, a strip along the card's foot) rather

@@ -260,7 +260,7 @@ export default function GameBoard({
             {/* Bounded across, so on a wide monitor the zones stay gathered around the field rather
                 than following the corners of the screen. It takes the window's full height: the
                 field and the corner cards split it (`fieldMaxWidth`). */}
-            <div className="flex h-full w-full max-w-[68rem] min-w-0 flex-col">
+            <div className="flex h-full w-full max-w-272 min-w-0 flex-col">
                 <div className="relative z-10 shrink-0 px-3 pt-3">{track}</div>
 
                 <div ref={stageRef} className="relative min-h-0 flex-1" style={{ containerType: 'size' }}>

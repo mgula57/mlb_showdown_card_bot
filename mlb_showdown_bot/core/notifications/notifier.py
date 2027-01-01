@@ -15,6 +15,7 @@ from functools import wraps
 from typing import Iterable, Optional
 
 from ..database.postgres_db import PostgresDB
+from ..league.commissioners import LeagueCommissioners
 from ..supabase.realtime_broadcast import RealtimeBroadcaster
 
 
@@ -51,6 +52,9 @@ class NotificationKind(str, Enum):
     LEAGUE_REMOVED = 'league_removed'
     # The commissioner gave you a team to manage, on top of any you had
     LEAGUE_TEAM_ASSIGNED = 'league_team_assigned'
+    # The head commissioner made you a co-commissioner, or handed you the league
+    LEAGUE_CO_COMMISSIONER = 'league_co_commissioner'
+    LEAGUE_HEAD_COMMISSIONER = 'league_head_commissioner'
     # The commissioner started a season with the teams everyone brought (leagues without a draft)
     LEAGUE_SEASON_START = 'league_season_start'
     # The commissioner had the CPU take over your drafting
@@ -92,6 +96,8 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_ON_THE_CLOCK: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REMOVED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_TEAM_ASSIGNED: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_CO_COMMISSIONER: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_HEAD_COMMISSIONER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_SEASON_START: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_CPU_TAKEOVER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_GAMES_PLAYED: NotificationGroup.LEAGUES,
@@ -172,16 +178,16 @@ class Notifier:
     @_best_effort
     def league_joined(self, league: dict, user_id: str, is_full: bool) -> None:
         kind = NotificationKind.LEAGUE_FULL if is_full else NotificationKind.LEAGUE_JOIN
-        self._send_league(league, user_id, [league['commissioner_user_id']], kind)
+        self._send_league(league, user_id, LeagueCommissioners(league).user_ids, kind)
 
     @_best_effort
     def league_join_requested(self, league: dict, user_id: str) -> None:
-        self._send_league(league, user_id, [league['commissioner_user_id']], NotificationKind.LEAGUE_REQUEST)
+        self._send_league(league, user_id, LeagueCommissioners(league).user_ids, NotificationKind.LEAGUE_REQUEST)
 
     @_best_effort
-    def league_request_answered(self, league: dict, user_id: str, is_approved: bool) -> None:
+    def league_request_answered(self, league: dict, user_id: str, actor_id: str, is_approved: bool) -> None:
         kind = NotificationKind.LEAGUE_REQUEST_APPROVED if is_approved else NotificationKind.LEAGUE_REQUEST_DECLINED
-        self._send_league(league, league['commissioner_user_id'], [user_id], kind)
+        self._send_league(league, actor_id, [user_id], kind)
 
     @_best_effort
     def league_member_removed(self, league: dict, removed_user_id: Optional[str], actor_id: str) -> None:
@@ -192,6 +198,11 @@ class Notifier:
     @_best_effort
     def league_team_assigned(self, league: dict, user_id: str, actor_id: str) -> None:
         self._send_league(league, actor_id, [user_id], NotificationKind.LEAGUE_TEAM_ASSIGNED)
+
+    @_best_effort
+    def league_commissioner_named(self, league: dict, user_id: str, actor_id: str, is_head: bool) -> None:
+        kind = NotificationKind.LEAGUE_HEAD_COMMISSIONER if is_head else NotificationKind.LEAGUE_CO_COMMISSIONER
+        self._send_league(league, actor_id, [user_id], kind)
 
     @_best_effort
     def league_cpu_took_over(self, league: dict, user_id: str, actor_id: str) -> None:
@@ -222,12 +233,12 @@ class Notifier:
             self._send_league(league, picker_id, [up_next], NotificationKind.LEAGUE_ON_THE_CLOCK, skip_if_unread=True)
 
     @_best_effort
-    def league_season_advanced(self, league: dict, league_slots: list[dict], status_before: str, status_after: str) -> None:
+    def league_season_advanced(self, league: dict, league_slots: list[dict], actor_id: str, status_before: str, status_after: str) -> None:
         """A sim chunk finished. When it ended the regular season or the whole season, that's the news, and the
         commissioner who pressed play hears it too. Otherwise the managers hear there are games to look at."""
         managers = [m.get('user_id') for m in league_slots]
         if status_after == status_before:
-            self._send_league(league, league['commissioner_user_id'], managers, NotificationKind.LEAGUE_GAMES_PLAYED, skip_if_unread=True)
+            self._send_league(league, actor_id, managers, NotificationKind.LEAGUE_GAMES_PLAYED, skip_if_unread=True)
         elif status_after == 'complete':
             self._send_league(league, None, managers, NotificationKind.LEAGUE_SEASON_COMPLETE)
         elif status_after == 'postseason':

@@ -167,6 +167,8 @@ type TeamDetailProps = {
     readOnly?: boolean;
     /** When true, don't cap the root to the viewport height — let the page scroll instead of an inner region. Used when embedding a read-only team view inside another screen. */
     embedded?: boolean;
+    /** Why the abbreviation and colors can't be changed, when something else decides them. */
+    lookLockedNote?: string;
     isStarred?: boolean;
     onToggleStar?: () => void;
     /** When provided, shows a "Make a copy" button that forks this team into the user's own. */
@@ -260,7 +262,7 @@ function withTwoWayPairsIntact(team: Team): Team {
 // them. Mirrors `--breakpoint-split` in index.css, which drives the matching `split:` classes.
 const SPLIT_SCREEN_QUERY = '(min-width: 48rem)';
 
-export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = false, embedded = false, isStarred = false, onToggleStar, onFork, onToggleLike, challenge, isNewTeam = false, justCopied = false, onArchive }: TeamDetailProps) {
+export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = false, embedded = false, lookLockedNote, isStarred = false, onToggleStar, onFork, onToggleLike, challenge, isNewTeam = false, justCopied = false, onArchive }: TeamDetailProps) {
     const [draft, setDraft] = useState<Team>(team);
     const [forking, setForking] = useState(false);
     const [liking, setLiking] = useState(false);
@@ -1981,6 +1983,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                                 onChange={updates => update(updates)}
                                 onArchive={onArchive ? handleArchiveToggle : undefined}
                                 archiving={archiving}
+                                lookLockedNote={lookLockedNote}
                             />
                         </div>
                         {/* Spacer so the last form fields clear the fixed action bar on mobile,
@@ -2333,6 +2336,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                         onChange={updates => setPendingSettings(prev => ({ ...(prev ?? {}), ...updates }))}
                         onArchive={onArchive ? handleArchiveToggle : undefined}
                         archiving={archiving}
+                        lookLockedNote={lookLockedNote}
                     />
                 </Modal>
             )}

@@ -37,7 +37,7 @@ export function LeagueCardImage({ card, leagueId, token }: Props) {
                 disabled={!record}
                 onClick={() => record && open(record.card_id, record.source)}
                 aria-label={`Open ${name}`}
-                className={`relative block aspect-[5/7] w-full overflow-hidden rounded-trading-card border border-(--divider) bg-(--background-tertiary) transition-colors ${record ? 'cursor-pointer hover:border-(--rule-strong)' : ''} ${record && isFetching(record.card_id) ? 'opacity-60' : ''}`}
+                className={`relative block aspect-5/7 w-full overflow-hidden rounded-trading-card border border-(--divider) bg-(--background-tertiary) transition-colors ${record ? 'cursor-pointer hover:border-(--rule-strong)' : ''} ${record && isFetching(record.card_id) ? 'opacity-60' : ''}`}
             >
                 {!isLoaded && !hasFailed && <span aria-hidden className="absolute inset-0 animate-pulse bg-(--background-secondary)" />}
                 {hasFailed && <span className="absolute inset-0 flex items-center justify-center p-4 text-[12px] text-(--text-tertiary)">Couldn't load the card's image.</span>}

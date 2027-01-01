@@ -1,6 +1,6 @@
 import type { TeamIdentity } from '../../domain/team';
 import { showdownSets } from '../../functions/showdownSets';
-import { DEFAULT_LEAGUE_AWARDS, type LeagueAward, type LeagueCardTeamLimit, type LeagueLook, type LeaguePoolSource, type LeagueSeason, type LeagueSeasonStatus, type LeagueSettings, type LeagueSlot, type LeagueState, type LeagueTeam, type LeagueTeamOverlap, type MlbClub } from '../../api/leagues';
+import { DEFAULT_LEAGUE_AWARDS, type CommissionerRole, type League, type LeagueAward, type LeagueCardTeamLimit, type LeagueLook, type LeaguePoolSource, type LeagueSeason, type LeagueSeasonStatus, type LeagueSettings, type LeagueSlot, type LeagueState, type LeagueTeam, type LeagueTeamOverlap, type MlbClub } from '../../api/leagues';
 
 /** The container of a page about one league. Detail pages run the full width of the content area. */
 export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 pt-4 pb-16 px-4 sm:px-8 w-full';
@@ -13,6 +13,19 @@ export const leaguePoolSource = (settings: LeagueSettings): LeaguePoolSource => 
 export const POOL_SOURCE_LABEL: Record<LeaguePoolSource, string> = { RELEASE: 'Releases', BOT: 'Bot', WOTC: 'WOTC' };
 
 export const TEAM_OVERLAP_LABEL: Record<LeagueTeamOverlap, string> = { allowed: 'Any card', card: 'No repeat cards', player: 'No repeat players' };
+
+export const COMMISSIONER_ROLE_LABEL: Record<CommissionerRole, string> = { head: 'Commissioner', co: 'Co-commissioner' };
+
+/** How someone runs the league, or null if they don't. */
+export function commissionerRole(league: Pick<League, 'commissioner_user_id' | 'co_commissioner_user_ids'>, userId: string | null | undefined): CommissionerRole | null {
+    if (!userId) return null;
+    if (userId === league.commissioner_user_id) return 'head';
+    return league.co_commissioner_user_ids.includes(userId) ? 'co' : null;
+}
+
+/** Everyone who manages a team in the league, by user id. */
+export const managersOf = (slots: LeagueSlot[]): Map<string, LeagueSlot> =>
+    new Map(slots.flatMap(slot => (slot.user_id ? [[slot.user_id, slot] as const] : [])).reverse());
 
 /** Whether no season is under way, which is when the rules and teams can change. */
 export const isBetweenSeasons = ({ season }: Pick<LeagueState, 'season'>): boolean => !season || season.status === 'complete';
@@ -82,6 +95,20 @@ export const canEditLeagueTeams = (season: Pick<LeagueSeason, 'status' | 'job_st
 
 /** A team in the league page's Rosters tab. */
 export const rosterPath = (leagueId: string, slotId: string): string => `/leagues/${leagueId}/rosters/${slotId}`;
+
+/** A team's roster on a page of its own, which also opens one only entered for the next season. */
+export const leagueTeamPath = (leagueId: string, teamId: string): string => `/leagues/${leagueId}/teams/${teamId}`;
+
+/** What can be set about where a team sits in its league, whichever its settings call for. */
+export const usesSlotPlacement = (settings: LeagueSettings): boolean =>
+    isMlbScheduleLeague(settings) || (settings.divisions ?? []).length > 0 || settings.card_team_limit === 'custom';
+
+/** Where a team sits in the league: its MLB club, its division, and whose cards it's limited to. */
+export const slotPlacementNotes = (slot: LeagueSlot, settings: LeagueSettings): string[] => [
+    isMlbScheduleLeague(settings) && slot.mlb_club,
+    (settings.divisions ?? []).length > 0 && slot.division,
+    settings.card_team_limit === 'custom' && slot.card_teams.length > 0 && `${slot.card_teams.join(', ')} cards only`,
+].filter(note => !!note).map(String);
 
 export function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);

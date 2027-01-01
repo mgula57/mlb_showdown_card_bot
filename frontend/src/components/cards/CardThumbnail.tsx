@@ -51,7 +51,7 @@ export const CardThumbnail = ({
             {secondaryActionButton && <CardActionButton action={secondaryActionButton} />}
             <div
                 className={`
-                    relative aspect-[5/7] overflow-hidden
+                    relative aspect-5/7 overflow-hidden
                     rounded-trading-card border bg-secondary
                     ${isClickable ? 'cursor-pointer' : ''}
                     ${borderSettings}
@@ -113,7 +113,7 @@ export const CardThumbnailFromCardDatabaseRecord = ({ card, ...props }: CardThum
 
 export function CardThumbnailSkeleton({ className }: { className?: string }) {
     return (
-        <div className={`${className ?? ''} relative aspect-[5/7] rounded-trading-card border border-(--divider) bg-(--background-tertiary)/40 animate-pulse overflow-hidden`}>
+        <div className={`${className ?? ''} relative aspect-5/7 rounded-trading-card border border-(--divider) bg-(--background-tertiary)/40 animate-pulse overflow-hidden`}>
             <div className="absolute bottom-0 inset-x-0 h-7 bg-(--background-tertiary)" />
         </div>
     );

@@ -95,7 +95,7 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     const lastPickTeam = lastPick ? view?.teamsBySlot.get(lastPick.slot_id) : null;
 
     return (
-        <div ref={rootRef} className="dark fixed inset-0 z-[60] flex flex-col gap-[1.5vh] p-[2vh] bg-(--background-primary) text-(--text-primary) overflow-hidden">
+        <div ref={rootRef} className="dark fixed inset-0 z-60 flex flex-col gap-[1.5vh] p-[2vh] bg-(--background-primary) text-(--text-primary) overflow-hidden">
             {/* Banner */}
             <div className="flex items-stretch gap-[1.5vw] shrink-0">
                 {/* A hero band: the card-back pinstripes over a flat panel */}

@@ -47,14 +47,14 @@ export function LeagueRostersTab({ state, season, token, slotId, onSelect, onSav
                     <p className="text-[12px] text-(--text-secondary)">You can edit your lineup again when the games finish.</p>
                 )}
             </div>
-            <Roster key={team.team_id} leagueId={league.league_id} teamId={team.team_id} token={token} readOnly={!isMine(team) || !canEditLeagueTeams(season)} onSaved={onSaved} />
+            <Roster key={team.team_id} hasClubLook={team.has_club_look} leagueId={league.league_id} teamId={team.team_id} token={token} readOnly={!isMine(team) || !canEditLeagueTeams(season)} onSaved={onSaved} />
         </div>
     );
 }
 
-type RosterProps = { leagueId: string; teamId: string; token: string; readOnly: boolean; onSaved: () => void };
+type RosterProps = { hasClubLook: boolean; leagueId: string; teamId: string; token: string; readOnly: boolean; onSaved: () => void };
 
-function Roster({ leagueId, teamId, token, readOnly, onSaved }: RosterProps) {
+function Roster({ hasClubLook, leagueId, teamId, token, readOnly, onSaved }: RosterProps) {
     const { data: team, setData, error, refresh } = usePolling<Team>(() => fetchLeagueTeam(token, leagueId, teamId), null, [leagueId, teamId]);
 
     if (!team) return error ? <RetryableError onRetry={refresh}>{error}</RetryableError> : <TeamDetailSkeleton />;
@@ -65,6 +65,7 @@ function Roster({ leagueId, teamId, token, readOnly, onSaved }: RosterProps) {
                 token={token}
                 embedded
                 readOnly={readOnly}
+                lookLockedNote={hasClubLook ? "This league shows teams as their MLB clubs, so the abbreviation and colors are the club's." : undefined}
                 onReload={refresh}
                 onSave={async updates => {
                     setData(await updateTeam(teamId, updates, token));

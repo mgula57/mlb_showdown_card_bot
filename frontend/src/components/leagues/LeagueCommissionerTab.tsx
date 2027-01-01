@@ -6,15 +6,18 @@ import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { SoftNotice } from '../shared/SoftNotice';
 import { buttonClass } from '../shared/buttonStyles';
+import FormEnabler from '../customs/FormEnabler';
 import { CpuFillField } from './CpuFillField';
 import { JoinRequests } from './JoinRequests';
 import { LeagueAccessFields } from './LeagueAccessFields';
+import { LeagueCommissioners } from './LeagueCommissioners';
 import { LeagueLookForm } from './LeagueLookForm';
-import { errorMessage } from './leagueUi';
+import { errorMessage, isMlbScheduleLeague } from './leagueUi';
 
 type Props = {
     state: LeagueState;
     token: string;
+    userId?: string;
     onStateChange: (state: LeagueState) => void;
 };
 
@@ -48,14 +51,17 @@ function LeagueInvite({ joinCode }: { joinCode: string }) {
     );
 }
 
-/** How the league is set up, for its commissioner: requests to join, its look, inviting people, who can join or view it, and CPU teams.
+/** How the league is set up, for its commissioner: requests to join, its look, inviting people, who can join or view it, CPU teams, and who the commissioners are.
  *  Running it (starting, simming) is in the header, each team's own settings are in Members, and the rules have their own tab. */
-export function LeagueCommissionerTab({ state, token, onStateChange }: Props) {
-    const { league } = state;
+export function LeagueCommissionerTab({ state, token, userId, onStateChange }: Props) {
+    const { league, season } = state;
     // The settings being saved, which save as they're changed
     const [savingAccess, setSavingAccess] = useState<Partial<LeagueAccess> | null>(null);
     const [savingCpuFill, setSavingCpuFill] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [savingClubLooks, setSavingClubLooks] = useState(false);
+    // A season's abbreviations are fixed once it starts
+    const isPlaying = season?.status === 'regular' || season?.status === 'postseason';
     const isOpen = league.status === 'open';
 
     async function save(payload: Parameters<typeof updateLeague>[2]) {
@@ -79,6 +85,12 @@ export function LeagueCommissionerTab({ state, token, onStateChange }: Props) {
         setSavingCpuFill(false);
     }
 
+    async function saveClubLooks(usesClubLooks: boolean) {
+        setSavingClubLooks(true);
+        await save({ uses_club_looks: usesClubLooks });
+        setSavingClubLooks(false);
+    }
+
     return (
         <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2 lg:items-start">
             {isOpen && state.join_requests.length > 0 && (
@@ -92,6 +104,15 @@ export function LeagueCommissionerTab({ state, token, onStateChange }: Props) {
                     token={token}
                     onSaved={onStateChange}
                 />
+                {isMlbScheduleLeague(league.settings) && (
+                    <FormEnabler
+                        label="Show teams as their MLB clubs"
+                        description={`Each team uses its club's abbreviation and colors, like STL in Cardinals red. Names and logos stay their own.${isPlaying ? ' Changes start with the next season.' : ''}`}
+                        isEnabled={league.uses_club_looks}
+                        onChange={wasEnabled => saveClubLooks(!wasEnabled)}
+                        isDisabled={savingClubLooks}
+                    />
+                )}
             </section>
 
             <section className="flex flex-col items-start gap-2 min-w-0">
@@ -107,6 +128,8 @@ export function LeagueCommissionerTab({ state, token, onStateChange }: Props) {
                 )}
                 {error && <InlineError size="md">{error}</InlineError>}
             </section>
+
+            <LeagueCommissioners state={state} token={token} userId={userId} onStateChange={onStateChange} />
         </div>
     );
 }

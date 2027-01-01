@@ -36,7 +36,7 @@ class FakeDB:
         return {'league_id': league_id, 'commissioner_user_id': 'user0', 'visibility': self.visibility, 'is_pool_shared': True, 'settings': self.settings}
 
     def get_league_slots(self, league_id): return [{'slot_id': 'm0', 'user_id': 'user0'}, {'slot_id': 'm1', 'user_id': 'user1'}]
-    def get_league_entries(self, league_id): return [{'slot_id': 'm0', 'team_id': ENTERED}]
+    def get_league_entries(self, league_id): return [{'slot_id': 'm0', 'team_id': ENTERED, 'abbreviation': 'ABC', 'primary_color': None, 'secondary_color': None}]
     def get_league_team_context(self, team_id): return {PLAYED: {'league_id': 'league-1'}, OTHER_LEAGUE: {'league_id': 'league-2'}}.get(team_id)
     def get_teams(self, team_ids): return {i: {'team_id': i, 'is_public': False} for i in team_ids}
 

@@ -130,12 +130,19 @@ export type LeagueRequestStatus = 'pending' | 'declined';
 export type LeagueSeasonStatus = 'drafting' | 'setup' | 'regular' | 'postseason' | 'complete';
 export type LeagueJobStatus = 'idle' | 'running' | 'failed';
 
+/** The head commissioner names the co-commissioners, who can do everything else the head can. */
+export type CommissionerRole = 'head' | 'co';
+
 export type League = LeagueAccess & LeagueLook & LeagueRulesSnapshot & {
     league_id: string;
     name: string;
+    /** The head commissioner. */
     commissioner_user_id: string;
+    co_commissioner_user_ids: string[];
     /** Null when looking in on a public league you aren't in. */
     join_code: string | null;
+    /** Teams show their MLB club's abbreviation and colors, in a league on an MLB schedule. */
+    uses_club_looks: boolean;
     /** Changes since the last season started, oldest first. */
     rule_changes: LeagueRuleUpdate[];
     status: LeagueStatus;
@@ -155,6 +162,9 @@ export type LeagueListTeam = {
     abbreviation: string;
     primary_color: string | null;
     secondary_color: string | null;
+    logo_url: string | null;
+    /** Its manager's avatar. Null for a CPU team. */
+    avatar_url: string | null;
     wins: number;
     losses: number;
     win_pct: number;
@@ -162,7 +172,7 @@ export type LeagueListTeam = {
     is_on_the_clock: boolean;
 };
 
-export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared'> & {
+export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared' | 'uses_club_looks'> & {
     commissioner_name: string | null;
     /** Your request to join, for a league you aren't in. */
     my_request_status: LeagueRequestStatus | null;
@@ -284,12 +294,31 @@ export type LeagueTeam = {
     primary_color: string | null;
     secondary_color: string | null;
     logo_url: string | null;
+    /** Its abbreviation and colors are its MLB club's, so its manager can't change them. */
+    has_club_look: boolean;
 };
 
 /** The team a manager has in for the next season of a league without a draft. */
 export type LeagueEntry = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
+    /** Whose Team Builder team it is, who's the one that can edit it. */
+    owner_user_id: string;
     /** What keeps it from playing, from a rule change or an edit since it was entered. */
     problems: string[];
+};
+
+/** What a league team's points go to. The bench counts with the lineup. */
+export type TeamPointsGroup = 'lineup' | 'rotation' | 'bullpen';
+
+/** A league team at a glance, for its tile in the Members tab. */
+export type LeagueTeamPreview = {
+    team_id: string;
+    /** Its cards only get images once every roster spot is filled. */
+    is_full: boolean;
+    /** As the league prices them. */
+    points: number;
+    points_by_group: Record<TeamPointsGroup, number>;
+    /** Its best three, one per player. No `thumbnail_path` until it has been rendered (`fetchLeagueTeamThumbnail`). */
+    top_cards: { card_id: string; name: string; thumbnail_path: string | null }[];
 };
 
 /** One of my own teams against a league's rules. No problems means it can be entered. */
@@ -316,7 +345,9 @@ export type LeagueState = {
     teams: LeagueTeam[];
     /** The slots I manage. Empty when looking in on a public league. */
     my_slot_ids: string[];
+    /** Head or co. */
     is_commissioner: boolean;
+    is_head_commissioner: boolean;
 };
 
 /** What someone sees of a league before joining. */
@@ -327,7 +358,7 @@ export type LeaguePreview = LeagueAccess & LeagueLook & {
     showdown_set: string;
     settings: LeagueSettings;
     commissioner_name: string | null;
-    slots: { display_name: string; avatar_url: string | null; is_bot: boolean; is_commissioner: boolean }[];
+    slots: { display_name: string; avatar_url: string | null; is_bot: boolean; commissioner_role: CommissionerRole | null }[];
     editions: { edition_id: string; name: string; release_name: string; card_count: number }[];
     is_member: boolean;
     my_request_status: LeagueRequestStatus | null;
@@ -501,6 +532,8 @@ export type ReportDefense = ReportRuns & {
     chances: number;
     attempts: number;
     outs: number;
+    /** What the league's average team would have faced in as many chances. */
+    league_attempts: number;
     league_out_rate: number;
 };
 
@@ -739,7 +772,15 @@ export const fetchLeague = (token: string, leagueId: string) =>
 export const fetchLeagueTeam = (token: string, leagueId: string, teamId: string) =>
     request<Team>(`${leaguePath(leagueId)}/teams/${teamId}`, token);
 
-export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings>; showdown_set?: string; edition_ids?: string[]; primary_color?: string; secondary_color?: string } & Partial<LeagueAccess>) =>
+/** Previews of the season's teams, or between seasons the ones entered for the next (none of those for visitors). */
+export const fetchLeagueTeamPreviews = (token: string, leagueId: string) =>
+    request<LeagueTeamPreview[]>(`${leaguePath(leagueId)}/team_previews`, token);
+
+/** The small image of one of a full team's top cards. The first ask renders it (a few seconds). */
+export const fetchLeagueTeamThumbnail = (token: string, leagueId: string, teamId: string, cardId: string) =>
+    request<{ thumbnail_path: string }>(`${leaguePath(leagueId)}/teams/${teamId}/cards/${encodeURIComponent(cardId)}/thumbnail`, token);
+
+export const updateLeague = (token: string, leagueId: string, payload: { name?: string; settings?: Partial<LeagueSettings>; showdown_set?: string; edition_ids?: string[]; primary_color?: string; secondary_color?: string; uses_club_looks?: boolean } & Partial<LeagueAccess>) =>
     request<LeagueState>(leaguePath(leagueId), token, { method: 'PATCH', body: payload });
 
 /** Set the league's logo. Commissioner only. */
@@ -783,6 +824,10 @@ export const updateLeagueSlot = (token: string, leagueId: string, slotId: string
 /** Hand a team to someone else in the league. Past seasons stay with whoever ran it then. Commissioner only. */
 export const setSlotManager = (token: string, leagueId: string, slotId: string, userId: string) =>
     request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/manager`, token, { method: 'PUT', body: { user_id: userId } });
+
+/** Make someone in the league a co-commissioner, its head commissioner, or (null) an ordinary member. Head commissioner only, except stepping down. */
+export const setCommissioner = (token: string, leagueId: string, userId: string, role: CommissionerRole | null) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/commissioners/${userId}`, token, { method: 'PUT', body: { role } });
 
 /** Hand a team's drafting to the CPU, or give it back: your own, or anyone's as commissioner. */
 export const setSlotCpuControl = (token: string, leagueId: string, slotId: string, enabled: boolean) =>

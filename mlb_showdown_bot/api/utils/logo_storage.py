@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from werkzeug.datastructures import FileStorage
 
 from ...core.supabase import SupabaseClientManager
-from .file_upload import cleanup_uploaded_file, process_uploaded_file
+from ...core.supabase.profile_image import ProfileImage, ProfileImageError
 
 
 class LogoError(Exception):
@@ -23,9 +23,6 @@ class LogoStorage:
 
     BUCKET = 'team_logos'
 
-    # ONLY JPG/PNG. `jpeg` BECOMES `jpg` SO ONE FOLDER NEVER HOLDS TWO LOGOS THAT DIFFER ONLY BY SPELLING
-    EXTENSIONS = {'jpg': 'jpg', 'jpeg': 'jpg', 'png': 'png'}
-
     def __init__(self, folder: str) -> None:
         self.folder = folder
 
@@ -37,13 +34,6 @@ class LogoStorage:
     def for_league(cls, league_id: str) -> 'LogoStorage':
         return cls(f'leagues/{league_id}')
 
-    @classmethod
-    def _extension(cls, file: FileStorage) -> str | None:
-        raw = file.filename.rsplit('.', 1)[-1].lower() if '.' in file.filename else ''
-        # FALL BACK TO THE MIME TYPE WHEN THE FILENAME HAS NO USABLE EXTENSION
-        mime = (file.mimetype or '').lower().removeprefix('image/')
-        return cls.EXTENSIONS.get(raw) or cls.EXTENSIONS.get(mime)
-
     def _stored_names(self, manager: SupabaseClientManager) -> list[str]:
         names = [item.get('name') or '' for item in manager.list_files(self.BUCKET, self.folder) or []]
         return [name for name in names if name.startswith('logo.')]
@@ -54,28 +44,21 @@ class LogoStorage:
         return f'{base_url}?v={int(datetime.now(timezone.utc).timestamp())}'
 
     def save(self, file: FileStorage | None) -> str:
-        """Store an uploaded file as the logo, replacing any before it. Returns its public URL."""
+        """Store an uploaded JPG or PNG as the logo, shrunk, replacing any before it. Returns its public URL."""
         if not file or not file.filename:
             raise LogoError('No logo file provided')
-        extension = self._extension(file)
-        if extension is None:
+        try:
+            image = ProfileImage.from_bytes(file.read())
+        except ProfileImageError:
             raise LogoError('Logo must be a JPG or PNG image')
 
-        uploaded = None
-        try:
-            uploaded = process_uploaded_file(file)
-            manager = SupabaseClientManager()
-            path = f'{self.folder}/logo.{extension}'
-            result = manager.upload_file(
-                self.BUCKET, uploaded['path'], path,
-                overwrite=True, content_type='image/png' if extension == 'png' else 'image/jpeg',
-            )
-            if not result.get('success'):
-                raise LogoError(result.get('error') or 'Failed to upload logo', 500)
-            self.delete(keep=path)
-            return self._public_url(manager, path)
-        finally:
-            cleanup_uploaded_file(uploaded)
+        manager = SupabaseClientManager()
+        path = f'{self.folder}/logo.{image.extension}'
+        result = manager.upload_file(self.BUCKET, image.content, path, overwrite=True, content_type=image.content_type)
+        if not result.get('success'):
+            raise LogoError(result.get('error') or 'Failed to upload logo', 500)
+        self.delete(keep=path)
+        return self._public_url(manager, path)
 
     def delete(self, keep: str | None = None) -> None:
         """Delete the stored logo, optionally keeping one path: replacing a PNG with a JPG would otherwise

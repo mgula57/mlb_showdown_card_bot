@@ -19,10 +19,8 @@ type SlotPlacementProps = {
     onChange: (placement: LeagueSlotPlacement) => void;
 };
 
-/** Where a team sits in the league: its MLB club, its division, and whose cards it may use, whichever the
- *  league's settings call for. Plain text for anyone who can't change it, and nothing if none apply.
- *  Sits in a team's row: on its own line, or inline once the row's container is wide enough.
- *  Card limits can name several clubs, so those leagues always get the line. */
+/** Changes where a team sits in the league: its MLB club, its division, and whose cards it may use, whichever the
+ *  league's settings call for. `slotPlacementNotes` is the same as plain text. */
 export function SlotPlacement({ slot, slots, settings, clubs, canEdit, canPickClub, isBusy, onChange }: SlotPlacementProps) {
     const usesClub = isMlbScheduleLeague(settings);
     const divisions = settings.divisions ?? [];
@@ -42,17 +40,8 @@ export function SlotPlacement({ slot, slots, settings, clubs, canEdit, canPickCl
             });
     }, [clubs, slots, slot.slot_id, canEdit]);
 
-    const readOnlyNotes = [
-        usesClub && !(canEdit || canPickClub) && slot.mlb_club,
-        divisions.length > 0 && !canEdit && slot.division,
-        limitsCards && !canEdit && slot.card_teams.length > 0 && `${slot.card_teams.join(', ')} cards only`,
-    ].filter(note => !!note);
-    const showsFields = canEdit ? usesClub || divisions.length > 0 || limitsCards : usesClub && canPickClub;
-    if (!showsFields && readOnlyNotes.length === 0) return null;
-
     return (
-        <div className={`order-last basis-full flex flex-wrap items-center gap-2 pl-11 ${limitsCards ? '' : '@3xl:order-none @3xl:basis-52 @3xl:flex-nowrap @3xl:pl-0'}`}>
-            {readOnlyNotes.length > 0 && <span className="text-[12px] text-(--text-secondary)">{readOnlyNotes.join(' · ')}</span>}
+        <div className="flex flex-wrap items-center gap-2">
             {usesClub && (canEdit || canPickClub) && (
                 <CustomSelect
                     value={slot.mlb_club ?? ''}

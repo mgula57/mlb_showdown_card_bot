@@ -21,6 +21,7 @@ import { useAuth } from '../auth/AuthContext';
 import { DEFAULT_PRIMARY_COLOR, DEFAULT_SECONDARY_COLOR } from '../../api/userSettings';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { InlineError } from '../shared/InlineError';
+import { SoftNotice } from '../shared/SoftNotice';
 import { buttonClass } from '../shared/buttonStyles';
 
 import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
@@ -58,9 +59,11 @@ type TeamSettingsFormProps = {
     /** When provided, renders the Archive / Unarchive control at the bottom of the form. */
     onArchive?: () => void;
     archiving?: boolean;
+    /** Takes the place of the abbreviation and color fields when something else decides them. */
+    lookLockedNote?: string;
 };
 
-export function TeamSettingsForm({ team, onChange, onArchive, archiving = false }: TeamSettingsFormProps) {
+export function TeamSettingsForm({ team, onChange, onArchive, archiving = false, lookLockedNote }: TeamSettingsFormProps) {
     const { syncSetting } = useAuth();
     const [savedColorsAsDefault, setSavedColorsAsDefault] = useState(false);
     // Matches the `xl:grid` breakpoint below. In the two-column grid every section starts open so
@@ -187,12 +190,14 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
                         {nameError}
                     </InlineError>
                 )}
-                <FormInput
-                    label="Abbreviation"
-                    value={team.abbreviation ?? ''}
-                    onChange={v => onChange({ abbreviation: (v ?? '').toUpperCase().slice(0, 5) })}
-                    placeholder="e.g. NYY"
-                />
+                {lookLockedNote ? <SoftNotice className="col-span-full">{lookLockedNote}</SoftNotice> : (
+                    <FormInput
+                        label="Abbreviation"
+                        value={team.abbreviation ?? ''}
+                        onChange={v => onChange({ abbreviation: (v ?? '').toUpperCase().slice(0, 5) })}
+                        placeholder="e.g. NYY"
+                    />
+                )}
                 {abbreviationError && (
                     <InlineError className="col-span-full">
                         {abbreviationError}
@@ -207,24 +212,28 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false 
                     />
                 </div>
                 
-                <ColorPicker
-                    label="Primary Color"
-                    value={team.primary_color ?? DEFAULT_PRIMARY_COLOR}
-                    onChange={v => onChange({ primary_color: v })}
-                />
-                <ColorPicker
-                    label="Secondary Color"
-                    value={team.secondary_color ?? DEFAULT_SECONDARY_COLOR}
-                    onChange={v => onChange({ secondary_color: v })}
-                />
-                <button
-                    type="button"
-                    onClick={handleSaveColorsAsDefault}
-                    disabled={savedColorsAsDefault}
-                    className="col-span-full self-start flex items-center gap-1.5 rounded-control px-3 py-2 text-[12px] font-bold border border-(--divider) text-(--text-secondary) hover:text-(--text-primary) disabled:opacity-70 cursor-pointer disabled:cursor-default transition-colors"
-                >
-                    {savedColorsAsDefault ? <><FaCheck /> Saved as default</> : <><FaFloppyDisk /> Save colors as default</>}
-                </button>
+                {!lookLockedNote && (
+                    <>
+                        <ColorPicker
+                            label="Primary Color"
+                            value={team.primary_color ?? DEFAULT_PRIMARY_COLOR}
+                            onChange={v => onChange({ primary_color: v })}
+                        />
+                        <ColorPicker
+                            label="Secondary Color"
+                            value={team.secondary_color ?? DEFAULT_SECONDARY_COLOR}
+                            onChange={v => onChange({ secondary_color: v })}
+                        />
+                        <button
+                            type="button"
+                            onClick={handleSaveColorsAsDefault}
+                            disabled={savedColorsAsDefault}
+                            className="col-span-full self-start flex items-center gap-1.5 rounded-control px-3 py-2 text-[12px] font-bold border border-(--divider) text-(--text-secondary) hover:text-(--text-primary) disabled:opacity-70 cursor-pointer disabled:cursor-default transition-colors"
+                        >
+                            {savedColorsAsDefault ? <><FaCheck /> Saved as default</> : <><FaFloppyDisk /> Save colors as default</>}
+                        </button>
+                    </>
+                )}
             </FormSection>
 
             <FormSection

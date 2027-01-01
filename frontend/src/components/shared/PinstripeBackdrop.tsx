@@ -3,7 +3,7 @@
  * (see frontend/DESIGN.md). Render it inside a `relative isolate` page container; it sits behind
  * the page's content and above the container's own background.
  */
-export function PinstripeBackdrop({ heightClass = 'h-[720px]' }: { heightClass?: string }) {
+export function PinstripeBackdrop({ heightClass = 'h-180' }: { heightClass?: string }) {
     return (
         <div
             aria-hidden

@@ -27,8 +27,7 @@ import { SpotRuns } from './SpotRuns';
 import { TeamUsageTables } from './TeamUsageTables';
 
 const VIEWS = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'runs', label: 'Runs' },
+    { id: 'performance', label: 'Performance' },
     { id: 'cards', label: 'Cards' },
     { id: 'usage', label: 'Usage' },
 ] as const;
@@ -42,7 +41,7 @@ type Props = {
     seasonNumber: number | null;
     /** From the URL. Null for my first team. */
     slotId: string | null;
-    /** From the URL. Anything unknown shows the overview. */
+    /** From the URL. Anything unknown shows performance. */
     view: string | undefined;
     onSelect: (seasonNumber: number, slotId: string, view: ReportView) => void;
     onOpenPlayer: (cardId: string) => void;
@@ -54,7 +53,7 @@ export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId
     const latestPlayed = season.last_day > 0 ? season.season_number : season.season_number - 1;
     const shownSeason = seasonNumber !== null && seasonNumber <= latestPlayed ? seasonNumber : latestPlayed;
     const shownSlot = teams.find(team => team.slot_id === slotId)?.slot_id ?? mySlotIds.find(id => teams.some(team => team.slot_id === id)) ?? teams[0]?.slot_id;
-    const activeView = VIEWS.find(({ id }) => id === view)?.id ?? 'overview';
+    const activeView = VIEWS.find(({ id }) => id === view)?.id ?? 'performance';
     const canLoad = latestPlayed > 0 && !!shownSlot;
 
     const { data: report, error } = usePolling<LeagueTeamReport | null>(
@@ -116,18 +115,22 @@ function Report({ leagueId, report, view, onViewChange, onOpenPlayer }: ReportPr
                 </div>
                 <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-(--divider)">
                     <Tabs<ReportView> tabs={[...VIEWS]} value={view} onChange={onViewChange} size="sm" hideBorder />
-                    {(view === 'runs' || view === 'cards') && <EstimatesExplainer report={report} />}
+                    {view !== 'usage' && <EstimatesExplainer report={report} />}
                 </div>
             </header>
-            {view === 'overview' && <Overview report={report} />}
-            {view === 'runs' && <Runs report={report} onOpenPlayer={onOpenPlayer} />}
+            {view === 'performance' && (
+                <>
+                    <SeasonRecord report={report} />
+                    <Runs report={report} onOpenPlayer={onOpenPlayer} />
+                </>
+            )}
             {view === 'cards' && <Cards report={report} onOpenPlayer={onOpenPlayer} />}
             {view === 'usage' && <TeamUsageTables usage={usage} team={team} onOpenPlayer={onOpenPlayer} />}
         </div>
     );
 }
 
-function Overview({ report }: { report: LeagueTeamReport }) {
+function SeasonRecord({ report }: { report: LeagueTeamReport }) {
     const { team, record } = report;
     const hasMonths = record.months.length > 1;
     return (
@@ -163,7 +166,7 @@ function Runs({ report: { spots, defense, team_count: teamCount }, onOpenPlayer 
                 <SpotRuns spots={spots} teamCount={teamCount} scale={barScale} onOpenPlayer={onOpenPlayer} />
             </ReportSection>
             <ReportSection title="Defense" description={defense && <>
-                Runs saved on steals, double plays and extra bases, against the league's average for as many chances. Luck includes how fast the runners were.
+                Runs saved on steals, double plays and extra bases, against the league's average for as many chances. Runners who stay put count too, so a strong arm gets credit for the steals nobody tries. Luck includes how fast the runners were.
                 The names are the regulars, and each fielder's own number is in the Cards tab. The luck stays with the team, since the dice don't say who made the play.
             </>}>
                 {defense
@@ -201,10 +204,10 @@ function ReportSection({ title, description, children }: { title: string; descri
 /** One line on whether the record matches how the team played. */
 function recordSummary({ team, record }: LeagueTeamReport): string {
     const gap = team.wins - record.expected_wins;
-    const pointed = `The runs they scored and allowed point to ${record.expected_wins} wins`;
-    if (Math.abs(gap) <= Math.max(1, Math.round((team.wins + team.losses) / 54))) return `${pointed}, about what they got.`;
-    return gap > 0 ? `${pointed}. They won ${gap} more than that, so some of the record was luck.`
-        : `${pointed}. They won ${-gap} fewer than that, so they were better than their record.`;
+    const pointed = `Runs scored and allowed point to ${record.expected_wins} wins`;
+    if (Math.abs(gap) <= Math.max(1, Math.round((team.wins + team.losses) / 54))) return `${pointed}, about what actually happened.`;
+    return gap > 0 ? `${pointed}. The team won ${gap} more than that, so some of the record was luck.`
+        : `${pointed}. The team won ${-gap} fewer than that, so they were better than their record.`;
 }
 
 function ReportCards({ cards, team, onOpenPlayer }: { cards: ReportCard[]; team: LeagueTeamReport['team']; onOpenPlayer: (cardId: string) => void }) {

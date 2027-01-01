@@ -143,6 +143,7 @@ class LeagueTeamReport:
                 'chances': mine.chances,
                 'attempts': mine.attempts,
                 'outs': mine.outs,
+                'league_attempts': round(mine.chances * league.attempts / league.chances),
                 'league_out_rate': round(league.outs / max(league.attempts, 1), 3),
             })
         return rows

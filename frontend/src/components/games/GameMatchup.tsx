@@ -156,7 +156,7 @@ function TeamFrameRing({ frame }: { frame: MatchupTeamFrame }) {
     return (
         <span
             aria-hidden
-            className="team-frame-ring pointer-events-none absolute -inset-[3px] z-10"
+            className="team-frame-ring pointer-events-none absolute -inset-0.75 z-10"
             style={{ backgroundImage: `linear-gradient(135deg, ${frame.color}, ${frame.secondaryColor})` }}
         />
     );

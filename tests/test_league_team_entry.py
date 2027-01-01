@@ -389,6 +389,15 @@ seated = solo + [{'slot_id': f'cpu{i}', 'user_id': None, 'display_name': f'Team 
 check("a team already in the league can't go in twice", 'Already entered' in cpu_entries.cpu_options(seated, ['public'])[0]['problems'][0])
 check("but can stay in its own seat", cpu_entries.cpu_options(seated, ['public'], seated[2])[0]['problems'] == [])
 check("nor can its owner enter it", 'Already entered' in error(lambda: cpu_entries.enter({'slot_id': 'm9', 'user_id': 'user9'}, 'public')))
+co_league = {**make_league(team_overlap='allowed', cpu_fill=True), 'co_commissioner_user_ids': ['user5']}
+db.teams.update({'theirs': make_team('theirs', 'user5'), 'cpu-copy': {**make_team('cpu-copy', 'user7'), 'creation_source': 'league_cpu'}})
+by_co = LeagueTeamEntries(db, co_league, 'user5')
+CPU_SEAT = {'slot_id': 'x', 'user_id': None}
+usable = lambda entries: {t for t in ('mine', 'theirs', 'private', 'public', 'cpu-copy') if entries._usable(CPU_SEAT, db.teams[t])}
+check("a co-commissioner picks their own or public teams, not the head's private ones", usable(by_co) == {'theirs', 'public'}, str(usable(by_co)))
+check("and gets the copies", [by_co._cpu_entry(db.teams[t])['copy_for'] for t in ('theirs', 'public')] == [None, 'user5'])
+check("once entered, any commissioner's team or CPU copy stays good, even if who added it has left",
+      usable(LeagueTeamEntries(db, co_league)) == {'mine', 'theirs', 'public', 'cpu-copy'})
 # REPEATS ALLOWED FROM HERE: THE POOL ISN'T BIG ENOUGH FOR THREE TEAMS THAT SHARE NOTHING
 loose = LeagueTeamEntries(db, make_league(cpu_fill=True, card_team_limit='custom'))
 db.teams['spare'] = {**make_team('spare')}

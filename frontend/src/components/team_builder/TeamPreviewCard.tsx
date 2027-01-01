@@ -7,7 +7,7 @@ import { useAuth } from '../auth/AuthContext';
 import { FaCircle, FaHatWizard, FaRobot, FaUsers, FaHeart, FaEye } from 'react-icons/fa6';
 import type { ReactNode } from 'react';
 import { Plate } from '../shared/Plate';
-import { FitText } from '../shared/FitText';
+import { TeamFieldBackdrop, TeamFieldName } from './TeamColorField';
 
 // A minimal, source-agnostic shape so the same tile renders community teams (TeamSummary),
 // historical MLB teams, and All-Star teams alike.
@@ -106,27 +106,7 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
             `}
             style={{ backgroundColor: primary }}
         >
-            {/* Ballpark backdrop: faded field art, a team-color wash up top, darkening toward the roster */}
-            <img
-                src="/images/teams/Field.png"
-                className="absolute -translate-y-25 w-full h-full object-cover object-top select-none pointer-events-none opacity-30"
-                alt=""
-                aria-hidden
-                draggable={false}
-                loading="lazy"
-            />
-            {/* design-ok-start: readability scrims over the field photo, not decoration */}
-            <div
-                aria-hidden
-                className="absolute inset-0 pointer-events-none"
-                style={{ background: `linear-gradient(to bottom, color-mix(in srgb, ${primary} 30%, transparent) 0%, color-mix(in srgb, ${primary} 15%, transparent) 55%, transparent 75%)` }}
-            />
-            <div
-                aria-hidden
-                className="absolute inset-0 pointer-events-none"
-                style={{ background: 'linear-gradient(to top, rgb(0 0 0 / 0.92) 0%, rgb(0 0 0 / 0.7) 35%, transparent 60%)' }}
-            />
-            {/* design-ok-end */}
+            <TeamFieldBackdrop primary={primary} />
 
             <div className="absolute top-1.5 left-1.5 z-20 flex flex-col items-start gap-0.5 max-w-32">
                 {ribbon && (
@@ -155,20 +135,12 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
             <div className="relative z-10 flex flex-col h-full p-2 gap-1">
                 <div className={`flex-1 flex flex-col justify-start min-h-0 ${ribbon || team.is_drafting ? 'pt-6' : 'pt-1'}`}>
 
-                    {/* Team logo and abbreviation */}
-                    <div className="flex items-end gap-1.5 min-w-0">
-                        {team.logo_url && (
-                            <img
-                                src={team.logo_url}
-                                alt=""
-                                loading="lazy"
-                                className="self-center w-7 h-7 rounded-[3px] object-cover shrink-0 ring-1 ring-white/20"
-                            />
-                        )}
-                        <FitText minScale={0.45} className="font-display text-[44px] leading-[0.88] text-white text-outline-double">
-                            {team.abbreviation}
-                        </FitText>
-                        {avatarUrl && (
+                    <TeamFieldName
+                        abbreviation={team.abbreviation}
+                        name={team.name}
+                        primary={primary}
+                        logoUrl={team.logo_url}
+                        trailing={avatarUrl && (
                             <img
                                 src={avatarUrl}
                                 alt="Your avatar"
@@ -176,10 +148,7 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
                                 className="w-5 h-5 mb-1 rounded-full object-cover shrink-0 ring-1 ring-white/30"
                             />
                         )}
-                    </div>
-                    <FitText minScale={0.75} className="font-display text-[11px] uppercase tracking-[0.2em] mt-1 opacity-90" style={{ color: onPrimary }}>
-                        {team.name}
-                    </FitText>
+                    />
                     {byline && (
                         <div className="text-[10px] font-semibold line-clamp-1 opacity-75" style={{ color: onPrimary }}>
                             {byline}

@@ -9,7 +9,7 @@ import { Plate } from '../shared/Plate';
 import { ReleaseHeaderButton } from './ReleaseHeaderButton';
 import { ReleaseVersionHistory } from './ReleaseVersionHistory';
 import { ReleaseRemixModal } from './ReleaseRemixModal';
-import { ReleaseCardFan } from './ReleaseItem';
+import { CardFan } from '../shared/CardFan';
 import { ReleaseVisibilityPlate } from './ReleaseVisibilityPlate';
 import { describeEditionChange } from './releaseUpdates';
 import { UserAvatar } from '../shared/UserAvatar';
@@ -177,7 +177,7 @@ export function ReleasePublicHeader({ release, cardCount, editionCount, isOwner,
                     onPointerDown={e => { if (e.pointerType !== 'mouse') setCardsFanned(f => !f); }}
                     className="group hidden md:block z-0 absolute inset-y-0 right-0 lg:relative lg:inset-auto lg:-ml-10 w-72 lg:w-64 shrink-0 overflow-y-clip"
                 >
-                    <ReleaseCardFan images={previewImages} />
+                    <CardFan images={previewImages} />
                 </div>
             )}
             {/* From md to lg it's at least as wide as the cards behind it, so they never slide under the info */}

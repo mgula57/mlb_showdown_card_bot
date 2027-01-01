@@ -39,7 +39,7 @@ type Props = {
     tab: LeagueTab | null;
     /** A past season opened from History (`/leagues/:id/seasons/:n`). */
     pastSeasonNumber: number | null;
-    /** One card's page (`/leagues/:id/players/:card`). */
+    /** One card's full-screen page (`/leagues/:id/players/:card`), over the tab it was opened from. */
     cardId: string | null;
     /** What's open inside the tab, from the rest of the URL. */
     tabPath: string[];
@@ -48,6 +48,7 @@ type Props = {
     token: string;
     userId?: string;
     onNavigate: (path: string, replace?: boolean) => void;
+    onOpenPlayer: (cardId: string) => void;
     onLeavePlayer: () => void;
     onBack: () => void;
 };
@@ -55,7 +56,7 @@ type Props = {
 /** One league: its header (the viewer's team, the league's status and its actions), then Season / Rosters / Team report /
  *  History / Members / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  public league sees the same page read-only, with a Join button while it has seats. */
-export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onLeavePlayer, onBack }: Props) {
+export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack }: Props) {
     const [isRunning, setIsRunning] = useState(false);
     const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
     const running = loaded?.season?.job_status === 'running';
@@ -73,7 +74,6 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     }, [loaded, pickedSlotId]);
     const base = `/leagues/${leagueId}`;
     const season = state?.season ?? null;
-    const openPlayer = (id: string) => onNavigate(`${base}/players/${encodeURIComponent(id)}`);
     const { recaps, markSeen: markRecapsWatched, close: closeRecaps, revealedDay: recapDay, isBehind } = useLeagueRecaps(state, token);
     const { replay, close: closeReplay, revealedDay } = usePostseasonReplay(season, recapDay, isBehind);
     // New results wait for their replay
@@ -139,7 +139,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
 
     function pickTeam(slotId: string) {
         setPickedSlotId(slotId);
-        if (cardId !== null || pastSeasonNumber !== null) return;
+        if (pastSeasonNumber !== null) return;
         if (activeTab === 'rosters') onNavigate(rosterPath(leagueId, slotId), true);
         // Drops the team the report's URL names
         else if (activeTab === 'report') onNavigate(`${base}/report`, true);
@@ -160,14 +160,12 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 onOpenSim={() => setSimSeasonId(season?.season_id ?? null)}
                 onBack={onBack}
             >
-                {cardId === null && pastSeasonNumber === null && (
+                {pastSeasonNumber === null && (
                     <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} hideBorder className="px-4 sm:px-8" />
                 )}
             </LeagueHeader>
 
-            {cardId !== null ? (hidesResults ? <ReportSkeleton tiles={6} /> :
-                <LeaguePlayerPage key={cardId} leagueId={leagueId} cardId={cardId} token={token} onBack={onLeavePlayer} />
-            ) : pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
+            {pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
                 <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} onBack={() => onNavigate(`${base}/history`)} />
             ) : pastSeasonNumber !== null ? (
                 <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
@@ -196,7 +194,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onSaved={refresh}
                         />
                     )}
-                    {activeTab === 'commissioner' && <LeagueCommissionerTab state={state} token={token} onStateChange={setData} />}
+                    {activeTab === 'commissioner' && <LeagueCommissionerTab state={state} token={token} userId={userId} onStateChange={setData} />}
                     {hidesResults && (activeTab === 'report' || activeTab === 'history') && <ReportSkeleton tiles={8} />}
                     {activeTab === 'report' && season && !hidesResults && (
                         <LeagueTeamReportTab
@@ -207,7 +205,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             slotId={tabPath[1] ?? null}
                             view={tabPath[2]}
                             onSelect={(n, slotId, view) => onNavigate(`${base}/report/${n}/${slotId}/${view}`, true)}
-                            onOpenPlayer={openPlayer}
+                            onOpenPlayer={onOpenPlayer}
                         />
                     )}
                     {activeTab === 'history' && !hidesResults && (
@@ -217,12 +215,19 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             view={tabPath[0]}
                             onViewChange={view => onNavigate(`${base}/history/${view}`, true)}
                             onOpenSeason={n => onNavigate(`${base}/seasons/${n}`)}
-                            onOpenPlayer={openPlayer}
+                            onOpenPlayer={onOpenPlayer}
                         />
                     )}
                 </>
             )}
         </div>
+        {/* A replay takes its place until it's watched, since the page would cover it */}
+        {cardId !== null && !recaps && !replay && (
+            <LeaguePlayerPage
+                key={cardId} leagueId={leagueId} leagueName={league.name} cardId={cardId} token={token}
+                hidesResults={hidesResults} onExit={onLeavePlayer}
+            />
+        )}
         {recaps && (
             <LeagueRecapModal
                 recaps={recaps}

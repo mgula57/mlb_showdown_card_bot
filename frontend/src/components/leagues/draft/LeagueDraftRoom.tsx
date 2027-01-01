@@ -28,7 +28,7 @@ import { cardPoolFilters, draftView, legalDraftSlots, pickCardRef, poolCardId, r
 
 // The pool leads with the best cards, not a release's card-number order
 const POOL_DEFAULT_SORT = { sort_by: 'points', sort_direction: 'desc' };
-const CONTENT_CLASS = 'flex-1 w-full max-w-[1800px] mx-auto py-3 md:py-0 flex flex-col gap-3';
+const CONTENT_CLASS = 'flex-1 w-full max-w-450 mx-auto py-3 md:py-0 flex flex-col gap-3';
 // Desktop drops the content's vertical padding so the team column runs flush top to bottom; the rest re-adds it
 const DESKTOP_PY_CLASS = 'md:py-3';
 // Side gutter, applied per element so the team's field view can run to the screen edge

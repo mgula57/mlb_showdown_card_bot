@@ -134,7 +134,7 @@ export function ShareSlide({ recap, images, username, community }: ShareSlidePro
                     )}
                     {username && <FormEnabler label="Show my username" isEnabled={showName} onChange={isEnabled => change(() => setShowName(!isEnabled))} />}
                     {/* First on phones, so sharing doesn't need a scroll */}
-                    <div className="order-first sm:order-none flex flex-col gap-2">
+                    <div className="order-first sm:order-0 flex flex-col gap-2">
                         {error === 'render' ? (
                             <RetryableError onRetry={() => change(() => { setArt(null); setAttempt(previous => previous + 1); })}>Couldn't create your image.</RetryableError>
                         ) : (

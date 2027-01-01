@@ -176,12 +176,17 @@ class DraftRoster:
         return points * (self.settings.two_way_pts_multiplier if is_two_way_pitcher else 1.0)
 
     @property
-    def points(self) -> float:
+    def slot_points(self) -> list[float]:
+        """What each card counts for, in roster order."""
         hitter_ids = {card.player_id for card in self.cards if not card.is_pitcher and card.player_id is not None}
-        return sum(
+        return [
             self.card_points(card, position, card.is_pitcher and card.player_id in hitter_ids)
             for position, card in zip(self.positions, self.cards)
-        )
+        ]
+
+    @property
+    def points(self) -> float:
+        return sum(self.slot_points)
 
     @property
     def picks_left(self) -> int:

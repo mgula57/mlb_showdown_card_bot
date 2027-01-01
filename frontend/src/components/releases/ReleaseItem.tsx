@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
-import type { Release, ReleasePreviewImage } from '../../api/releases';
-import { cardImagePublicUrl } from '../../api/supabase';
-import { BorderCroppedImage } from '../cards/BorderCroppedImage';
+import type { Release } from '../../api/releases';
+import { CardFan } from '../shared/CardFan';
+import { FAN_LAYOUTS, fanTransform } from '../shared/fanLayout';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { FaHeart, FaLayerGroup, FaPlus } from 'react-icons/fa6';
 import { SLANT_ROOM_CLASS } from '../shared/headingStyles';
@@ -17,30 +17,6 @@ import { UserAvatar } from '../shared/UserAvatar';
 /** Tile frame shared by ReleaseItem and its skeleton — sized like TeamPreviewCard's 'md' tile on
  *  wider screens, filling a 2-column grid cell on phones. */
 const TILE_FRAME = 'w-full sm:w-52 aspect-3/4 rounded-trading-card';
-
-/** Fan placement per image count: index 0 (first edition's highest-points card) sits in front. */
-const FAN_LAYOUTS: Record<number, FanPlacement[]> = {
-    1: [{ x: 0, y: 12, rotate: 0 }],
-    2: [{ x: 28, y: 12, rotate: 6 }, { x: -28, y: 20, rotate: -6 }],
-    3: [{ x: 0, y: 12, rotate: 0 }, { x: -58, y: 20, rotate: -10 }, { x: 58, y: 20, rotate: 10 }],
-};
-
-type FanPlacement = { x: number; y: number; rotate: number };
-
-/** Hovering a tile fans its cards open a little: side cards spread and tilt further, every card
- *  lifts and grows slightly, and a lone card tips to one side. */
-const FAN_HOVER = { spread: 1.18, tilt: 1.5, lift: 6, scale: 1.04, loneCardTilt: -3, staggerMs: 40 };
-
-const fanTransform = ({ x, y, rotate }: FanPlacement, scale = 1): string =>
-    `translateX(calc(-50% + ${x}%)) translateY(${y}%) rotate(${rotate}deg) scale(${scale})`;
-
-function hoveredPlacement(placement: FanPlacement, cardCount: number): FanPlacement {
-    return {
-        x: placement.x * FAN_HOVER.spread,
-        y: placement.y - FAN_HOVER.lift,
-        rotate: cardCount === 1 ? FAN_HOVER.loneCardTilt : placement.rotate * FAN_HOVER.tilt,
-    };
-}
 
 type ReleaseItemProps = {
     release: Release;
@@ -80,7 +56,7 @@ export function ReleaseItem({ release, onClick, showPublishStatus = false }: Rel
             {/* Card fan on the silver card-back field */}
             <div className="relative flex-1 min-h-0 bg-(--release-tile-field) bg-pinstripe">
                 {images.length > 0 ? (
-                    <ReleaseCardFan images={images} />
+                    <CardFan images={images} />
                 ) : !isPublished ? (
                     <BuildingFan />
                 ) : (
@@ -139,52 +115,6 @@ export function ReleaseItem({ release, onClick, showPublishStatus = false }: Rel
                 )}
             </div>
         </FramedTile>
-    );
-}
-
-/** Up to 3 rendered card images fanned across a `relative` box, opening a little further when a
- *  `group` ancestor is hovered or carries `data-fanned` (for taps on touch screens). Shared by the
- *  list tile and the public release header. */
-export function ReleaseCardFan({ images }: { images: ReleasePreviewImage[] }) {
-    const shown = images.slice(0, 3);
-    return (
-        <>
-            {shown.map((image, i) => (
-                <FannedCardImage key={image.thumbnail_path} image={image} index={i} cardCount={shown.length} />
-            ))}
-        </>
-    );
-}
-
-/** One card in the fan. Rest/hover transforms are passed as CSS variables so the tile's hover
- *  (`group-hover`, only on devices that hover) or a `data-fanned` group can animate between them;
- *  not with reduced motion. */
-function FannedCardImage({ image, index, cardCount }: { image: ReleasePreviewImage; index: number; cardCount: number }) {
-    const placement = FAN_LAYOUTS[cardCount][index];
-    const style = {
-        zIndex: cardCount - index,
-        '--fan-rest': fanTransform(placement),
-        '--fan-hover': fanTransform(hoveredPlacement(placement, cardCount), FAN_HOVER.scale),
-        transitionDelay: `${index * FAN_HOVER.staggerMs}ms`,
-    } as CSSProperties;
-    return (
-        <div
-            className="
-                absolute left-1/2 top-[10%] w-[48%] aspect-5/7 overflow-hidden rounded-card select-none drop-shadow-[0_2px_0_rgb(0_0_0/0.25)]
-                transform-(--fan-rest) transition-transform duration-300 ease-out motion-reduce:transition-none
-                [@media(hover:hover)]:motion-safe:group-hover:transform-(--fan-hover)
-                motion-safe:group-data-fanned:transform-(--fan-hover)
-            "
-            style={style}
-        >
-            <BorderCroppedImage
-                src={cardImagePublicUrl(image.thumbnail_path)}
-                alt={image.name ?? ''}
-                loading="lazy"
-                draggable={false}
-                className="w-full h-full object-cover"
-            />
-        </div>
     );
 }
 

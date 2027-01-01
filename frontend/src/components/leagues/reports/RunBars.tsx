@@ -19,7 +19,8 @@ const MAX_PLAYERS = 5;
 const MIN_SHARE = 0.1;
 
 /** Runs above or below the league's average, one line each: who it was, a bar out from the middle, the number, and what
- *  was behind it. Below `lg` the names and the bar get lines of their own. `scale` is the runs that fill a side, so lists
+ *  was behind it. Below `lg` they go under the position, a lone name beside its bar
+ *  and several above it, with the bar always half the row so every row has one scale. `scale` is the runs that fill a side, so lists
  *  on one page can be compared. */
 export function RunBars({ bars, scale, onOpenPlayer }: Props) {
     return (
@@ -34,13 +35,15 @@ export function RunBars({ bars, scale, onOpenPlayer }: Props) {
                         <div className="text-[13px] font-bold text-(--text-primary)">{label}</div>
                         <div className="text-[11px] tabular-nums text-(--text-tertiary)">{detail}</div>
                     </div>
-                    <div className="min-w-0 max-lg:order-1 max-lg:col-span-3"><Players players={players} onOpenPlayer={onOpenPlayer} /></div>
-                    <div aria-hidden className="relative h-3 max-lg:order-2 max-lg:col-span-3">
-                        <span className="absolute inset-y-0 left-1/2 w-px bg-(--rule-strong)" />
-                        <span
-                            className={`absolute inset-y-0 rounded-plate ${runs < 0 ? 'right-1/2 bg-(--error)' : 'left-1/2 bg-(--success)'}`}
-                            style={{ width: `${(Math.abs(runs) / scale) * 50}%` }}
-                        />
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 max-lg:order-1 max-lg:col-span-3 lg:contents">
+                        <div className={`min-w-0 ${players.length > 1 ? 'basis-full' : 'flex-1'}`}><Players players={players} onOpenPlayer={onOpenPlayer} /></div>
+                        <div aria-hidden className="relative h-3 max-lg:ml-auto max-lg:w-1/2">
+                            <span className="absolute inset-y-0 left-1/2 w-px bg-(--rule-strong)" />
+                            <span
+                                className={`absolute inset-y-0 rounded-plate ${runs < 0 ? 'right-1/2 bg-(--error)' : 'left-1/2 bg-(--success)'}`}
+                                style={{ width: `${(Math.abs(runs) / scale) * 50}%` }}
+                            />
+                        </div>
                     </div>
                     <span className={`text-right font-display-upright text-[17px] leading-none tabular-nums ${runsColor(runs)}`}>{signedRuns(runs)}</span>
                     <span className="flex justify-end"><Plate size="sm" variant={VERDICT[verdict].variant}>{verdictLabel ?? VERDICT[verdict].label}</Plate></span>

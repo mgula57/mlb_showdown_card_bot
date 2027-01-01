@@ -64,7 +64,7 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {onBack && <BackButton onBack={onBack} label="History" className="shrink-0 border border-(--divider) px-3! py-1.5!" />}
                     {/* The latest season's champion is in the league's header */}
-                    {champion && <div className={`flex-1 min-w-0 sm:max-w-[26rem] px-4 py-3 ${CHAMPION_PANEL_CLASS}`}><SeasonChampion season={season} champion={champion} /></div>}
+                    {champion && <div className={`flex-1 min-w-0 sm:max-w-104 px-4 py-3 ${CHAMPION_PANEL_CLASS}`}><SeasonChampion season={season} champion={champion} /></div>}
                 </div>
             )}
 

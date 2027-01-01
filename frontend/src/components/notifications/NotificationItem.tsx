@@ -29,6 +29,8 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'league_on_the_clock': return { actor: false, lead: "You're on the clock in" };
         case 'league_removed': return { actor: true, lead: 'removed you from' };
         case 'league_team_assigned': return { actor: true, lead: 'gave you a team to manage in' };
+        case 'league_co_commissioner': return { actor: true, lead: 'made you a co-commissioner of' };
+        case 'league_head_commissioner': return { actor: true, lead: 'made you head commissioner of' };
         case 'league_cpu_takeover': return { actor: true, lead: 'had the CPU take over your drafting in' };
         case 'league_regular_season_end': return { actor: false, lead: 'The regular season is over in' };
         case 'league_season_complete': return { actor: false, lead: 'The season is over in' };
@@ -86,7 +88,7 @@ export function NotificationItem({ notification, onSelect }: NotificationItemPro
                     {tail}
                 </p>
                 {notification.comment_excerpt && (
-                    <p className="mt-0.5 text-[13px] leading-snug text-(--text-tertiary) line-clamp-2 break-words">
+                    <p className="mt-0.5 text-[13px] leading-snug text-(--text-tertiary) line-clamp-2 wrap-break-word">
                         “{notification.comment_excerpt}”
                     </p>
                 )}

@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { FaAward } from 'react-icons/fa6';
+import { FaAward, FaXmark } from 'react-icons/fa6';
 import { fetchLeaguePlayer, fetchPlayerGames, type LeaguePlayer, type LeaguePlayerGame, type LeaguePlayerSeason } from '../../../api/leagues';
 import { formatShortDate } from '../../../functions/formatters';
 import { usePolling } from '../../../hooks/usePolling';
 import { CardThumbnailSkeleton } from '../../cards/CardThumbnail';
-import BackButton from '../../shared/BackButton';
 import { BasicDataTable } from '../../shared/BasicDataTable';
+import { buttonClass } from '../../shared/buttonStyles';
 import { choiceClass } from '../../shared/choiceStyles';
 import { EmptyState } from '../../shared/EmptyState';
+import { FullScreenPage, FullScreenTopBar } from '../../shared/FullScreenPage';
 import { Heading } from '../../shared/Heading';
 import { InlineError } from '../../shared/InlineError';
 import { Plate } from '../../shared/Plate';
@@ -16,6 +17,7 @@ import { StatTile } from '../../shared/StatTile';
 import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { COLUMN_LABELS, formatStat } from '../../team_builder/sim/simStatColumns';
+import { ROUND_ORDER, roundLabel } from '../../team_builder/sim/roundLabel';
 import { leagueTeamIdentity } from '../leagueUi';
 import { LeagueCardImage } from './LeagueCardImage';
 import { ReportSkeleton } from './ReportSkeleton';
@@ -38,24 +40,38 @@ const LEAGUE_RELATIVE_STATS = ['ops+', 'wRC+'];
 const statLabel = (key: string) => COLUMN_LABELS[key] ?? key.toUpperCase();
 const seasonKey = (season: LeaguePlayerSeason) => `${season.season_number}:${season.slot_id}`;
 
-type Props = { leagueId: string; cardId: string; token: string; onBack: () => void };
+type Props = {
+    leagueId: string;
+    leagueName: string;
+    cardId: string;
+    token: string;
+    /** Results are waiting for their replay, so only placeholders show. */
+    hidesResults: boolean;
+    onExit: () => void;
+};
 
-/** One card's whole time in a league, whichever teams it was with. */
-export function LeaguePlayerPage({ leagueId, cardId, token, onBack }: Props) {
-    const { data: card, error } = usePolling<LeaguePlayer>(() => fetchLeaguePlayer(token, leagueId, cardId), null, [leagueId, cardId]);
+/** One card's whole time in a league, whichever teams it was with. Full screen, over the page it was opened from. */
+export function LeaguePlayerPage({ leagueId, leagueName, cardId, token, hidesResults, onExit }: Props) {
+    const { data, error } = usePolling<LeaguePlayer>(() => fetchLeaguePlayer(token, leagueId, cardId), null, [leagueId, cardId]);
+    const card = hidesResults ? null : data;
     return (
-        <>
-            <BackButton onBack={onBack} className="self-start" />
-            {error ? <InlineError size="md">{error}</InlineError> : (
-                <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] items-start">
-                    {/* Sticky traps the card's modal in this column's stacking context, so lift it over the tables' pinned cells. */}
-                    <div className="w-full max-w-72 max-lg:mx-auto lg:sticky lg:top-4 lg:z-40">
-                        {card ? <LeagueCardImage card={card} leagueId={leagueId} token={token} /> : <CardThumbnailSkeleton />}
+        <FullScreenPage>
+            <FullScreenTopBar>
+                <span className="min-w-0 flex-1 truncate text-[13px] text-(--text-secondary)">{leagueName}</span>
+                <button type="button" onClick={onExit} className={buttonClass('secondary', 'md')}><FaXmark aria-hidden /> Exit</button>
+            </FullScreenTopBar>
+            <div className="mx-auto w-full max-w-screen-2xl px-4 pt-6 pb-16 sm:px-6">
+                {error ? <InlineError size="md">{error}</InlineError> : (
+                    <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] items-start">
+                        {/* Sticky traps the card's modal in this column's stacking context, so lift it over the tables' pinned cells. */}
+                        <div className="w-full max-w-72 max-lg:mx-auto lg:sticky lg:top-20 lg:z-40">
+                            {card ? <LeagueCardImage card={card} leagueId={leagueId} token={token} /> : <CardThumbnailSkeleton />}
+                        </div>
+                        {card ? <CardCareer card={card} leagueId={leagueId} token={token} /> : <ReportSkeleton tiles={6} />}
                     </div>
-                    {card ? <CardCareer card={card} leagueId={leagueId} token={token} /> : <ReportSkeleton tiles={6} />}
-                </div>
-            )}
-        </>
+                )}
+            </div>
+        </FullScreenPage>
     );
 }
 
@@ -135,9 +151,14 @@ const GAME_COLUMNS: ColumnDef<LeaguePlayerGame & { isHome: boolean; isWin: boole
             <>
                 <span className={`font-bold ${game.isWin ? 'text-(--success)' : 'text-(--error)'}`}>{game.isWin ? 'W' : 'L'}</span>{' '}
                 {Math.max(game.home_score ?? 0, game.away_score ?? 0)}-{Math.min(game.home_score ?? 0, game.away_score ?? 0)}
-                {game.round !== 'REG' && <span className="text-(--text-tertiary)"> {game.round}</span>}
             </>
         ),
+    },
+    {
+        id: 'round', accessorFn: game => ROUND_ORDER.indexOf(game.round), header: 'Round', meta: { className: 'whitespace-nowrap' },
+        cell: ({ row: { original: { round } } }) => (round === 'REG'
+            ? <span className="text-(--text-tertiary)">Regular season</span>
+            : <Plate size="sm" variant="navy" title="Playoff game">{roundLabel(round, null)}</Plate>),
     },
     { id: 'line', accessorFn: game => game.line.stats.summary ?? '', header: 'Line', enableSorting: false, meta: { className: 'w-full' } },
 ];
@@ -164,7 +185,7 @@ function GameLog({ leagueId, cardId, seasons, token }: { leagueId: string; cardI
             </div>
             {error ? <InlineError size="md">{error}</InlineError> : !rows ? <ReportSkeleton tiles={0} /> : (
                 <BasicDataTable
-                    key={seasonKey(season)} data={rows} columns={GAME_COLUMNS} className="max-h-[28rem]"
+                    key={seasonKey(season)} data={rows} columns={GAME_COLUMNS} className="max-h-112"
                     initialSorting={[{ id: 'game_index', desc: true }]} emptyState={<EmptyState size="inline">No games played.</EmptyState>}
                 />
             )}

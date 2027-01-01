@@ -15,7 +15,7 @@ export default function GameOverlay({ children }: { children: ReactNode }) {
     return createPortal(
         <>
             <UnderToolbarFill zIndex={55} className="left-0 w-full bg-(--background-primary)" />
-            <div className="fixed inset-0 z-[55] flex flex-col overflow-y-auto bg-(--background-primary) text-(--text-primary) [--app-nav-offset:0rem]">
+            <div className="fixed inset-0 z-55 flex flex-col overflow-y-auto bg-(--background-primary) text-(--text-primary) [--app-nav-offset:0rem]">
                 {children}
             </div>
         </>,

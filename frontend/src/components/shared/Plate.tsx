@@ -36,8 +36,8 @@ const TEXT_SIZE_CLASSES: Record<PlateSize, string> = {
 };
 
 const SPACING_CLASSES: Record<PlateSize, string> = {
-    xs: 'px-0.5 py-[2px] gap-0.5',
-    sm: 'px-1 py-[3px] gap-1',
+    xs: 'px-0.5 py-0.5 gap-0.5',
+    sm: 'px-1 py-0.75 gap-1',
     md: 'px-1.5 py-1 gap-1.5',
     lg: 'px-2.5 py-1.5 gap-1.5',
 };

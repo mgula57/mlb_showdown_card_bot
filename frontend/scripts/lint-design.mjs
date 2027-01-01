@@ -13,6 +13,9 @@
  */
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const PALETTE = 'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
 
@@ -121,6 +124,48 @@ const RULES = [
     },
 ];
 
+/**
+ * Flags classes Tailwind can write in a shorter or newer form, using Tailwind's own canonicalizer (the
+ * source of the editor's `suggestCanonicalClasses` warnings), so there is no list of forms to maintain.
+ */
+class CanonicalClassCheck {
+    static ROOT_FONT_SIZE = 16; // matches the IntelliSense default, so rem and px values convert the same way
+    static rule = { id: 'outdated-class' };
+    #suggestions = new Map();
+
+    constructor(designSystem) { this.designSystem = designSystem; }
+
+    static async load() {
+        // @tailwindcss/node ships with the Vite plugin, so resolve it from there rather than adding a dependency.
+        const fromHere = createRequire(import.meta.url);
+        const fromPlugin = createRequire(fromHere.resolve('@tailwindcss/vite'));
+        const { __unstable__loadDesignSystem } = await import(pathToFileURL(fromPlugin.resolve('@tailwindcss/node')).href);
+        const css = readFileSync('src/index.css', 'utf8');
+        return new CanonicalClassCheck(await __unstable__loadDesignSystem(css, { base: resolve('src') }));
+    }
+
+    /** The canonical form of a class, or null when it is already canonical or isn't a Tailwind class. */
+    #suggest(token) {
+        if (!this.#suggestions.has(token)) {
+            // parseCandidate yields nothing for text that isn't a Tailwind class.
+            const isClass = [...this.designSystem.parseCandidate(token)].length > 0;
+            const [canonical] = isClass ? this.designSystem.canonicalizeCandidates([token], { rem: CanonicalClassCheck.ROOT_FONT_SIZE }) : [token];
+            this.#suggestions.set(token, canonical && canonical !== token ? canonical : null);
+        }
+        return this.#suggestions.get(token);
+    }
+
+    violations(text) {
+        return [...new Set(text.split(/[\s"'`]+/))]
+            // Every outdated form has one of these characters. A bare `!visible` is JavaScript negation, and
+            // the radius rules above already point corners at the rounded-* tokens.
+            .filter((token) => /[-:!]/.test(token) && !/^!\w+$/.test(token) && !/(?:^|:)!?rounded-/.test(token))
+            .map((token) => ({ token, canonical: this.#suggest(token) }))
+            .filter(({ canonical }) => canonical)
+            .map(({ token, canonical }) => ({ match: token, message: `Outdated or longhand Tailwind class. Write ${canonical}.` }));
+    }
+}
+
 const SOURCE = /\.(tsx|ts)$/;
 const isComment = (line) => /^\s*(\/\/|\*|\/\*)/.test(line);
 // The note can sit on the line, the line above, or above a multi-line className opener (`className={\``).
@@ -170,7 +215,7 @@ function allFiles() {
     return new Map(files.map((f) => [f, null]));
 }
 
-function lint(targets) {
+function lint(targets, canonicalClasses) {
     const violations = [];
     for (const [file, lineSet] of targets) {
         let lines;
@@ -182,21 +227,22 @@ function lint(targets) {
             if (inOptOutBlock || (lineSet && !lineSet.has(i + 1)) || isComment(text) || optedOut(lines, i)) return;
             for (const rule of RULES) {
                 const match = text.match(rule.pattern);
-                if (match && !(rule.unless && rule.unless.test(text))) violations.push({ file, line: i + 1, rule, match: match[0] });
+                if (match && !(rule.unless && rule.unless.test(text))) violations.push({ file, line: i + 1, id: rule.id, message: rule.message, match: match[0] });
             }
+            for (const found of canonicalClasses.violations(text)) violations.push({ file, line: i + 1, id: CanonicalClassCheck.rule.id, ...found });
         });
     }
     return violations;
 }
 
 const auditAll = process.argv.includes('--all');
-const violations = lint(auditAll ? allFiles() : changedLines());
+const violations = lint(auditAll ? allFiles() : changedLines(), await CanonicalClassCheck.load());
 
 if (auditAll) {
-    const counts = Object.fromEntries(RULES.map((r) => [r.id, 0]));
+    const counts = Object.fromEntries([...RULES, CanonicalClassCheck.rule].map((r) => [r.id, 0]));
     const byFile = new Map();
     for (const v of violations) {
-        counts[v.rule.id]++;
+        counts[v.id]++;
         byFile.set(v.file, (byFile.get(v.file) ?? 0) + 1);
     }
     console.log('Design-language audit (all of src/):\n');
@@ -205,7 +251,7 @@ if (auditAll) {
     [...byFile].sort((a, b) => b[1] - a[1]).forEach(([f, n]) => console.log(`  ${String(n).padStart(4)}  ${f}`));
     if (process.argv.includes('--list')) {
         console.log('');
-        for (const v of violations) console.log(`${v.file}:${v.line}  ${v.rule.id}  "${v.match.slice(0, 60)}"`);
+        for (const v of violations) console.log(`${v.file}:${v.line}  ${v.id}  "${v.match.slice(0, 60)}"`);
     }
     process.exit(0);
 }
@@ -214,6 +260,6 @@ if (violations.length === 0) {
     console.log('Design lint: no issues on changed lines.');
     process.exit(0);
 }
-for (const v of violations) console.log(`${v.file}:${v.line}  ${v.rule.id}  "${v.match}"\n    ${v.rule.message}`);
+for (const v of violations) console.log(`${v.file}:${v.line}  ${v.id}  "${v.match}"\n    ${v.message}`);
 console.log(`\n${violations.length} design-language issue(s) on changed lines. See frontend/DESIGN.md.`);
 process.exit(1);

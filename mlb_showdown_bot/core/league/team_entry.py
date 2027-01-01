@@ -13,6 +13,7 @@ from typing import Iterable, Optional
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES
 from .alignment import LeagueAlignment
+from .commissioners import LeagueCommissioners
 from .card_pool import LeagueCardPool
 from .draft import DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft, LeagueDraftBot
 from .rules import LeagueRules
@@ -140,9 +141,11 @@ class LeagueTeamEntries:
 
     OPEN_SEAT = {'slot_id': None, 'user_id': None}
 
-    def __init__(self, db, league: dict) -> None:
+    def __init__(self, db, league: dict, actor_id: Optional[str] = None) -> None:
+        """`actor_id` is the commissioner picking CPU teams, who can use their own private ones and gets the copies."""
         self.db = db
         self.league = league
+        self.actor_id = actor_id
         self.settings = LeagueSettings(**(league.get('settings') or {}))
         self.team_check = LeagueTeamCheck(db, league)
         self.alignment = LeagueAlignment(self.settings)
@@ -259,8 +262,8 @@ class LeagueTeamEntries:
 
     def _cpu_entry(self, team: dict) -> dict:
         """What to enter for a CPU seat: the commissioner's own team, or a copy of someone else's to be theirs."""
-        commissioner = self.league['commissioner_user_id']
-        return {'team_id': team['team_id'], 'copy_for': None if team.get('user_id') == commissioner else commissioner}
+        owner = self.actor_id or self.league['commissioner_user_id']
+        return {'team_id': team['team_id'], 'copy_for': None if team.get('user_id') == owner else owner}
 
     @staticmethod
     def _cpu_name(team: dict) -> str:
@@ -344,12 +347,15 @@ class LeagueTeamEntries:
         return teams
 
     def _usable(self, league_slot: dict, team: Optional[dict]) -> Optional[dict]:
-        """`team`, if the slot may play it: one its manager built, or for a CPU slot, any public one or the commissioner's."""
+        """`team`, if the slot may play it: one its manager built, or for a CPU slot, any public one, a copy made
+        for a CPU team, or a commissioner's own (just `actor_id`'s, while they're picking)."""
         if team is None or team.get('source') == 'league':
             return None
         if league_slot.get('user_id'):
             return team if team.get('user_id') == league_slot['user_id'] else None
-        return team if team.get('is_public') or team.get('user_id') == self.league['commissioner_user_id'] else None
+        owners = [self.actor_id] if self.actor_id else LeagueCommissioners(self.league).user_ids
+        is_entered_copy = not self.actor_id and team.get('creation_source') == 'league_cpu'
+        return team if team.get('is_public') or is_entered_copy or team.get('user_id') in owners else None
 
     # MARK: Start
 

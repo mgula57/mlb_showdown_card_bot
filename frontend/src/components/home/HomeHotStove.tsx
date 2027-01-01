@@ -112,7 +112,7 @@ export function HomeHotStove({ season, showdownSet, onCardSelect }: HomeHotStove
                 compact={!isTwoClubTrade}
                 hideDescription
                 hideDate={underDayHeading}
-                className={`shrink-0 ${isTwoClubTrade ? 'w-72 sm:w-[25rem]' : 'w-72'}`}
+                className={`shrink-0 ${isTwoClubTrade ? 'w-72 sm:w-100' : 'w-72'}`}
             />
         );
     };

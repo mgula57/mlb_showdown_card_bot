@@ -5,9 +5,9 @@
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
  *   /leagues/:id[/members|season|rosters|report|history|commissioner]
  *   /leagues/:id/rosters/:slot       one team's roster, editable when it's mine
- *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: overview, runs, cards or usage
+ *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: performance, cards or usage
  *   /leagues/:id/history/:view       all-time standings, leaders or records
- *   /leagues/:id/players/:card       one card's seasons in the league
+ *   /leagues/:id/players/:card       one card's seasons in the league, full screen over the page it was opened from
  *   /leagues/:id/teams/:team         one team's roster, read-only
  *   /leagues/:id/draft               the full-screen draft room
  *   /leagues/:id/seasons/:n          a past season's results
@@ -120,19 +120,24 @@ export default function Leagues() {
     }
 
     if (route.kind === 'league') {
+        // A player covers the page it was opened from, which stays as it was, or the league's home from a direct link
+        const openedFrom: string | undefined = route.cardId !== null ? location.state?.openedFrom : undefined;
+        const fromRoute = openedFrom ? parseRoute(openedFrom) : null;
+        const under = fromRoute?.kind === 'league' ? fromRoute : route;
         return (
             <LeagueDetail
                 key={route.leagueId}
                 leagueId={route.leagueId}
-                tab={route.tab}
-                pastSeasonNumber={route.pastSeasonNumber}
+                tab={under.tab}
+                pastSeasonNumber={under.pastSeasonNumber}
                 cardId={route.cardId}
-                tabPath={route.tabPath}
+                tabPath={under.tabPath}
                 isDraftOpen={route.isDraftOpen}
                 token={token}
                 userId={userId}
                 onNavigate={(path, replace) => navigate(path, { replace })}
-                onLeavePlayer={() => goBackOr(`/leagues/${route.leagueId}/history/leaders`)}
+                onOpenPlayer={cardId => navigate(`/leagues/${route.leagueId}/players/${encodeURIComponent(cardId)}`, { state: { openedFrom: location.pathname } })}
+                onLeavePlayer={() => (openedFrom ? navigate(-1) : navigate(`/leagues/${route.leagueId}`, { replace: true }))}
                 onBack={() => navigate('/leagues')}
             />
         );

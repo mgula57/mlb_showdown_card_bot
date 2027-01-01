@@ -1,9 +1,7 @@
-import { createPortal } from 'react-dom';
 import BackButton from '../../shared/BackButton';
+import { FullScreenPage } from '../../shared/FullScreenPage';
 import { Heading } from '../../shared/Heading';
 import { SetBadge } from '../../shared/SetBadge';
-import { UnderToolbarFill } from '../../shared/UnderToolbarFill';
-import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 import type { LeagueState } from '../../../api/leagues';
 import { SEASON_STATUS_LABEL } from '../leagueUi';
 import { DraftTopBar } from './DraftHeader';
@@ -19,14 +17,10 @@ type Props = {
 };
 
 /**
- * The draft room as its own full-screen page (`/leagues/:id/draft`), covering the app's nav so
- * the board gets the whole window. Portaled to `<body>`: the app's `<main>` is its own stacking
- * context, so a fixed layer inside it would sit under the header. Locks the page behind it and
- * fills under mobile Safari's toolbar, like any full-screen overlay (see frontend/DESIGN.md).
+ * The draft room as its own full-screen page (`/leagues/:id/draft`), so the board gets the whole window.
  */
 export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComplete }: Props) {
     const { league, season, is_commissioner: isCommissioner, my_slot_ids: mySlotIds } = state;
-    useBodyScrollLock(true);
 
     // The live draft status shares this bar - on phones it gets the room the title would take
     const topBarLeading = (
@@ -42,10 +36,8 @@ export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComp
         </>
     );
 
-    return createPortal(
-        <>
-        <UnderToolbarFill zIndex={55} className="left-0 w-full bg-(--background-primary)" />
-        <div className="fixed inset-0 z-[55] flex flex-col overflow-y-auto bg-(--background-primary) text-(--text-primary)">
+    return (
+        <FullScreenPage>
             {season ? (
                 <LeagueDraftRoom
                     key={season.season_number}
@@ -59,8 +51,6 @@ export function LeagueDraftScreen({ state, token, onBack, onOpenBigBoard, onComp
                     onComplete={onComplete}
                 />
             ) : <DraftTopBar leading={topBarLeading} />}
-        </div>
-        </>,
-        document.body,
+        </FullScreenPage>
     );
 }

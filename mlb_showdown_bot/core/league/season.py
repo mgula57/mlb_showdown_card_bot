@@ -38,6 +38,7 @@ from ..simulation.stats import PitchingLog, PlayerStatsGroup, StatCategory, Stat
 from ..simulation.summary import SeasonSummaryBuilder
 from ..simulation.team import SimTeam
 from .alignment import LeagueAlignment
+from .club_looks import LeagueClubLooks
 from .bracket import BracketConfig, LeagueBracket
 from .schedule import LeagueSchedule, MlbLeagueSchedule
 from .season_cards import LeagueSeasonCards
@@ -151,6 +152,8 @@ class LeagueSeasonRunner:
         """`setup` -> `regular`: lock in the schedule and the opening state."""
         if self.season['status'] != 'setup':
             raise LeagueSeasonError("This season has already started.")
+        if self.league.get('uses_club_looks'):  # THE LAST CHANCE: THE SCHEDULE IS WRITTEN WITH THE ABBREVIATIONS
+            LeagueClubLooks.apply(self.db, self.league, self.season)
         teams = self.db.get_league_teams(self.season_id)
         slots = {slot['slot_id']: slot for slot in self.db.get_league_slots(self.league['league_id'])}
         if self.settings.is_mlb_schedule:

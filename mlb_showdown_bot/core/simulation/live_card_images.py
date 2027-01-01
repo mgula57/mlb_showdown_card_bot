@@ -46,6 +46,10 @@ class LiveCardImageSpec:
     def storage_path(self) -> str:
         return f"{LiveCardImages.FOLDER}/{self.render_hash}.{DEFAULT_RENDER_FILE_FORMAT.extension}"
 
+    @property
+    def thumbnail_path(self) -> str:
+        return f"{LiveCardImages.FOLDER}/{self.render_hash}-thumb.{DEFAULT_RENDER_FILE_FORMAT.extension}"
+
 
 class LiveCardImages:
     """Renders (or finds the stored render of) a live game's or a league's card for a viewer."""
@@ -54,7 +58,7 @@ class LiveCardImages:
     # Wide enough to read the chart on a board corner card, at a fraction of full size's weight
     DISPLAY_WIDTH = 744
 
-    # Hashes known to be in storage, so repeat requests skip the existence check
+    # Paths known to be in storage, so repeat requests skip the existence check
     _stored: set[str] = set()
     # One render per hash at a time; a second request for it waits, then finds it stored
     _locks: dict[str, threading.Lock] = {}
@@ -67,9 +71,9 @@ class LiveCardImages:
     def image_json(self, card: ShowdownPlayerCard) -> dict:
         """The card's image URL and where its chart results (`chart_cell_boxes`) and command
         (`command_box`) sit on it, rendering it first if it isn't stored yet."""
-        spec = LiveCardImageSpec(card_json=card.as_json(), image_libraries=self.image_libraries)
+        spec = self._spec(card)
         with self._lock_for(spec.render_hash):
-            if not self._is_stored(spec):
+            if not self._is_stored(spec.storage_path):
                 self._render(spec)
         return {
             'image_url': ReleaseImageStorage.public_url(spec.storage_path),
@@ -79,25 +83,39 @@ class LiveCardImages:
             'command_box': card.command_box(),
         }
 
+    def thumbnail_path(self, card: ShowdownPlayerCard) -> str:
+        """Storage path of a small version of the card's image, for tiles, making it (and the image) if it isn't stored yet."""
+        spec = self._spec(card)
+        with self._lock_for(spec.render_hash):
+            if not self._is_stored(spec.thumbnail_path):
+                if self._is_stored(spec.storage_path):
+                    self._store_thumbnail_of_stored(card, spec)
+                else:
+                    self._render(spec, with_thumbnail=True)
+        return spec.thumbnail_path
+
+    def _spec(self, card: ShowdownPlayerCard) -> LiveCardImageSpec:
+        return LiveCardImageSpec(card_json=card.as_json(), image_libraries=self.image_libraries)
+
     @classmethod
     def _lock_for(cls, render_hash: str) -> threading.Lock:
         with cls._locks_guard:
             return cls._locks.setdefault(render_hash, threading.Lock())
 
     @classmethod
-    def _is_stored(cls, spec: LiveCardImageSpec) -> bool:
-        if spec.render_hash in cls._stored:
+    def _is_stored(cls, path: str) -> bool:
+        if path in cls._stored:
             return True
         try:
-            response = requests.head(ReleaseImageStorage.public_url(spec.storage_path), timeout=5)
+            response = requests.head(ReleaseImageStorage.public_url(path), timeout=5)
             is_stored = response.status_code == 200
         except requests.RequestException:
             is_stored = False
         if is_stored:
-            cls._stored.add(spec.render_hash)
+            cls._stored.add(path)
         return is_stored
 
-    def _render(self, spec: LiveCardImageSpec) -> None:
+    def _render(self, spec: LiveCardImageSpec, with_thumbnail: bool = False) -> None:
         output_folder_path = tempfile.mkdtemp(prefix='live-card-images-')
         try:
             with PostgresDB() as db:
@@ -110,10 +128,31 @@ class LiveCardImages:
 
             local_path = os.path.join(output_folder_path, card.image.output_file_name)
             self._shrink_to_display_size(local_path)
-            self.storage.upload(local_path, spec.storage_path)
-            type(self)._stored.add(spec.render_hash)
+            self._store(local_path, spec.storage_path)
+            if with_thumbnail:
+                self._store_thumbnail(card, local_path, spec)
         finally:
             shutil.rmtree(output_folder_path, ignore_errors=True)
+
+    def _store_thumbnail_of_stored(self, card: ShowdownPlayerCard, spec: LiveCardImageSpec) -> None:
+        """Make the thumbnail of a card whose image was stored without one."""
+        response = requests.get(ReleaseImageStorage.public_url(spec.storage_path), timeout=15)
+        response.raise_for_status()
+        with tempfile.TemporaryDirectory(prefix='live-card-images-') as folder:
+            local_path = os.path.join(folder, os.path.basename(spec.storage_path))
+            with open(local_path, 'wb') as file:
+                file.write(response.content)
+            self._store_thumbnail(card, local_path, spec)
+
+    def _store_thumbnail(self, card: ShowdownPlayerCard, image_path: str, spec: LiveCardImageSpec) -> None:
+        thumbnail_path = os.path.join(os.path.dirname(image_path), os.path.basename(spec.thumbnail_path))
+        with Image.open(image_path) as image:
+            card._save_thumbnail(image=image, path=thumbnail_path)
+        self._store(thumbnail_path, spec.thumbnail_path)
+
+    def _store(self, local_path: str, storage_path: str) -> None:
+        self.storage.upload(local_path, storage_path)
+        type(self)._stored.add(storage_path)
 
     @staticmethod
     def _unrendered(card_json: dict) -> dict:

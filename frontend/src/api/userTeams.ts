@@ -498,7 +498,7 @@ export async function recordTeamView(teamId: string, token?: string): Promise<vo
     await fetch(`${API_BASE}/user/teams/${teamId}/view`, { method: 'POST', headers });
 }
 
-/** Accepted logo formats — kept in sync with the backend's TEAM_LOGO_EXTENSIONS. */
+/** Accepted logo formats — the backend's `ProfileImage` reads the same ones and shrinks them. */
 export const TEAM_LOGO_ACCEPT = 'image/png,image/jpeg';
 const TEAM_LOGO_MIME = new Set(['image/png', 'image/jpeg']);
 

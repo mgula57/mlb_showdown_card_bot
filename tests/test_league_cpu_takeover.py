@@ -1,5 +1,5 @@
 """Offline checks for changing who runs a team (`api/leagues.py`): handing it to the CPU or to someone else in
-the league, and one person managing several.
+the league, one person managing several, and co-commissioners.
 
 No database, no network, no sign-in: the routes run unwrapped from `require_auth` over an in-memory
 league, with Realtime and notifications recorded. Run as `python tests/test_league_cpu_takeover.py`.
@@ -38,6 +38,7 @@ class FakeDB(FakeLeagueDB):
         for team in self.teams:
             team['is_cpu_controlled'] = False
         self.is_simming = False
+        self.head, self.cos, self.league_status = 'user0', [], 'active'
         self.added = []
 
     def __enter__(self):
@@ -47,7 +48,7 @@ class FakeDB(FakeLeagueDB):
         return False
 
     def get_league(self, league_id):
-        return {'league_id': 'league-1', 'commissioner_user_id': 'user0', 'status': 'active', 'visibility': 'invite', 'is_pool_shared': True,
+        return {'league_id': 'league-1', 'commissioner_user_id': self.head, 'co_commissioner_user_ids': list(self.cos), 'status': self.league_status, 'visibility': 'invite', 'is_pool_shared': True,
                 'edition_ids': [EDITION_A], 'settings': LeagueSettings(team_count=len(self.teams)).model_dump()}
 
     def get_league_slots(self, league_id):
@@ -63,6 +64,16 @@ class FakeDB(FakeLeagueDB):
         if self.is_simming:
             return False
         next(t for t in self.teams if t['slot_id'] == slot_id).update(user_id=user_id, display_name=display_name, is_cpu_controlled=False)
+        return True
+
+    def set_league_commissioners(self, league_id, old_head_id, head_id, co_ids):
+        if self.head != old_head_id:
+            return False
+        self.head, self.cos = head_id, co_ids
+        return True
+
+    def remove_league_slot(self, league_id, slot_id):
+        self.teams = [t for t in self.teams if t['slot_id'] != slot_id]
         return True
 
     def add_league_slots(self, league_id, managers, max_slots, allow_extra=False):
@@ -94,6 +105,9 @@ class FakeNotifier:
 
     def league_team_assigned(self, league, user_id, actor_id):
         events.append(('assigned', user_id))
+
+    def league_commissioner_named(self, league, user_id, actor_id, is_head):
+        events.append(('named', user_id, is_head))
 
     def league_member_removed(self, league, removed_user_id, actor_id):
         events.append(('removed', removed_user_id))
@@ -171,6 +185,32 @@ check("the commissioner can give up a team once they have two", set_manager(db, 
 check("only the commissioner adds an extra team", call(api.add_slot, db, 'user2', {'user_id': 'user2'}) == 403)
 check("for someone already in the league", call(api.add_slot, db, 'user0', {'user_id': 'stranger'}) == 400 and not db.added)
 check("and it counts against the league's size", call(api.add_slot, db, 'user0', {'user_id': 'user2'}) == 201 and db.added[0][1:] == (4, True), str(db.added))
+
+def set_role(db: FakeDB, user_id: str, member_id: str, role) -> int:
+    return call(api.set_commissioner, db, user_id, {'role': role}, member_id)
+
+
+print("\nCO-COMMISSIONERS")
+db = FakeDB(5, human_slots=(0, 1, 2, 3))
+check("a member can't name themselves", set_role(db, 'user1', 'user1', 'co') == 403)
+check("the role has to be a real one", set_role(db, 'user0', 'user1', 'boss') == 400 and call(api.set_commissioner, db, 'user0', {}, 'user1') == 400)
+check("only someone in the league can be one", set_role(db, 'user0', 'stranger', 'co') == 400)
+check("the head names one, who hears about it", set_role(db, 'user0', 'user1', 'co') == 200 and db.cos == ['user1'] and events == [('named', 'user1', False)], str(events))
+check("naming them again does nothing", set_role(db, 'user0', 'user1', 'co') == 200 and db.cos == ['user1'] and not events)
+check("they can do what a commissioner can", set_cpu(db, 'user1', 'm2', True) == 200 and call(api.add_slot, db, 'user1', {'user_id': 'user2'}) == 201)
+check("but not name others, or take over", set_role(db, 'user1', 'user2', 'co') == 403 and set_role(db, 'user1', 'user1', 'head') == 403 and set_role(db, 'user1', 'user0', None) == 403)
+check("or take out the head", set_manager(db, 'user1', 'm0', 'user1') == 409)
+set_role(db, 'user0', 'user2', 'co')
+check("or another co-commissioner", set_manager(db, 'user1', 'm2', 'user1') == 403)
+check("they can step down", set_role(db, 'user2', 'user2', None) == 200 and db.cos == ['user1'] and not events)
+check("the head can't just step down", set_role(db, 'user0', 'user0', None) == 409 and set_role(db, 'user0', 'user0', 'co') == 409)
+check("handing over the league swaps the two", set_role(db, 'user0', 'user1', 'head') == 200 and (db.head, db.cos) == ('user1', ['user0']) and ('named', 'user1', True) in events)
+check("and the old head can't name anyone", set_role(db, 'user0', 'user2', 'co') == 403)
+db.league_status = 'open'
+remove = lambda user_id, slot_id: call(api.remove_slot, db, user_id, {}, slot_id)
+check("a co-commissioner can remove a member, but not the head", remove('user0', 'm3') == 200 and remove('user0', 'm1') == 409)
+check("the head can remove a co-commissioner", remove('user1', 'm0') == 200 and ('removed', 'user0') in events)
+check("a co-commissioner who's out of the league has no say", set_cpu(db, 'user0', 'm2', False) == 403)
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED")

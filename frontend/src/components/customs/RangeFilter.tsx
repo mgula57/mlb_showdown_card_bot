@@ -98,7 +98,7 @@ export default function RangeFilter({
     };
 
     return (
-        <div className="flex flex-col gap-1 border-1 p-2 rounded-card border-form-element">
+        <div className="flex flex-col gap-1 border p-2 rounded-card border-form-element">
             {/* Header with label and clear button */}
             <div className="flex items-center justify-between">
                 <label className={FIELD_LABEL_CLASS}>{label}</label>

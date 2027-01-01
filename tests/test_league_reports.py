@@ -194,10 +194,11 @@ check("ties share a points rank", spots['SS']['points_rank'] == 1 and spots['CA'
 check("card and luck make up the runs", all(abs(card.card_runs + card.luck_runs - card.runs) < 1e-9 for card in report.runs.cards))
 record = payload['record']
 check("no defense for a season that didn't keep it", payload['defense'] is None)
-tallies = {slot: {group: {'chances': 100, 'attempts': 50, 'outs': outs, 'rating': rating * 100, 'runs': runs, 'curve': [40 - 4 * step for step in range(8)]} for group in ('CA', 'IF', 'OF')}
-           for slot, outs, rating, runs in (('a', 30, 8, -10), ('b', 20, 4, 20), ('c', 25, 0, 20))}
+tallies = {slot: {group: {'chances': 100, 'attempts': attempts, 'outs': outs, 'rating': rating * 100, 'runs': runs, 'curve': [40 - 4 * step for step in range(8)]} for group in ('CA', 'IF', 'OF')}
+           for slot, attempts, outs, rating, runs in (('a', 35, 30, 8, -10), ('b', 55, 20, 4, 20), ('c', 60, 25, 0, 20))}
 defense = LeagueTeamReport({'season_number': 1}, 'a', [{**row, 'fielding': tallies[row['slot_id']]} for row in team_rows], players, season_games, {'year': 2001, 'start_date': None}).payload()['defense']
 check("each group against the league's average", [(line['group'], line['runs'], line['rank']) for line in defense] == [(group, 20, 1) for group in ('CA', 'IF', 'OF')], defense)
+check("attempts next to an average team's in as many chances", (defense[0]['attempts'], defense[0]['league_attempts']) == (35, 50), defense[0])
 check("the rating's share, then the rest", (defense[0]['card_runs'], defense[0]['luck_runs'], defense[0]['rating'], defense[0]['league_rating']) == (4, 16, 8, 4), defense[0])
 check("even runs point to an even record", record['expected_wins'] == 81)
 check("splits skip the postseason", record['splits']['one_run'] == {'wins': 2, 'losses': 0} and record['splits']['home'] == {'wins': 1, 'losses': 1}, record['splits'])

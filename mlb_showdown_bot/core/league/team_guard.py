@@ -14,6 +14,8 @@ class LeagueTeamGuard:
 
     # Identity and presentation only - roster rules, visibility and provenance belong to the league
     EDITABLE_FIELDS = frozenset({'name', 'abbreviation', 'primary_color', 'secondary_color', 'logo_url'})
+    # Its club's while the league shows teams as their clubs (`LeagueClubLooks`)
+    CLUB_LOOK_FIELDS = frozenset({'abbreviation', 'primary_color', 'secondary_color'})
     EDITABLE_SEASON_STATUSES = frozenset({'setup', 'regular', 'postseason'})
     MANAGED_BY_LEAGUE_ERROR = "League teams are managed by their league."
 
@@ -38,6 +40,8 @@ class LeagueTeamGuard:
             return "Games are being simulated right now - try again when they finish."
         # THE SCHEDULE AND STATS KEY TEAMS BY ABBREVIATION, SO IT'S FIXED ONCE THE SEASON STARTS
         editable = self.EDITABLE_FIELDS if status == 'setup' else self.EDITABLE_FIELDS - {'abbreviation'}
+        if self.context.get('has_club_look'):
+            editable = editable - self.CLUB_LOOK_FIELDS
         for key in [k for k in payload if k not in editable and k not in ('roster', 'lineups')]:
             payload.pop(key)
         roster = payload.get('roster')

@@ -211,7 +211,6 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
                         <p className="text-[10px] sm:text-[12px] text-(--text-tertiary)">
                             {summary.year}
                             {!isOpenSim && team.replaced_abbr ? ` · took over ${team.replaced_abbr}` : ''}
-                            {summary.seed !== null ? ` · seed ${summary.seed}` : ''}
                             {isResumed ? ' · resumed mid-season' : ''}
                             {summary.real_stats_as_of ? ` (${new Date(summary.real_stats_as_of).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})` : ''}
                         </p>

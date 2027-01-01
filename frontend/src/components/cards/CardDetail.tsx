@@ -668,7 +668,7 @@ export const CardDetail = memo(function CardDetail({ showdownBotCardData: showdo
         return `/images/blank_players/blankplayer-${setName}-${appearance}.png`;
     };
 
-    const cardImageMaxHeight = '@xl:max-h-[600px] @xl:overflow-hidden @3xl:max-h-[700px]';
+    const cardImageMaxHeight = '@xl:max-h-150 @xl:overflow-hidden @3xl:max-h-175';
     const hasBorder = cardImagePath != null && !!activeCardData?.card?.image?.is_bordered;
     // Release renders hide their border by default; other bordered cards show theirs
     const showBorder = showBorderChoice ?? !styleOverrides?.storagePath;

@@ -12,13 +12,13 @@ const VERDICT_LABEL: Partial<Record<ReportVerdict, string>> = { good_card: 'Stro
 
 const signed = (rating: number) => `${rating < 0 ? '' : '+'}${rating.toFixed(1)}`;
 
-function plays({ group, attempts, outs, chances, league_out_rate }: ReportDefense): string {
+function plays({ group, attempts, outs, chances, league_attempts, league_out_rate }: ReportDefense): string {
     const rate = attempts > 0 ? Math.round((outs / attempts) * 100) : 0;
     const league = `${rate}%, league ${Math.round(league_out_rate * 100)}%`;
     switch (group) {
-        case 'CA': return `${outs} caught of ${attempts} steals (${league})`;
+        case 'CA': return `${attempts} steal tries, average ${league_attempts} · ${outs} caught (${league})`;
         case 'IF': return `${outs} double plays in ${chances} chances (${league})`;
-        case 'OF': return `${outs} thrown out of ${attempts} who ran (${league})`;
+        case 'OF': return `${attempts} runners went, average ${league_attempts} · ${outs} thrown out (${league})`;
     }
 }
 

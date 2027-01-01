@@ -1,21 +1,23 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { FaCircle, FaStar } from 'react-icons/fa6';
+import { FaCircle, FaRobot, FaStar } from 'react-icons/fa6';
 import type { LeagueListItem, LeagueListTeam } from '../../api/leagues';
 import { getContrastTextColor, NEUTRAL_TEAM_COLOR, NEUTRAL_TEAM_COLOR_SECONDARY } from '../../functions/colors';
+import { ordinal } from '../../functions/formatters';
 import { FramedTile } from '../shared/FramedTile';
 import { Heading } from '../shared/Heading';
 import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { LeagueColorRule, LeagueMark } from './LeagueLook';
-import { SEASON_STATUS_LABEL, waitingLabel } from './leagueUi';
+import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, waitingLabel } from './leagueUi';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
  *  row needs the width of a full league. */
 const TILE_FRAME = 'w-full h-60 rounded-trading-card';
 
 /** A pennant's drop as a percentage of the row's height. The worst record in the league hangs at
- *  `min` and the best at `max`, so a close race still shows; `rest` is before any games are played. */
-const PENNANT_DROP = { min: 56, rest: 68, max: 100 };
+ *  `min` and the best at `max`, so a close race still shows; `rest` is before any games are played.
+ *  `min` leaves room for an abbreviation and a picture. */
+const PENNANT_DROP = { min: 68, rest: 76, max: 100 };
 
 /** Long banner with a point at the bottom. */
 const PENNANT_SHAPE = 'polygon(0 0, 100% 0, 100% calc(100% - 12px), 50% 100%, 0 calc(100% - 12px))';
@@ -33,8 +35,6 @@ function pennantDrop(team: LeagueListTeam, teams: LeagueListTeam[]): number {
     if (high === low) return PENNANT_DROP.rest;
     return PENNANT_DROP.min + (PENNANT_DROP.max - PENNANT_DROP.min) * (team.win_pct - low) / (high - low);
 }
-
-const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
 
 const recordLabel = (team: LeagueListTeam) => `${team.wins}-${team.losses}`;
 
@@ -57,10 +57,11 @@ type LeagueItemProps = {
 /** League tile for the Leagues list: the pennant race. Every seat hangs a pennant from the rail in
  *  its team's colors, longest for the best record, over the league's own logo, colors and name and
  *  where its season is.
- *  Open seats hang empty until someone takes them. */
+ *  Open seats hang empty until someone takes them. A big league hangs only its leaders and the
+ *  viewer's team. */
 export function LeagueItem({ league, userId, isJoinable = false, onClick }: LeagueItemProps) {
     const { teams, settings } = league;
-    const isCommissioner = league.commissioner_user_id === userId;
+    const myRole = commissionerRole(league, userId);
     const myTeam = teams.find(team => team.user_id === userId) ?? null;
     const myRank = myTeam ? teams.indexOf(myTeam) + 1 : 0;
     const hasRecords = league.games_played > 0;
@@ -72,7 +73,7 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
                 <div className="absolute top-1 inset-x-1 z-1 flex items-start justify-between gap-1">
                     <div className="flex flex-wrap gap-1">
                         {league.current_season_number !== null && <Plate variant="ink" size="sm">Season {league.current_season_number}</Plate>}
-                        {isCommissioner && <Plate variant="outline" size="sm" className="bg-(--background-secondary)">Commissioner</Plate>}
+                        {myRole && <Plate variant="outline" size="sm" className="bg-(--background-secondary)">{COMMISSIONER_ROLE_LABEL[myRole]}</Plate>}
                     </div>
                     <SetBadgeRow sets={[league.showdown_set]} />
                 </div>
@@ -106,30 +107,77 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
     );
 }
 
-/** Past this many teams, pennants are too narrow for an abbreviation. */
-const MAX_LABELED_PENNANTS = 14;
+/** A league with more seats than this is cut down to `CUT_PENNANTS`, since a pennant each would be
+ *  too narrow for an abbreviation. */
+const MAX_PENNANTS = 14;
+const CUT_PENNANTS = 10;
 
-/** The rail and a pennant per seat. Before the first draft there are no teams yet, so taken seats
- *  hang plain navy pennants. */
-function PennantRow({ league, myTeamId }: { league: LeagueListItem; myTeamId: string | null }) {
+type PennantLineup = {
+    teams: LeagueListTeam[];
+    /** The viewer's team, when it isn't among `teams`. Hangs apart from them. */
+    myTeam: LeagueListTeam | null;
+    takenSeats: number;
+    openSeats: number;
+    /** Seats left off the rail. */
+    hiddenSeats: number;
+};
+
+/** Teams in the order they matter now: from the one on the clock through the snake while a draft
+ *  is on, otherwise as they came (standings order, or draft order before any games). */
+function pennantOrder({ teams, draft_pick }: LeagueListItem): LeagueListTeam[] {
+    if (draft_pick === null) return teams;
+    // Two rounds always include every team. The set drops the repeats where the snake turns.
+    const upcoming = Array.from({ length: teams.length * 2 }, (_, i) => {
+        const index = draft_pick - 1 + i;
+        const slot = index % teams.length;
+        const isReversed = Math.floor(index / teams.length) % 2 === 1;
+        return teams[isReversed ? teams.length - 1 - slot : slot];
+    });
+    return [...new Set(upcoming)];
+}
+
+/** Which seats hang a pennant: all of them, or in a big league the leaders and the viewer's team. */
+function pennantLineup(league: LeagueListItem, myTeamId: string | null): PennantLineup {
     const { teams, settings, member_count } = league;
     const takenSeats = teams.length > 0 ? 0 : member_count;
     const openSeats = Math.max(0, settings.team_count - teams.length - takenSeats);
-    const isCrowded = settings.team_count > MAX_LABELED_PENNANTS;
+    const seatCount = teams.length + takenSeats + openSeats;
+    if (seatCount <= MAX_PENNANTS) return { teams, myTeam: null, takenSeats, openSeats, hiddenSeats: 0 };
+
+    // No teams yet, so show how full the league is, never quite full or empty unless it really is.
+    if (teams.length === 0) {
+        const scaled = Math.round(CUT_PENNANTS * takenSeats / seatCount);
+        const taken = Math.min(Math.max(scaled, takenSeats > 0 ? 1 : 0), CUT_PENNANTS - (openSeats > 0 ? 1 : 0));
+        return { teams, myTeam: null, takenSeats: taken, openSeats: CUT_PENNANTS - taken, hiddenSeats: 0 };
+    }
+
+    const ordered = pennantOrder(league);
+    const myTeam = ordered.slice(CUT_PENNANTS).find(team => team.team_id === myTeamId) ?? null;
+    const shown = ordered.slice(0, myTeam ? CUT_PENNANTS - 1 : CUT_PENNANTS);
+    const shownOpen = Math.min(openSeats, CUT_PENNANTS - shown.length - (myTeam ? 1 : 0));
+    return { teams: shown, myTeam, takenSeats: 0, openSeats: shownOpen, hiddenSeats: seatCount - CUT_PENNANTS };
+}
+
+/** The rail and its pennants. Before the first draft there are no teams yet, so taken seats hang
+ *  plain navy pennants. */
+function PennantRow({ league, myTeamId }: { league: LeagueListItem; myTeamId: string | null }) {
+    const { teams, myTeam, takenSeats, openSeats, hiddenSeats } = pennantLineup(league, myTeamId);
     const swayStyle = (index: number) => ({
         '--sway': `${index % 2 === 0 ? PENNANT_SWAY.degrees : -PENNANT_SWAY.degrees}deg`,
         transitionDelay: `${index * PENNANT_SWAY.staggerMs}ms`,
     } as CSSProperties);
+    // Lengths compare against the whole league, not just the teams shown
+    const teamPennant = (team: LeagueListTeam, index: number) => (
+        <PennantHanger key={team.team_id} style={swayStyle(index)} pulse={team.is_on_the_clock}>
+            <TeamPennant team={team} drop={pennantDrop(team, league.teams)} isMine={team.team_id === myTeamId} />
+        </PennantHanger>
+    );
 
     return (
         <div aria-hidden className="absolute top-8 bottom-2 inset-x-0">
             <div className="absolute top-0 inset-x-0 h-0.5 bg-(--rule-strong)" />
-            <div className={`absolute inset-x-3 top-0.5 bottom-0 flex justify-center ${isCrowded ? 'gap-px' : 'gap-1'}`}>
-                {teams.map((team, i) => (
-                    <PennantHanger key={team.team_id} style={swayStyle(i)} pulse={team.is_on_the_clock}>
-                        <TeamPennant team={team} drop={pennantDrop(team, teams)} isMine={team.team_id === myTeamId} showsLabel={!isCrowded} />
-                    </PennantHanger>
-                ))}
+            <div className="absolute inset-x-3 top-0.5 bottom-0 flex justify-center gap-1">
+                {teams.map(teamPennant)}
                 {Array.from({ length: takenSeats }, (_, i) => (
                     <PennantHanger key={`taken-${i}`} style={swayStyle(i)}>
                         <div className="w-full bg-(--showdown-blue-fill)" style={{ height: `${PENNANT_DROP.rest}%`, clipPath: PENNANT_SHAPE }} />
@@ -140,6 +188,11 @@ function PennantRow({ league, myTeamId }: { league: LeagueListItem; myTeamId: st
                         <div className="w-full bg-(--rule-strong)/20" style={{ height: `${PENNANT_DROP.min}%`, clipPath: PENNANT_SHAPE }} />
                     </PennantHanger>
                 ))}
+                {myTeam && <span className="w-1.5 shrink-0" />}
+                {myTeam && teamPennant(myTeam, teams.length + openSeats)}
+                {hiddenSeats > 0 && (
+                    <Plate variant="outline" size="sm" className="shrink-0 self-start mt-1.5 bg-(--background-secondary)">+{hiddenSeats}</Plate>
+                )}
             </div>
         </div>
     );
@@ -163,7 +216,7 @@ function PennantHanger({ children, style, pulse = false }: { children: ReactNode
 }
 
 /** A team's pennant, trimmed in the white card edge so dark team colors hold up on the dark field. */
-function TeamPennant({ team, drop, isMine, showsLabel }: { team: LeagueListTeam; drop: number; isMine: boolean; showsLabel: boolean }) {
+function TeamPennant({ team, drop, isMine }: { team: LeagueListTeam; drop: number; isMine: boolean }) {
     const primary = team.primary_color || NEUTRAL_TEAM_COLOR;
     return (
         <div className="w-full bg-(--card-edge) p-px" style={{ height: `${drop}%`, clipPath: PENNANT_SHAPE }}>
@@ -172,22 +225,39 @@ function TeamPennant({ team, drop, isMine, showsLabel }: { team: LeagueListTeam;
                 style={{ backgroundColor: primary, color: getContrastTextColor(primary), clipPath: PENNANT_SHAPE }}
             >
                 <span className="h-1 w-full shrink-0" style={{ backgroundColor: team.secondary_color || NEUTRAL_TEAM_COLOR_SECONDARY }} />
-                {showsLabel && (
-                    <span className="font-display-upright uppercase text-[12px] leading-none tracking-wide [writing-mode:vertical-rl]">
-                        {team.abbreviation}
-                    </span>
-                )}
-                <span className="flex-1 min-h-0" />
-                {team.is_champion ? (
-                    <span className="flex items-center justify-center size-3.5 mb-3 rounded-plate bg-(--field-ink) text-(--gold)">
-                        <FaStar className="size-2.5" />
-                    </span>
-                ) : isMine ? (
-                    <span className="size-2 mb-3.5 rotate-45 bg-(--card-edge) ring-1 ring-(--field-ink)" />
-                ) : null}
+                <span className="font-display-upright uppercase text-[12px] leading-none tracking-wide [writing-mode:vertical-rl]">
+                    {team.abbreviation}
+                </span>
+                <PennantEmblem team={team} isMine={isMine} />
             </div>
         </div>
     );
+}
+
+/** What sits at a pennant's point: the champion's star, or else the team's logo, its manager's avatar
+ *  or a robot for a CPU team. The viewer's own is ringed in white, or a white diamond without a picture. */
+function PennantEmblem({ team, isMine }: { team: LeagueListTeam; isMine: boolean }) {
+    if (team.is_champion) {
+        return (
+            <span className="flex items-center justify-center size-3.5 mt-auto mb-3 shrink-0 rounded-plate bg-(--field-ink) text-(--gold)">
+                <FaStar className="size-2.5" />
+            </span>
+        );
+    }
+    const picture = team.logo_url ?? team.avatar_url;
+    if (picture) {
+        return (
+            <img
+                src={picture}
+                alt=""
+                loading="lazy"
+                className={`size-4 mt-auto mb-2.5 shrink-0 object-cover ${team.logo_url ? 'rounded-plate' : 'rounded-full'} ${isMine ? 'ring-2 ring-(--card-edge)' : ''}`}
+            />
+        );
+    }
+    if (team.user_id === null) return <FaRobot className="size-3.5 mt-auto mb-2.5 shrink-0" />;
+    if (isMine) return <span className="size-2 mt-auto mb-3.5 shrink-0 rotate-45 bg-(--card-edge) ring-1 ring-(--field-ink)" />;
+    return null;
 }
 
 function SeasonPlate({ league, isMyPick }: { league: LeagueListItem; isMyPick: boolean }) {

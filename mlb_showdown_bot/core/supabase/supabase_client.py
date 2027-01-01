@@ -64,7 +64,7 @@ class SupabaseClientManager:
     def upload_file(
         self,
         bucket_name: str,
-        file_path: str | Path,
+        file_path: str | Path | bytes,
         destination_path: str,
         overwrite: bool = False,
         content_type: str | None = None,
@@ -75,7 +75,7 @@ class SupabaseClientManager:
 
         Args:
             bucket_name: Name of the Supabase bucket (e.g., 'card-images')
-            file_path: Local file path to upload
+            file_path: Local file path to upload, or the file's contents
             destination_path: Path in the bucket (e.g., 'cards/2025/image.png')
             overwrite: Whether to overwrite if file exists
             content_type: MIME type to store the object as. Defaults to a guess
@@ -102,23 +102,24 @@ class SupabaseClientManager:
             ...     print(f"Uploaded to {result['path']}")
         """
         try:
-            file_path = Path(file_path)
-            
-            if not file_path.exists():
-                return {
-                    'success': False,
-                    'error': f'File not found: {file_path}',
-                    'path': None,
-                    'id': None
-                }
-            
-            with open(file_path, 'rb') as f:
-                file_content = f.read()
+            if isinstance(file_path, bytes):
+                file_content = file_path
+            else:
+                file_path = Path(file_path)
+                if not file_path.exists():
+                    return {
+                        'success': False,
+                        'error': f'File not found: {file_path}',
+                        'path': None,
+                        'id': None
+                    }
+                file_content = file_path.read_bytes()
             
             # Determine file options based on overwrite setting. `upsert` must be a
             # string ("true"/"false") — it's forwarded verbatim as the x-upsert header.
+            # storage3 only reads `cache-control`; `cacheControl` is the JS client's name for it.
             file_options = {
-                'cacheControl': cache_control,
+                'cache-control': cache_control,
                 'upsert': str(bool(overwrite)).lower()
             }
 
@@ -132,7 +133,7 @@ class SupabaseClientManager:
                 file_options
             )
             
-            logger.info(f"Successfully uploaded {file_path} to {bucket_name}/{destination_path}")
+            logger.info(f"Successfully uploaded {bucket_name}/{destination_path}")
             
             return {
                 'success': True,
@@ -238,17 +239,25 @@ class SupabaseClientManager:
     # Max entries storage `list` returns per page
     LIST_PAGE_SIZE = 1000
 
+    def download_file(
+        self,
+        bucket_name: str,
+        file_path: str
+    ) -> bytes:
+        """Contents of a file in a bucket. Raises if it can't be read."""
+        return self.client.storage.from_(bucket_name).download(file_path)
+
     def list_file_paths(
         self,
         bucket_name: str,
-        folder: str
+        folder: str = ''
     ) -> list[str]:
         """
         Every file path under a folder, recursing into subfolders.
 
         Args:
             bucket_name: Name of the bucket
-            folder: Folder path in the bucket (no trailing slash)
+            folder: Folder path in the bucket (no trailing slash). Empty for the whole bucket
 
         Returns:
             Full paths of all files under the folder
@@ -260,7 +269,7 @@ class SupabaseClientManager:
                 folder, {'limit': self.LIST_PAGE_SIZE, 'offset': offset}
             ) or []
             for entry in entries:
-                entry_path = f"{folder}/{entry['name']}"
+                entry_path = f"{folder}/{entry['name']}" if folder else entry['name']
                 # Folders are listed without an id
                 if entry.get('id') is None:
                     paths += self.list_file_paths(bucket_name, entry_path)

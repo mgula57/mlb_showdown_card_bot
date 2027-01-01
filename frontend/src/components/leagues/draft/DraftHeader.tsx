@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { FullScreenTopBar } from '../../shared/FullScreenPage';
 import { FaAnglesLeft, FaAnglesRight, FaDisplay, FaPersonWalkingArrowRight, FaRobot, FaSpinner, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../../shared/TeamChip';
 import type { DraftState, LeagueTeam } from '../../../api/leagues';
@@ -14,7 +15,7 @@ import { shortName, type DraftView } from './draftView';
  *  at h-14 so the team panel can pin flush beneath it (`top-14` in LeagueDraftRoom). */
 export function DraftTopBar({ leading, children }: { leading: ReactNode; children?: ReactNode }) {
     return (
-        <div className="sticky top-0 z-30 h-14 shrink-0 flex items-center gap-3 px-4 sm:px-6 border-b border-(--divider) bg-(--background-primary)">
+        <FullScreenTopBar>
             <div className="flex items-center gap-3 min-w-0 shrink">{leading}</div>
             {children && (
                 <>
@@ -22,7 +23,7 @@ export function DraftTopBar({ leading, children }: { leading: ReactNode; childre
                     {children}
                 </>
             )}
-        </div>
+        </FullScreenTopBar>
     );
 }
 

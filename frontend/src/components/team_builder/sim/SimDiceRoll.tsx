@@ -132,7 +132,7 @@ function RollingDie({ accent, label, startDelayMs }: { accent: string; label: st
                 <span
                     key={`shadow-${tossCount}`}
                     aria-hidden
-                    className={`absolute -bottom-2 left-1/2 -ml-5 h-[5px] w-10 rounded-[50%] bg-black/25 opacity-25 blur-[3px] ${rolling ? 'sim-die-shadow' : ''}`}
+                    className={`absolute -bottom-2 left-1/2 -ml-5 h-1.25 w-10 rounded-[50%] bg-black/25 opacity-25 blur-[3px] ${rolling ? 'sim-die-shadow' : ''}`}
                 />
                 <div
                     key={tossCount}

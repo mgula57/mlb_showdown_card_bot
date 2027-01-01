@@ -11,6 +11,10 @@ interface AvatarCropModalProps {
     isUploading: boolean;
 }
 
+/** Saved avatars are at most this wide, like the server's `ProfileImage.MAX_SIZE` for logos. They show
+ *  all over the app, so a full-size photo is slow to load. */
+const MAX_AVATAR_PX = 256;
+
 async function getCroppedBlob(imageSrc: string, pixelCrop: Area): Promise<Blob | null> {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const img = new Image();
@@ -20,17 +24,19 @@ async function getCroppedBlob(imageSrc: string, pixelCrop: Area): Promise<Blob |
     });
 
     const canvas = document.createElement('canvas');
-    canvas.width = pixelCrop.width;
-    canvas.height = pixelCrop.height;
+    const scale = Math.min(1, MAX_AVATAR_PX / Math.max(pixelCrop.width, pixelCrop.height));
+    canvas.width = Math.round(pixelCrop.width * scale);
+    canvas.height = Math.round(pixelCrop.height * scale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
+    ctx.imageSmoothingQuality = 'high';
 
     ctx.drawImage(
         image,
         pixelCrop.x, pixelCrop.y,
         pixelCrop.width, pixelCrop.height,
         0, 0,
-        pixelCrop.width, pixelCrop.height,
+        canvas.width, canvas.height,
     );
 
     return new Promise(resolve => canvas.toBlob(b => resolve(b), 'image/jpeg', 0.9));

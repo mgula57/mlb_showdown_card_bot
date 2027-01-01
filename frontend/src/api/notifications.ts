@@ -9,7 +9,7 @@ import { authHeaders, request, withCursor } from "./http";
 export type NotificationKind =
     | 'comment_reply' | 'subject_comment' | 'release_remix'
     | 'league_join' | 'league_full' | 'league_request' | 'league_request_approved' | 'league_request_declined'
-    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_cpu_takeover'
+    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_co_commissioner' | 'league_head_commissioner' | 'league_cpu_takeover'
     | 'league_rules_changed' | 'league_season_start' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
     | 'live_game_accepted' | 'live_game_final'
     | 'lobby_join' | 'lobby_start' | 'lobby_finished';
@@ -73,6 +73,8 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_request_declined': return '/leagues';
             case 'league_team_assigned':
             case 'league_cpu_takeover':
+            case 'league_co_commissioner':
+            case 'league_head_commissioner':
             case 'league_request': return `/leagues/${id}/commissioner`;
             default: return `/leagues/${id}`;
         }

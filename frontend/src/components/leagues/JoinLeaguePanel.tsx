@@ -4,7 +4,7 @@ import { FaRightToBracket, FaSpinner } from 'react-icons/fa6';
 import { RightPanel } from '../shared/RightPanel';
 import FormInput from '../customs/FormInput';
 import { joinLeague, previewLeague, withdrawLeagueRequest, type LeagueJoinTarget, type LeaguePreview, type LeagueState } from '../../api/leagues';
-import { POOL_SOURCE_LABEL, errorMessage, leaguePoolSource, setName } from './leagueUi';
+import { COMMISSIONER_ROLE_LABEL, POOL_SOURCE_LABEL, errorMessage, leaguePoolSource, setName } from './leagueUi';
 import { LeagueMark } from './LeagueLook';
 import { LeagueRules } from './LeagueRules';
 import { Heading } from '../shared/Heading';
@@ -151,7 +151,7 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
                         <li key={i} className="flex items-center gap-2 px-3 py-1.5 bg-(--background-secondary) text-[13px]">
                             <SeatAvatar name={slot.display_name} avatarUrl={slot.avatar_url} isCpu={slot.is_bot} size={24} />
                             <span className="flex-1 min-w-0 truncate font-semibold text-(--text-primary)">{slot.display_name}</span>
-                            {slot.is_commissioner && <span className="shrink-0 text-[11px] text-(--text-tertiary)">Commissioner</span>}
+                            {slot.commissioner_role && <span className="shrink-0 text-[11px] text-(--text-tertiary)">{COMMISSIONER_ROLE_LABEL[slot.commissioner_role]}</span>}
                         </li>
                     ))}
                     {openSeats > 0 && (

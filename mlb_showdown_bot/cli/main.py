@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Import command modules
-from .commands import card, auto_image, database, set, wotc, mlb_api, test, stats, teams, sim, challenges
+from .commands import card, auto_image, database, set, wotc, mlb_api, test, stats, teams, sim, challenges, storage
 
 app = typer.Typer(
     help="MLB Showdown Bot - Create custom MLB Showdown cards",
@@ -23,6 +23,7 @@ app.add_typer(stats.app, name="stats", help="View derived league and replacement
 app.add_typer(teams.app, name="teams", help="Manage official and ASG team rosters")
 app.add_typer(sim.app, name="sim", help="Run MLB Showdown season simulations")
 app.add_typer(challenges.app, name="challenges", help="Rotate and manage Team Challenges")
+app.add_typer(storage.app, name="storage", help="Maintain uploaded images in Supabase Storage")
 
 if __name__ == "__main__":
     app()
