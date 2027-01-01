@@ -15081,6 +15081,16 @@ class PostgresDB:
                     "INSERT INTO internal.league_slot_manager (slot_id, user_id, display_name) VALUES (%s::uuid, %s, %s)",
                     (slot_id, user_id, display_name),
                 )
+                # GAMES FROM BEFORE THEY TOOK OVER AREN'T THEIRS TO CATCH UP ON, SO NO REPLAY WAITS FOR THEM
+                cur.execute(
+                    """
+                    UPDATE internal.league_slot ls SET recap_season = s.season_number, recap_day = s.last_day
+                      FROM (SELECT season_number, last_day FROM internal.league_season
+                             WHERE league_id = %s::uuid ORDER BY season_number DESC LIMIT 1) s
+                     WHERE ls.slot_id = %s::uuid
+                    """,
+                    (league_id, slot_id),
+                )
                 old_team_id = self._league_entry_team(cur, slot_id)
                 cur.execute("DELETE FROM internal.league_entry WHERE slot_id = %s::uuid", (slot_id,))
                 self._drop_cpu_copy(cur, old_team_id)
