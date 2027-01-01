@@ -43,6 +43,9 @@ export const isMlbScheduleLeague = (settings: LeagueSettings): boolean => settin
 export const CARD_TEAM_LIMIT_LABEL: Record<LeagueCardTeamLimit, string> = { none: 'Any club', club: 'Own franchise', custom: 'Set per team' };
 
 /** Who can find and join a league, before it starts. */
+/** League tiles on the Leagues page. */
+export const LEAGUE_GRID_CLASS = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
+
 export const VISIBILITY_LABEL: Record<LeagueVisibility, string> = { invite: 'Invite only', viewable: 'Invite to join', public: 'Public' };
 
 export const LEAGUE_AWARD_LABEL: Record<LeagueAward, string> = {

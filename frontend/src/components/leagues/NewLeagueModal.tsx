@@ -28,7 +28,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const [name, setName] = useState('');
     const [displayName, setDisplayName] = useState('');
     const [rules, setRules] = useState<LeagueRulesSnapshot>({ settings: DEFAULT_LEAGUE_SETTINGS, showdown_set: userShowdownSet, edition_ids: [] });
-    const [access, setAccess] = useState<LeagueAccess>({ visibility: 'invite', requires_approval: false });
+    const [access, setAccess] = useState<LeagueAccess>({ visibility: 'invite', requires_approval: false, is_listed: false });
     const look = useLeagueLookDraft();
     const [creating, setCreating] = useState(false);
     // Created, but its logo didn't upload. All that's left is to say so and open it

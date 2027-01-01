@@ -14188,8 +14188,8 @@ class PostgresDB:
             """)
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_commissioner ON internal.league (commissioner_user_id);")
 
-            # WHO CAN FIND IT: 'invite' NEEDS THE CODE OR LINK TO SEE OR JOIN, 'viewable' ONLY TO JOIN (ANY SIGNED-IN
-            # USER WITH ITS LINK CAN LOOK), 'public' IS VIEWABLE TOO, AND LISTED FOR ANYONE TO JOIN WHILE IT HAS SEATS. `requires_approval` HOLDS EVERY JOIN, CODE OR NOT, FOR
+            # WHO CAN FIND IT: 'invite' NEEDS THE CODE OR LINK TO SEE OR JOIN, 'viewable' ONLY TO JOIN (ANYONE WITH ITS
+            # LINK CAN LOOK, SIGNED IN OR NOT), 'public' IS VIEWABLE TOO, AND LISTED FOR ANYONE TO JOIN WHILE IT HAS SEATS. `requires_approval` HOLDS EVERY JOIN, CODE OR NOT, FOR
             # THE COMMISSIONER.
             cur.execute("""
                 ALTER TABLE internal.league
@@ -14204,7 +14204,9 @@ class PostgresDB:
                     -- MEMBERS WHO RUN IT ALONGSIDE `commissioner_user_id`. ONE WHO LEAVES COMES OFF (`_drop_departed_commissioners`)
                     ADD COLUMN IF NOT EXISTS co_commissioner_user_ids TEXT[] NOT NULL DEFAULT '{}',
                     -- TEAMS SHOW THEIR MLB CLUB'S ABBREVIATION AND COLORS (`LeagueClubLooks`)
-                    ADD COLUMN IF NOT EXISTS uses_club_looks   BOOLEAN NOT NULL DEFAULT FALSE;
+                    ADD COLUMN IF NOT EXISTS uses_club_looks   BOOLEAN NOT NULL DEFAULT FALSE,
+                    -- SHOWN IN PUBLIC LEAGUES, WHILE ANYONE CAN VIEW IT
+                    ADD COLUMN IF NOT EXISTS is_listed         BOOLEAN NOT NULL DEFAULT FALSE;
             """)
             # APART FROM THE COLUMN, SO TABLES FROM BEFORE 'viewable' GET IT TOO
             cur.execute("""
@@ -14216,6 +14218,7 @@ class PostgresDB:
                 CREATE INDEX IF NOT EXISTS idx_league_open_public
                     ON internal.league (updated_at DESC) WHERE visibility = 'public' AND status = 'open';
             """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_league_listed ON internal.league (updated_at DESC) WHERE is_listed;")
 
             # A declined row stays, so the same person can't ask again; the commissioner can still approve it
             cur.execute("""
@@ -14560,12 +14563,12 @@ class PostgresDB:
     )"""
     # edition_ids::text[] - psycopg2 doesn't parse uuid[] into a list
     _LEAGUE_COLUMNS = f"""l.league_id, l.name, l.commissioner_user_id, l.co_commissioner_user_ids, l.join_code, l.showdown_set, l.edition_ids::text[] AS edition_ids,
-        l.settings, l.status, l.visibility, l.requires_approval, {_LEAGUE_POOL_IS_SHARED} AS is_pool_shared,
+        l.settings, l.status, l.visibility, l.requires_approval, l.is_listed, {_LEAGUE_POOL_IS_SHARED} AS is_pool_shared,
         l.rule_changes, l.uses_club_looks, l.primary_color, l.secondary_color, l.logo_url, l.created_at, l.updated_at"""
 
     def create_league(self, commissioner_user_id: str, commissioner_display_name: str, name: str, join_code: str,
                       showdown_set: str, edition_ids: list[str], settings: dict, visibility: str = 'invite',
-                      requires_approval: bool = False, primary_color: str | None = None, secondary_color: str | None = None) -> str:
+                      requires_approval: bool = False, is_listed: bool = False, primary_color: str | None = None, secondary_color: str | None = None) -> str:
         """Insert a league, with its commissioner managing the first slot. Returns the league id."""
         if not self.connection:
             raise RuntimeError("No database connection")
@@ -14573,11 +14576,11 @@ class PostgresDB:
             cur.execute(
                 """
                 INSERT INTO internal.league (name, commissioner_user_id, join_code, showdown_set, edition_ids, settings,
-                                             visibility, requires_approval, primary_color, secondary_color)
-                VALUES (%s, %s, %s, %s, %s::uuid[], %s, %s, %s, %s, %s)
+                                             visibility, requires_approval, is_listed, primary_color, secondary_color)
+                VALUES (%s, %s, %s, %s, %s::uuid[], %s, %s, %s, %s, %s, %s)
                 RETURNING league_id
                 """,
-                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings), visibility, requires_approval,
+                (name, commissioner_user_id, join_code, showdown_set, edition_ids, extras.Json(settings), visibility, requires_approval, is_listed,
                  primary_color, secondary_color),
             )
             league_id = str(cur.fetchone()['league_id'])
@@ -14628,11 +14631,20 @@ class PostgresDB:
              LIMIT %(limit)s
         """, limit=limit)
 
+    def list_public_leagues(self, user_id: str | None, limit: int) -> list[dict]:
+        """Leagues their commissioners show in Public Leagues, for anyone to look through (`user_id` None when signed out), latest changed first.
+        One whose card pool has gone private is left out, since only its members can open it."""
+        return self._list_leagues(user_id, f"""
+            l.is_listed AND l.visibility IN ('viewable', 'public') AND l.status <> 'archived' AND {self._LEAGUE_POOL_IS_SHARED}
+             ORDER BY l.updated_at DESC
+             LIMIT %(limit)s
+        """, limit=limit)
+
     # WHETHER A TEAM IS READY FOR ITS SEASON TO START (`LeagueReadiness`), OF `league_team lt`, ITS `league_slot ls` AND
     # ITS `league_season s`
     _LEAGUE_TEAM_IS_READY = "(ls.user_id IS NULL OR ls.is_cpu_controlled OR lt.ready_at IS NOT NULL OR COALESCE(s.ready_by <= NOW(), FALSE))"
 
-    def _list_leagues(self, user_id: str, where: str, **params) -> list[dict]:
+    def _list_leagues(self, user_id: str | None, where: str, **params) -> list[dict]:
         """List rows for the leagues matching `where` (conditions on `l`, then any ORDER BY / LIMIT): the
         commissioner's name, slot count (`member_count`), `user_id`'s own join request, and the latest season's
         number/status, teams in draft-slot order, standings, champion, draft progress and how many games
@@ -14642,7 +14654,7 @@ class PostgresDB:
         rows = self.execute_query(
             f"""
             SELECT l.league_id, l.name, l.commissioner_user_id, l.co_commissioner_user_ids, l.showdown_set, l.edition_ids::text[] AS edition_ids, l.settings, l.status,
-                   l.visibility, l.requires_approval, l.primary_color, l.secondary_color, l.logo_url, l.created_at, l.updated_at,
+                   l.visibility, l.requires_approval, l.is_listed, l.primary_color, l.secondary_color, l.logo_url, l.created_at, l.updated_at,
                    (SELECT cm.display_name FROM internal.league_slot cm
                      WHERE cm.league_id = l.league_id AND cm.user_id = l.commissioner_user_id ORDER BY cm.joined_at LIMIT 1) AS commissioner_name,
                    (SELECT jr.status FROM internal.league_join_request jr
@@ -14696,8 +14708,9 @@ class PostgresDB:
 
     def update_league(self, league_id: str, name: str | None = None,
                       status: str | None = None, visibility: str | None = None, requires_approval: bool | None = None,
-                      primary_color: str | None = None, secondary_color: str | None = None, uses_club_looks: bool | None = None) -> None:
-        """Update a league's name, status, colors, whether teams show as their MLB clubs, and/or who can join. Its rules go through `set_league_rules`
+                      primary_color: str | None = None, secondary_color: str | None = None, uses_club_looks: bool | None = None,
+                      is_listed: bool | None = None) -> None:
+        """Update a league's name, status, colors, whether teams show as their MLB clubs, who can join and/or whether it's in Public Leagues. Its rules go through `set_league_rules`
         and its logo through `set_league_logo`."""
         if not self.connection:
             return
@@ -14712,10 +14725,11 @@ class PostgresDB:
                        primary_color   = COALESCE(%s, primary_color),
                        secondary_color = COALESCE(%s, secondary_color),
                        uses_club_looks = COALESCE(%s, uses_club_looks),
+                       is_listed = COALESCE(%s, is_listed),
                        updated_at = NOW()
                  WHERE league_id = %s::uuid
                 """,
-                (name, status, visibility, requires_approval, primary_color, secondary_color, uses_club_looks, league_id),
+                (name, status, visibility, requires_approval, primary_color, secondary_color, uses_club_looks, is_listed, league_id),
             )
 
     def set_league_logo(self, league_id: str, logo_url: str | None) -> None:

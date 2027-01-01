@@ -10,6 +10,7 @@ import { StatTile } from '../../shared/StatTile';
 import { TeamChip } from '../../shared/TeamChip';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
+import { ReplayStart } from '../../team_builder/sim/ReplayStart';
 import { SimDiceRoll } from '../../team_builder/sim/SimDiceRoll';
 import { SimWinPctChart } from '../../team_builder/sim/SimWinPctChart';
 import { roundLabel } from '../../team_builder/sim/roundLabel';
@@ -36,10 +37,12 @@ type Props = {
     onClose: () => void;
 };
 
-/** What my teams did in the games just simmed, played back game by game. Several teams play one after another. */
+/** What my teams did in the games just simmed, played back game by game once the viewer presses Play. Several
+ *  teams play one after another. */
 export function LeagueRecapModal({ recaps, isJustSimmed = false, summary, onFinished, onClose }: Props) {
     const [index, setIndex] = useState(0);
     const [isSkipped, setIsSkipped] = useState(false);
+    const [isStarted, setIsStarted] = useState(false);
     const prefersReduced = usePrefersReducedMotion();
     const recap = recaps[Math.min(index, recaps.length - 1)];
     const isLastTeam = index >= recaps.length - 1;
@@ -53,14 +56,14 @@ export function LeagueRecapModal({ recaps, isJustSimmed = false, summary, onFini
     const isDone = shown >= fresh.length;
 
     useEffect(() => {
-        if (isDone) return;
+        if (isDone || !isStarted) return;
         const regularCount = fresh.filter(game => game.round === 'REG').length;
         const delay = fresh[shown].round === 'REG'
             ? Math.min(MAX_GAME_MS, Math.max(MIN_GAME_MS, REGULAR_REPLAY_MS / regularCount))
             : POSTSEASON_GAME_MS;
         const timer = window.setTimeout(() => setPlayed(shown + 1), delay);
         return () => window.clearTimeout(timer);
-    }, [fresh, shown, isDone]);
+    }, [fresh, shown, isDone, isStarted]);
 
     useEffect(() => {
         if (isDone && isLastTeam) onFinished();
@@ -69,6 +72,7 @@ export function LeagueRecapModal({ recaps, isJustSimmed = false, summary, onFini
 
     const nextTeam = () => {
         setIndex(index + 1);
+        setIsStarted(true); // Even if the last team was skipped before it played
         setPlayed(0);
         setIsSkipped(false);
     };
@@ -122,7 +126,10 @@ export function LeagueRecapModal({ recaps, isJustSimmed = false, summary, onFini
                     </span>
                 </div>
 
-                {isDone ? <RecapSummary recap={recap} games={fresh} summary={summary} /> : (
+                {isDone ? <RecapSummary recap={recap} games={fresh} summary={summary} /> : !isStarted ? (
+                    // No game count, which would give away a postseason run
+                    <ReplayStart label="Your results are in" onPlay={() => setIsStarted(true)} />
+                ) : (
                     <div className="pt-8 pb-1"><SimDiceRoll /></div>
                 )}
 

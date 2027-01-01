@@ -101,7 +101,7 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
                 </div>
                 <div className="flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums text-(--text-tertiary)">
                     <span className="min-w-0 truncate">
-                        {isJoinable && league.commissioner_name && `Run by ${league.commissioner_name}`}
+                        {!myTeam && !myRole && league.commissioner_name && `Run by ${league.commissioner_name}`}
                         {myTeam && `${myTeam.name}${hasRecords ? ` · ${recordLabel(myTeam)} · ${ordinal(myRank)} of ${teams.length}` : ''}`}
                     </span>
                     <span className="shrink-0">

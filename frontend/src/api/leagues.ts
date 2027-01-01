@@ -1,6 +1,7 @@
 /**
  * @fileoverview Typed wrappers for the `/api/leagues` routes: leagues, their slots, the draft, and
- * season play. Every route needs a signed-in user, so every call takes the session token.
+ * season play. Every call takes the session token. Reading a league that's open to view also works signed out, with an
+ * empty token: account ids then come back as stand-ins, and there are no profile photos.
  */
 
 import type { RuleChoices } from './gameRules';
@@ -126,11 +127,12 @@ export type LeagueRulesSnapshot = {
 export type LeagueRuleUpdate = { changed_at: string; rules: LeagueRulesSnapshot };
 
 export type LeagueStatus = 'open' | 'active' | 'archived';
-/** Who can find a league: `invite` needs its code or link, `viewable` lets anyone signed in look but needs the code to
+/** Who can find a league: `invite` needs its code or link, `viewable` lets anyone look, signed in or not, but needs the code to
  *  join, and `public` is viewable too, and listed for anyone to join while it has seats. */
 export type LeagueVisibility = 'invite' | 'viewable' | 'public';
-/** Who can join, as the commissioner sets it. Approval holds every join, by code or not. */
-export type LeagueAccess = { visibility: LeagueVisibility; requires_approval: boolean };
+/** Who can find and join, as the commissioner sets it. Approval holds every join, by code or not. `is_listed` shows the
+ *  league in Public Leagues, and only counts while anyone can view it. */
+export type LeagueAccess = { visibility: LeagueVisibility; requires_approval: boolean; is_listed: boolean };
 /** A league's own logo and colors, apart from its teams'. Null until the commissioner sets them. */
 export type LeagueLook = { logo_url: string | null; primary_color: string | null; secondary_color: string | null };
 export type LeagueRequestStatus = 'pending' | 'declined';
@@ -372,7 +374,7 @@ export type LeagueState = {
 };
 
 /** What someone sees of a league before joining. */
-export type LeaguePreview = LeagueAccess & LeagueLook & {
+export type LeaguePreview = Omit<LeagueAccess, 'is_listed'> & LeagueLook & {
     league_id: string;
     name: string;
     status: LeagueStatus;
@@ -764,7 +766,7 @@ async function request<T>(path: string, token: string, init: { method?: string; 
     const res = await fetch(`${API_BASE}${path}`, {
         method: init.method ?? 'GET',
         headers: {
-            Authorization: `Bearer ${token}`,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             ...(init.body !== undefined && !form ? { 'Content-Type': 'application/json' } : {}),
         },
         body: form ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
@@ -796,6 +798,10 @@ export const fetchMyLeagues = (token: string) =>
 /** Public leagues with a seat left that you aren't in, closest to full first. */
 export const fetchOpenLeagues = (token: string) =>
     request<LeagueListItem[]>('/leagues/open', token);
+
+/** Leagues shown in Public Leagues for anyone to look through, latest changed first. Works signed out, with an empty token. */
+export const fetchPublicLeagues = (token: string) =>
+    request<LeagueListItem[]>('/leagues/public', token);
 
 /** `edition_ids` for a RELEASE card pool, `showdown_set` for a BOT or WOTC one. */
 export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string; primary_color?: string; secondary_color?: string } & LeagueAccess) =>
@@ -912,7 +918,7 @@ export const fetchTeamReport = (token: string, leagueId: string, seasonNumber: n
 export const fetchLeaguePlayer = (token: string, leagueId: string, cardId: string) =>
     request<LeaguePlayer>(`${leaguePath(leagueId)}/players/${encodeURIComponent(cardId)}`, token);
 
-/** The card's image, for one without an `image_path` yet. The first ask renders it (a few seconds). */
+/** The card's image, for one without an `image_path` yet. The first ask renders it (a few seconds), or fails signed out. */
 export const fetchLeagueCardImage = (token: string, leagueId: string, cardId: string) =>
     request<{ storage_path: string }>(`${leaguePath(leagueId)}/cards/${encodeURIComponent(cardId)}/image`, token);
 

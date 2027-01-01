@@ -28,14 +28,14 @@ import { PinstripeBackdrop } from '../shared/PinstripeBackdrop';
 import { buttonClass } from '../shared/buttonStyles';
 import { LeagueDetail, type LeagueTab } from './LeagueDetail';
 import { LeagueItem, LeagueItemSkeleton } from './LeagueItem';
-import { MY_TEAM } from './leagueUi';
+import { LEAGUE_GRID_CLASS, MY_TEAM } from './leagueUi';
 import { NewLeagueModal } from './NewLeagueModal';
 import { JoinLeaguePanel } from './JoinLeaguePanel';
+import { PublicLeagues } from './PublicLeagues';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
 const LEAGUE_TABS: LeagueTab[] = ['teams', 'rules', 'season', 'report', 'history', 'commissioner'];
 const px = 'px-4 sm:px-8';
-const GRID = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
 const TOUCH_TARGET = 'max-sm:min-h-11';
 
 type Route =
@@ -95,16 +95,9 @@ export default function Leagues() {
     const goBackOr = (path: string) => (location.key === 'default' ? navigate(path, { replace: true }) : navigate(-1));
 
     if (authLoading) return null;
-    if (!token) {
-        return (
-            <div className={`py-10 ${px}`}>
-                <SignInPrompt icon={<FaTrophy />} title="Start a league with friends." message="Draft teams from a shared card pool or bring your own, then play out seasons together." />
-            </div>
-        );
-    }
-
+    // These two work signed out, for a league that's open to view
     if (route.kind === 'board') {
-        return <DraftBigBoard leagueId={route.leagueId} token={token} onExit={() => navigate(`/leagues/${route.leagueId}/draft`)} />;
+        return <DraftBigBoard leagueId={route.leagueId} token={token ?? ''} onExit={() => navigate(`/leagues/${route.leagueId}/draft`)} />;
     }
 
     if (route.kind === 'league') {
@@ -114,14 +107,15 @@ export default function Leagues() {
         const under = fromRoute?.kind === 'league' ? fromRoute : route;
         return (
             <LeagueDetail
-                key={route.leagueId}
+                // Loads again when someone signs in or out, as what they can see and do changes
+                key={`${route.leagueId}:${userId ?? ''}`}
                 leagueId={route.leagueId}
                 tab={under.tab}
                 pastSeasonNumber={under.pastSeasonNumber}
                 cardId={route.cardId}
                 tabPath={under.tabPath}
                 isDraftOpen={route.isDraftOpen}
-                token={token}
+                token={token ?? ''}
                 userId={userId}
                 onNavigate={(path, replace) => navigate(path, { replace })}
                 onOpenPlayer={cardId => navigate(`/leagues/${route.leagueId}/players/${encodeURIComponent(cardId)}`, { state: { openedFrom: location.pathname } })}
@@ -129,6 +123,15 @@ export default function Leagues() {
                 onBack={() => navigate('/leagues')}
                 onBackOr={goBackOr}
             />
+        );
+    }
+
+    if (!token) {
+        return (
+            <div className={`flex flex-col gap-10 py-10 max-w-4xl lg:max-w-7xl mx-auto w-full ${px}`}>
+                <SignInPrompt icon={<FaTrophy />} title="Start a league with friends." message="Draft teams from a shared card pool or bring your own, then play out seasons together." />
+                {onList && isPageActive && <PublicLeagues token="" userId={undefined} onOpen={leagueId => navigate(`/leagues/${leagueId}`)} />}
+            </div>
         );
     }
 
@@ -158,7 +161,7 @@ export default function Leagues() {
                 <section className={px}>
                     <Heading level="section" as="h2" className="mb-3">My Leagues</Heading>
                     {!leagues ? (
-                        <div className={GRID}>
+                        <div className={LEAGUE_GRID_CLASS}>
                             {Array.from({ length: 3 }, (_, i) => <LeagueItemSkeleton key={i} />)}
                         </div>
                     ) : leagues.length === 0 ? (
@@ -174,7 +177,7 @@ export default function Leagues() {
                             Start one with friends or just CPU teams, join with a code, or take a seat in an open league below.
                         </EmptyState>
                     ) : (
-                        <div className={GRID}>
+                        <div className={LEAGUE_GRID_CLASS}>
                             {leagues.map(league => (
                                 <LeagueItem key={league.league_id} league={league} userId={userId} onClick={() => navigate(`/leagues/${league.league_id}`)} />
                             ))}
@@ -188,19 +191,25 @@ export default function Leagues() {
                     {openError ? (
                         <RetryableError onRetry={refreshOpen}>{openError}</RetryableError>
                     ) : !openLeagues ? (
-                        <div className={GRID}>
+                        <div className={LEAGUE_GRID_CLASS}>
                             {Array.from({ length: 3 }, (_, i) => <LeagueItemSkeleton key={i} />)}
                         </div>
                     ) : openLeagues.length === 0 ? (
                         <EmptyState size="inline">No open leagues right now. Start one and make it public to fill the seats.</EmptyState>
                     ) : (
-                        <div className={GRID}>
+                        <div className={LEAGUE_GRID_CLASS}>
                             {openLeagues.map(league => (
                                 <LeagueItem key={league.league_id} league={league} userId={userId} isJoinable onClick={() => setJoining({ leagueId: league.league_id })} />
                             ))}
                         </div>
                     )}
                 </section>
+
+                {isPageActive && (
+                    <div className={px}>
+                        <PublicLeagues token={token} userId={userId} hiddenIds={openLeagues?.map(league => league.league_id)} onOpen={leagueId => navigate(`/leagues/${leagueId}`)} />
+                    </div>
+                )}
             </div>
         </div>
 

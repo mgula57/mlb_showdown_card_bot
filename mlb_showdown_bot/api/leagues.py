@@ -3,9 +3,9 @@ cards), draft teams or bring them from the Team Builder, and play seasons of sim
 
 Thin routes over `core/league` (draft rules, bot picks, the season runner) and the league methods
 on `PostgresDB`.
-Every route needs a signed-in user. A league is made of slots, one per team; whoever
-manages one is a member. Members can read everything in their league; anyone can read a
-public one (`_LeagueContext.can_view`), but only members and the commissioners change anything.
+A league is made of slots, one per team; whoever manages one is a member. Members can read everything in
+their league, and anyone can read one that's open to view (`_LeagueContext.can_view`), signed in or not: those
+routes use `_visitors_allowed`. Every other route needs a signed-in user, and only members and the commissioners change anything.
 "The commissioner" below is any of them (`LeagueCommissioners`) unless it says the head one.
 """
 
@@ -38,6 +38,7 @@ from .user_settings import require_auth
 from .utils.join_code import JoinCode
 from .utils.logo_storage import LogoError, LogoStorage
 from .utils.profanity_filter import ProfanityFilter
+from .utils.signed_out_payload import SignedOutPayload
 
 leagues_bp = Blueprint('leagues', __name__)
 
@@ -46,9 +47,11 @@ _LEAGUE_NAME_MAX = 80
 _SEASON_NAME_MAX = 40
 _DISPLAY_NAME_MAX = 40
 _OPEN_LEAGUES_LIMIT = 24
+_PUBLIC_LEAGUES_LIMIT = 24
 _MAX_TEAMS_CHECKED = 100
 # WHAT THE COLOR PICKER SENDS: `rgb(r, g, b)` OR HEX
 _COLOR_PATTERN = re.compile(r'#(?:[0-9a-f]{3}|[0-9a-f]{6})|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)', re.IGNORECASE)
+_SIGN_IN_FOR_IMAGE = "Sign in to see this card's image"
 _PRIVATE_POOL_ERROR = "A league anyone can view can't use a private or unpublished release. Publish it, or keep the league invite only."
 
 
@@ -73,6 +76,21 @@ def _json_errors(route):
         except Exception as exc:
             traceback.print_exc()
             return jsonify({'error': str(exc)}), 500
+    return wrapped
+
+
+def _visitors_allowed(route):
+    """`require_auth` for read-only routes that signed-out visitors can use too, with `g.user_id` None and account ids
+    kept out of what they get. A session that's expired is still refused, so a member is never quietly shown a visitor's view."""
+    signed_in = require_auth(route)
+
+    @wraps(route)
+    def wrapped(**kwargs):
+        if request.headers.get('Authorization'):
+            return signed_in(**kwargs)
+        g.user_id, g.user_email, g.is_admin = None, None, False
+        response, status = route(**kwargs)
+        return jsonify(SignedOutPayload(kwargs.get('league_id', 'leagues')).clean(response.get_json())), status
     return wrapped
 
 
@@ -143,16 +161,17 @@ def _is_viewable(visibility: Optional[str]) -> bool:
 
 
 def _parse_access(payload: dict) -> dict:
-    """The `visibility` / `requires_approval` values given in a create or update payload."""
+    """The `visibility` / `requires_approval` / `is_listed` values given in a create or update payload."""
     access = {}
     if payload.get('visibility') is not None:
         if payload['visibility'] not in PostgresDB.LEAGUE_VISIBILITIES:
             raise _ApiError(f"visibility must be one of {', '.join(PostgresDB.LEAGUE_VISIBILITIES)}")
         access['visibility'] = payload['visibility']
-    if payload.get('requires_approval') is not None:
-        if not isinstance(payload['requires_approval'], bool):
-            raise _ApiError('requires_approval must be true or false')
-        access['requires_approval'] = payload['requires_approval']
+    for key in ('requires_approval', 'is_listed'):
+        if payload.get(key) is not None:
+            if not isinstance(payload[key], bool):
+                raise _ApiError(f'{key} must be true or false')
+            access[key] = payload[key]
     return access
 
 
@@ -167,7 +186,7 @@ def _parse_colors(payload: dict) -> dict:
 
 @dataclass
 class _LeagueContext:
-    """One league as the signed-in caller sees it."""
+    """One league as the caller sees it. A signed-out one (`g.user_id` None) is never a member."""
 
     league: dict
     slots: list[dict]
@@ -187,7 +206,9 @@ class _LeagueContext:
     def is_member(self) -> bool:
         return bool(self.my_slots)
 
-    def managed_by(self, user_id: str) -> list[dict]:
+    def managed_by(self, user_id: Optional[str]) -> list[dict]:
+        if user_id is None:  # A SIGNED-OUT VISITOR, WHO ISN'T THE MANAGER OF EVERY CPU TEAM
+            return []
         return [slot for slot in self.slots if slot.get('user_id') == user_id]
 
     def slot(self, slot_id: str) -> dict:
@@ -236,7 +257,7 @@ class _LeagueContext:
 
     @property
     def is_open_to_view(self) -> bool:
-        """Viewable by anyone. A card pool that has since gone private hides the league too."""
+        """Viewable by anyone, signed in or not. A card pool that has since gone private hides the league too."""
         return _is_viewable(self.league['visibility']) and self.league['is_pool_shared']
 
     @property
@@ -315,9 +336,11 @@ class _LeagueContext:
 
     @classmethod
     def load_for_viewer(cls, db: PostgresDB, league_id: str) -> '_LeagueContext':
-        """For read-only routes: members, and anyone at all when the league is public."""
+        """For read-only routes: members, and anyone at all when the league is open to view."""
         context = cls.load(db, league_id, require_member=False)
         if not context.can_view:
+            if g.user_id is None:
+                raise _ApiError('Sign in to see this league', 401)
             raise _ApiError('You are not a member of this league', 403)
         return context
 
@@ -713,6 +736,15 @@ def list_open_leagues():
         return jsonify(_jsonable([LeagueListItem(row).payload() for row in db.list_open_leagues(g.user_id, limit=_OPEN_LEAGUES_LIMIT)])), 200
 
 
+@leagues_bp.route('/leagues/public', methods=['GET'])
+@_visitors_allowed
+@_json_errors
+def list_public_leagues():
+    """Leagues whose commissioners show them in the Leagues page's Public Leagues, for anyone to look through."""
+    with PostgresDB() as db:
+        return jsonify(_jsonable([LeagueListItem(row).payload() for row in db.list_public_leagues(g.user_id, limit=_PUBLIC_LEAGUES_LIMIT)])), 200
+
+
 @leagues_bp.route('/leagues/code/<code>', methods=['GET'])
 @require_auth
 @_json_errors
@@ -785,7 +817,7 @@ def answer_join_request(league_id: str, user_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_league(league_id: str):
     """League, slots, latest season and its teams. Polled by the league page."""
@@ -794,7 +826,7 @@ def get_league(league_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/teams/<team_id>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_league_team(league_id: str, team_id: str):
     """One team's full roster, lineups and rotation, read-only. League teams are private everywhere else."""
@@ -810,7 +842,7 @@ def get_league_team(league_id: str, team_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/team_previews', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def list_team_previews(league_id: str):
     """Each team's points and best cards, for the Teams tab. Apart from the league payload, which is polled."""
@@ -823,11 +855,11 @@ def list_team_previews(league_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/teams/<team_id>/cards/<card_id>/thumbnail', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_team_card_thumbnail(league_id: str, team_id: str, card_id: str):
     """`{thumbnail_path}` of one of a full team's top cards. Rendered with its manager's image libraries the first time
-    (a few seconds), then kept for everyone."""
+    (a few seconds), then kept for everyone. Signed-out visitors only get ones already made."""
     with PostgresDB() as db:
         context = _LeagueContext.load_for_viewer(db, league_id)
         previews, teams = context.team_previews(db, shows_entered=context.is_member)
@@ -836,6 +868,8 @@ def league_team_card_thumbnail(league_id: str, team_id: str, card_id: str):
             raise _ApiError('Card not found', 404)
         if top_card['thumbnail_path']:
             return jsonify({'thumbnail_path': top_card['thumbnail_path']}), 200
+        if g.user_id is None:
+            raise _ApiError(_SIGN_IN_FOR_IMAGE, 401)
         card = context.full_cards(db, team_id, [card_id]).get(card_id)
     if card is None:
         raise _ApiError('Card not found', 404)
@@ -850,7 +884,7 @@ def league_team_card_thumbnail(league_id: str, team_id: str, card_id: str):
 @require_auth
 @_json_errors
 def update_league(league_id: str):
-    """Rename the league, change its colors, whether teams show as their MLB clubs (`uses_club_looks`) or who can find and join it anytime. Its rules (`settings`, and `showdown_set` or
+    """Rename the league, change its colors, whether teams show as their MLB clubs (`uses_club_looks`), who can find and join it or whether it's in Public Leagues (`is_listed`) anytime. Its rules (`settings`, and `showdown_set` or
     `edition_ids` for the card pool) can change until the first season starts, and between seasons. Its simulation
     settings alone (`{"settings": {"game_rules"}}`) can change until a season's first game is played."""
     payload = request.get_json(silent=True) or {}
@@ -1197,7 +1231,7 @@ def start_draft(league_id: str, season_number: int):
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/draft', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_draft(league_id: str, season_number: int):
     """The draft board - refetched by the draft room and the Big Board on each Realtime ping (and a slow poll)."""
@@ -1462,7 +1496,7 @@ class _LeagueSimJob:
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_season(league_id: str, season_number: int):
     """A season's status, config, sim progress, and summary (standings, leaders, postseason,
@@ -1634,7 +1668,7 @@ def mark_season_recaps_seen(league_id: str, season_number: int):
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/games', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def list_season_games(league_id: str, season_number: int):
     """The schedule and results, optionally for one `day` or one `team` (schedule key)."""
@@ -1647,7 +1681,7 @@ def list_season_games(league_id: str, season_number: int):
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/games/<int:game_index>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_season_game(league_id: str, season_number: int, game_index: int):
     """One game with its linescore and box scores."""
@@ -1684,7 +1718,7 @@ def run_it_back(league_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/history', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_history(league_id: str):
     """Every season, newest first: champion, awards, status."""
@@ -1707,7 +1741,7 @@ def _awards_by_season(db: PostgresDB, league_id: str, history: LeagueHistory, pl
 
 
 @leagues_bp.route('/leagues/<league_id>/history/standings', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_history_standings(league_id: str):
     """The all-time standings alone, without the player work behind the rest of `league_history_totals`."""
@@ -1718,7 +1752,7 @@ def league_history_standings(league_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/history/totals', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_history_totals(league_id: str):
     """Every season but the test ones added up: all-time standings, career, single-season and award leaders, and the record book."""
@@ -1736,7 +1770,7 @@ def league_history_totals(league_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/players/<card_id>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_player(league_id: str, card_id: str):
     """One card's seasons and awards in this league. `image_path` is null until it has a rendered image (see `league_card_image`)."""
@@ -1756,21 +1790,29 @@ def league_player(league_id: str, card_id: str):
 
 
 @leagues_bp.route('/leagues/<league_id>/cards/<card_id>/image', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def league_card_image(league_id: str, card_id: str):
-    """`{storage_path}` of a league card's image. Rendered with the viewer's image libraries the first time (a few seconds), then stored."""
+    """`{storage_path}` of a league card's image. Rendered with the viewer's image libraries the first time (a few seconds), then stored.
+    Signed-out visitors only get one already made, with the bot's image library or the head commissioner's."""
     with PostgresDB() as db:
-        _LeagueContext.load_for_viewer(db, league_id)
+        league = _LeagueContext.load_for_viewer(db, league_id).league
         card = db.get_league_card(league_id, card_id)
     if card is None:
         raise _ApiError('Card not found', 404)
+    card = ShowdownPlayerCard(**card)
+    if g.user_id is None:
+        for owner_id in (None, league['commissioner_user_id']):
+            storage_path = LiveCardImages(UserImageLibraries.for_card_build(owner_id)).stored_path(card)
+            if storage_path:
+                return jsonify({'storage_path': storage_path}), 200
+        raise _ApiError(_SIGN_IN_FOR_IMAGE, 401)
     images = LiveCardImages(UserImageLibraries.for_card_build(g.user_id))
-    return jsonify({'storage_path': images.image_json(ShowdownPlayerCard(**card))['storage_path']}), 200
+    return jsonify({'storage_path': images.image_json(card)['storage_path']}), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/player_games', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def list_player_games(league_id: str, season_number: int):
     """`card_id`'s line in each of `slot_id`'s games that season."""
@@ -1787,7 +1829,7 @@ def list_player_games(league_id: str, season_number: int):
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/reports/<slot_id>', methods=['GET'])
-@require_auth
+@_visitors_allowed
 @_json_errors
 def get_team_report(league_id: str, season_number: int, slot_id: str):
     """How one team's season went and why. `ideas` for the next one are only for whoever manages the team, and null for everyone else."""

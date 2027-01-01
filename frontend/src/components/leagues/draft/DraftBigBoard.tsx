@@ -42,7 +42,9 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     useBodyScrollLock(true);
 
     useEffect(() => {
-        fetchLeague(token, leagueId).then(setLeague).catch(() => {});
+        // Signed out of a members-only league: its own page asks them to sign in
+        fetchLeague(token, leagueId).then(setLeague).catch(() => { if (!token) onExit(); });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leagueId, token]);
 
     // THE BOARD SHOWS THE LEAGUE'S CURRENT SEASON'S DRAFT

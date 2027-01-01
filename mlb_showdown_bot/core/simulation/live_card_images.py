@@ -94,6 +94,11 @@ class LiveCardImages:
                     self._render(spec, with_thumbnail=True)
         return spec.thumbnail_path
 
+    def stored_path(self, card: ShowdownPlayerCard) -> str | None:
+        """Storage path of the card's image if it's already made, without making it."""
+        path = self._spec(card).storage_path
+        return path if self._is_stored(path) else None
+
     def expected_thumbnail_path(self, card: ShowdownPlayerCard) -> str:
         """Where `thumbnail_path` keeps the card's thumbnail, whether or not it's made yet."""
         return self._spec(card).thumbnail_path

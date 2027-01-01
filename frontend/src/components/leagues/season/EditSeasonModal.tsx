@@ -13,15 +13,16 @@ import { errorMessage } from '../leagueUi';
 const NAME_MAX = 40;
 
 type Props = {
-    season: LeagueSeason;
+    leagueId: string;
+    season: Pick<LeagueSeason, 'season_number' | 'name' | 'is_test' | 'status'>;
     token: string;
-    /** Refetches the season. */
+    /** Refetches whatever shows the season. */
     onChange: () => Promise<void> | void;
     onClose: () => void;
 };
 
 /** The commissioner names a season, or marks it as a test. Works on any season, at any time. */
-export function EditSeasonModal({ season, token, onChange, onClose }: Props) {
+export function EditSeasonModal({ leagueId, season, token, onChange, onClose }: Props) {
     const [name, setName] = useState(season.name ?? '');
     const [isTest, setIsTest] = useState(season.is_test);
     const [isSaving, setIsSaving] = useState(false);
@@ -31,7 +32,7 @@ export function EditSeasonModal({ season, token, onChange, onClose }: Props) {
         setIsSaving(true);
         setError(null);
         try {
-            await updateSeason(token, season.league_id, season.season_number, { name: name.trim() || null, is_test: isTest });
+            await updateSeason(token, leagueId, season.season_number, { name: name.trim() || null, is_test: isTest });
             await onChange();
             onClose();
         } catch (err) {

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaChartSimple, FaClockRotateLeft, FaGear, FaScroll, FaUsers, FaCalendarDays } from 'react-icons/fa6';
+import { FaChartSimple, FaClockRotateLeft, FaGear, FaScroll, FaTrophy, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
+import { SignInPrompt } from '../shared/SignInPrompt';
 import { Tabs, type TabItem } from '../shared/Tabs';
-import { fetchLeague, type LeagueEntry, type LeagueSeason, type LeagueState, type LeagueTeam } from '../../api/leagues';
+import { LoginModal } from '../auth/LoginModal';
+import { fetchLeague, LeagueRequestError, type LeagueEntry, type LeagueSeason, type LeagueState, type LeagueTeam } from '../../api/leagues';
 import { useLeagueAccolades } from '../../hooks/useLeagueAccolades';
 import { useLeagueRecaps } from '../../hooks/useLeagueRecaps';
 import { usePostseasonReplay } from '../../hooks/usePostseasonReplay';
@@ -46,6 +48,7 @@ type Props = {
     tabPath: string[];
     /** The full-screen draft room is open (`/leagues/:id/draft`). */
     isDraftOpen: boolean;
+    /** Empty for a signed-out visitor, who can read a league that's open to view. */
     token: string;
     userId?: string;
     onNavigate: (path: string, replace?: boolean) => void;
@@ -63,10 +66,16 @@ function findTeam({ teams, entries }: LeagueState, key: string | undefined): Lea
 
 /** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Team report /
  *  History / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
- *  public league sees the same page read-only, with a Join button while it has seats and doesn't need an invite. */
+ *  league that's open to view sees the same page read-only, signed in or not, with a Join button while it has seats and
+ *  doesn't need an invite. */
 export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack, onBackOr }: Props) {
     const [isRunning, setIsRunning] = useState(false);
-    const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
+    // Signed out, and the league is for its members
+    const [needsSignIn, setNeedsSignIn] = useState(false);
+    const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId).catch(err => {
+        setNeedsSignIn(!token && err instanceof LeagueRequestError && err.status === 401);
+        throw err;
+    }), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
     const running = loaded?.season?.job_status === 'running';
     if (running !== isRunning) setIsRunning(running);
     // Which of my teams I'm looking at, when I have several. Opening one in Teams picks it too
@@ -102,7 +111,9 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 {error ? (
                     <>
                         <BackButton onBack={onBack} label="Leagues" className="self-start" />
-                        <InlineError size="md">{error}</InlineError>
+                        {needsSignIn
+                            ? <SignInPrompt icon={<FaTrophy />} title="Sign in to see this league." message="Its commissioner has it set to members only." className="py-10" />
+                            : <InlineError size="md">{error}</InlineError>}
                     </>
                 ) : <LeagueDetailSkeleton onBack={onBack} />}
             </div>
@@ -194,7 +205,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
             {pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
                 <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} onBack={() => onNavigate(`${base}/history`)} />
             ) : pastSeasonNumber !== null ? (
-                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} isCommissioner={isCommissioner} onChange={refresh} onBack={() => onNavigate(`${base}/history`)} />
+                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
             ) : (
                 <>
                     {activeTab === 'teams' && (openedTeamId ? (
@@ -241,6 +252,8 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                         <LeagueHistoryTab
                             leagueId={leagueId}
                             token={token}
+                            canEdit={isCommissioner}
+                            onChange={refresh}
                             view={tabPath[0]}
                             onViewChange={view => onNavigate(`${base}/history/${view}`, true)}
                             onOpenSeason={n => onNavigate(`${base}/seasons/${n}`)}
@@ -271,6 +284,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 key={replay.fromGame}
                 summary={replay.summary}
                 fromGame={replay.fromGame}
+                waitsForPlay
                 highlightKeys={state.teams.filter(team => mySlotIds.includes(team.slot_id)).map(team => team.abbreviation)}
                 onClose={() => { closeReplay(); setSimSeasonId(null); }}
             />
@@ -286,7 +300,9 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 onClose={() => setSimSeasonId(null)}
             />
         )}
-        {isVisitor && (
+        {/* Joining needs an account. The page loads again once they're signed in, still on this league */}
+        {!token && isJoinOpen && <LoginModal onClose={() => setIsJoinOpen(false)} />}
+        {isVisitor && token && (
             <JoinLeaguePanel
                 isOpen={isJoinOpen}
                 token={token}

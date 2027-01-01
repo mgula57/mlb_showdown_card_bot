@@ -11,7 +11,7 @@ const thumbnailKey = (teamId: string, cardId: string) => `${teamId}:${cardId}`;
 /**
  * Previews of a league's teams by team id, null while they load. `version` changes whenever the teams may have.
  * Call `loadImages` with a preview once its tile is on screen: cards without an image yet are rendered a couple at a
- * time and fill in as they finish. One that fails stays blank.
+ * time and fill in as they finish. One that fails stays blank, as do all of them signed out.
  */
 export function useLeagueTeamPreviews(token: string, leagueId: string, version: string) {
     const { data, refresh } = usePolling<LeagueTeamPreview[]>(() => fetchLeagueTeamPreviews(token, leagueId), null, [leagueId]);
@@ -38,6 +38,7 @@ export function useLeagueTeamPreviews(token: string, leagueId: string, version: 
     }, [leagueId]);
 
     const loadImages = useCallback((preview: LeagueTeamPreview) => {
+        if (!tokenRef.current) return;
         const runNext = () => {
             const next = running.current < MAX_CONCURRENT ? queue.current.shift() : undefined;
             if (!next) return;

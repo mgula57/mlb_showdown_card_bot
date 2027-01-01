@@ -5,13 +5,13 @@ import { ChoiceCards, type ChoiceCardOption } from '../shared/ChoiceCards';
 
 const JOIN_OPTIONS: ChoiceCardOption<LeagueVisibility>[] = [
     { value: 'invite', label: VISIBILITY_LABEL.invite, detail: 'Your code or link to join, and only members can view it' },
-    { value: 'viewable', label: VISIBILITY_LABEL.viewable, detail: 'Your code or link to join, but anyone can view it' },
+    { value: 'viewable', label: VISIBILITY_LABEL.viewable, detail: 'Your code or link to join, but anyone with the link can view it' },
     { value: 'public', label: VISIBILITY_LABEL.public, detail: 'Listed in Open Leagues for anyone to join or view' },
 ];
 /** Once the seats are set, the two anyone can view come to the same thing. */
 const VIEW_OPTIONS: ChoiceCardOption<LeagueVisibility>[] = [
     { value: 'invite', label: 'Members only', detail: 'Nobody else can open it' },
-    { value: 'viewable', label: 'Anyone', detail: 'Anyone signed in can look, but not join' },
+    { value: 'viewable', label: 'Anyone', detail: 'Anyone with the link can look, but not join' },
 ];
 
 type LeagueAccessFieldsProps = {
@@ -23,7 +23,7 @@ type LeagueAccessFieldsProps = {
     showApproval?: boolean;
 };
 
-/** Who can find and join a league, for the New league form and the Commissioner tab. */
+/** Who can find and join a league, and whether it's in Public Leagues, for the New league form and the Commissioner tab. */
 export function LeagueAccessFields({ access, onChange, saving = null, showApproval = true }: LeagueAccessFieldsProps) {
     const shown = (visibility: LeagueVisibility) => (!showApproval && visibility === 'public' ? 'viewable' : visibility);
     return (
@@ -36,6 +36,15 @@ export function LeagueAccessFields({ access, onChange, saving = null, showApprov
                 savingValue={saving?.visibility}
                 disabled={saving !== null}
             />
+            {access.visibility !== 'invite' && (
+                <FormEnabler
+                    label="Show in Public Leagues"
+                    description="Puts it on the Leagues page, where anyone can follow along."
+                    isEnabled={access.is_listed}
+                    onChange={enabled => onChange({ is_listed: !enabled })}
+                    isDisabled={saving !== null}
+                />
+            )}
             {showApproval && (
                 <FormEnabler
                     label="Approve managers first"

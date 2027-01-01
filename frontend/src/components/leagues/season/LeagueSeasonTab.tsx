@@ -13,7 +13,6 @@ import { buttonClass } from '../../shared/buttonStyles';
 import { LeagueRules } from '../LeagueRules';
 import { LeagueTeamLink, ViewTeamButton } from '../LeagueTeamLink';
 import { currentRound } from '../../team_builder/sim/postseasonProgress';
-import { EditSeasonModal } from './EditSeasonModal';
 import { SeasonChampion } from './SeasonChampion';
 import { SeasonConfigForm } from './SeasonConfigForm';
 import { SeasonResultsSkeleton } from './SeasonResultsSkeleton';
@@ -30,12 +29,11 @@ type Props = {
     token: string;
     /** The teams I manage, the one I'm looking at first. Empty when looking in on a public league. */
     mySlotIds: string[];
-    /** The commissioner. */
+    /** The commissioner, in the current season. */
     canManage: boolean;
     /** True for a past season opened from History. */
     isPast?: boolean;
-    /** Refetches the season. */
-    onChange?: () => Promise<void> | void;
+    onChange?: () => void;
     /** Back to History, on a season opened from there. */
     onBack?: () => void;
 };
@@ -44,7 +42,6 @@ type Props = {
  *  are in the league's header (`LeagueActions`). */
 export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, token, mySlotIds, canManage, isPast = false, onChange = () => {}, onBack }: Props) {
     const navigate = useNavigate();
-    const [isEditing, setIsEditing] = useState(false);
     // Results open on my team. Without one in this season, on whichever team gets picked.
     const [visitorFocus, setVisitorFocus] = useState<string>();
     const myAbbr = teams.find(team => team.slot_id === mySlotIds[0])?.abbreviation;
@@ -65,16 +62,11 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
 
     return (
         <div className="flex flex-col gap-5">
-            {(onBack || champion || canManage) && (
+            {(onBack || champion) && (
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {onBack && <BackButton onBack={onBack} label="History" className="shrink-0 border border-(--divider) px-3! py-1.5!" />}
                     {/* The latest season's champion is in the league's header */}
                     {champion && <div className={`flex-1 min-w-0 sm:max-w-104 px-4 py-3 ${CHAMPION_PANEL_CLASS}`}><SeasonChampion season={season} champion={champion} /></div>}
-                    {canManage && (
-                        <button type="button" onClick={() => setIsEditing(true)} className={buttonClass('secondary', 'sm', 'ml-auto')}>
-                            <FaPenToSquare /> Edit season
-                        </button>
-                    )}
                 </div>
             )}
 
@@ -160,7 +152,6 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                     <LeagueRules rules={season.rules} className="grid-cols-2 sm:grid-cols-4 lg:grid-cols-5" />
                 </section>
             )}
-            {isEditing && <EditSeasonModal season={season} token={token} onChange={onChange} onClose={() => setIsEditing(false)} />}
         </div>
     );
 }

@@ -11,7 +11,8 @@ import { playerCardName } from './reportLabels';
 
 type Props = { card: LeaguePlayer; leagueId: string; token: string };
 
-/** A league card's rendered image, rendering it first if nobody has yet. Opens the card in full. */
+/** A league card's rendered image, rendering it first if nobody has yet (signed-out visitors are asked to sign in
+ *  for that). Opens the card in full. */
 export function LeagueCardImage({ card, leagueId, token }: Props) {
     const { card_id: cardId, image_path: imagePath } = card;
     const { data: storagePath, error } = usePolling<string>(
@@ -40,7 +41,7 @@ export function LeagueCardImage({ card, leagueId, token }: Props) {
                 className={`relative block aspect-5/7 w-full overflow-hidden rounded-trading-card border border-(--divider) bg-(--background-tertiary) transition-colors ${record ? 'cursor-pointer hover:border-(--rule-strong)' : ''} ${record && isFetching(record.card_id) ? 'opacity-60' : ''}`}
             >
                 {!isLoaded && !hasFailed && <span aria-hidden className="absolute inset-0 animate-pulse bg-(--background-secondary)" />}
-                {hasFailed && <span className="absolute inset-0 flex items-center justify-center p-4 text-[12px] text-(--text-tertiary)">Couldn't load the card's image.</span>}
+                {hasFailed && <span className="absolute inset-0 flex items-center justify-center p-4 text-[12px] text-(--text-tertiary)">{error && !token ? "Sign in to see this card's image." : "Couldn't load the card's image."}</span>}
                 {storagePath && !hasFailed && (
                     <BorderCroppedImage
                         src={cardImagePublicUrl(storagePath)} alt={name} onLoad={() => setIsLoaded(true)} onError={() => setIsBroken(true)}

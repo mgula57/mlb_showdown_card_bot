@@ -12,6 +12,7 @@ import { TeamChip } from '../../shared/TeamChip';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 import { PostseasonOutPlate } from './PostseasonOutPlate';
+import { ReplayStart } from './ReplayStart';
 import { buildReplayRounds, buildReplaySteps, seriesAfter, seriesLength, teamAtStep, type ReplayStep } from './postseasonReplay';
 import { roundLabel } from './roundLabel';
 
@@ -29,16 +30,19 @@ type Props = {
     fromGame?: number;
     /** Schedule keys of the teams to pick out: the viewer's own. */
     highlightKeys?: string[];
+    /** Wait for a press of Play, for a replay the viewer didn't open themselves. */
+    waitsForPlay?: boolean;
     onClose: () => void;
 };
 
 /** The postseason played back a round at a time: the matchups come in, the wins add up game by game, and the
  *  losers drop out, down to the champion. Give it a new `key` to start over. */
-export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [], onClose }: Props) {
+export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [], waitsForPlay = false, onClose }: Props) {
     const prefersReduced = usePrefersReducedMotion();
     const rounds = useMemo(() => buildReplayRounds(summary, fromGame), [summary, fromGame]);
     const steps = useMemo(() => buildReplaySteps(rounds), [rounds]);
     const [position, setPosition] = useState(0);
+    const [isStarted, setIsStarted] = useState(!waitsForPlay);
 
     const resultOf = (roundIndex: number) => steps.findIndex(step => step.roundIndex === roundIndex && step.kind === 'result');
     const current: ReplayStep | undefined = steps[Math.min(position, steps.length - 1)];
@@ -48,14 +52,16 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
     const isLastRound = !!step && step.roundIndex === rounds.length - 1;
     const isDone = !step || (isLastRound && step.kind === 'result');
     const isFeature = round?.series.length === 1;
+    // Skipping to the end starts it too, and reduced motion has nothing to miss
+    const isWaiting = !isStarted && position === 0 && !prefersReduced;
 
     useEffect(() => {
-        if (!step || isDone || prefersReduced) return;
+        if (!step || isDone || isWaiting || prefersReduced) return;
         const delay = step.kind === 'intro' ? INTRO_MS : step.kind === 'result' ? RESULT_MS : isFeature ? FEATURE_GAME_MS : GAME_MS;
         const isElimination = step.kind === 'game' && !!round?.series.some(line => line.winner && line.games?.length === step.game);
         const timer = window.setTimeout(() => setPosition(position + 1), delay + (isElimination ? ELIMINATION_MS : 0));
         return () => window.clearTimeout(timer);
-    }, [step, round, isDone, isFeature, position, prefersReduced]);
+    }, [step, round, isDone, isWaiting, isFeature, position, prefersReduced]);
 
     if (!step || !round) return null;
 
@@ -80,7 +86,7 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
                     <button type="button" onClick={() => setPosition(steps.length - 1)} className={buttonClass('secondary', 'sm')}>
                         <FaForwardFast className="text-[11px]" /> Skip to the end
                     </button>
-                    {!isLastRound && (
+                    {!isLastRound && !isWaiting && (
                         <button type="button" onClick={() => setPosition(resultOf(step.roundIndex) + 1)} className={buttonClass('primary', 'sm')}>
                             <FaForward className="text-[11px]" /> Next round
                         </button>
@@ -114,7 +120,9 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
                     )}
                 </div>
 
-                {isFeature ? (
+                {isWaiting ? (
+                    <ReplayStart label="The postseason results are in" onPlay={() => setIsStarted(true)} />
+                ) : isFeature ? (
                     <FeatureSeries series={round.series[0]} step={step} teamFor={teamFor} mvp={round.round === 'WS' ? undefined : mvpOf(round.series[0])} />
                 ) : (
                     <div className="grid sm:grid-cols-2 gap-3">
