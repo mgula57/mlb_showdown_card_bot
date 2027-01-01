@@ -8,7 +8,7 @@ import { UserAvatar } from '../shared/UserAvatar';
 type Sentence = { actor: boolean; lead: string; tail?: string };
 
 const SUBJECT_NOUN: Record<NotificationSubjectType, string> = {
-    release: 'release', team: 'team', league: 'league', live_game: 'game', sim_lobby: 'sim lobby',
+    release: 'release', team: 'team', league: 'league', live_game: 'game', sim_lobby: 'sim lobby', league_invite: 'league',
 };
 
 function sentence(kind: NotificationKind, subjectType: NotificationSubjectType): Sentence {
@@ -29,6 +29,7 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'league_on_the_clock': return { actor: false, lead: "You're on the clock in" };
         case 'league_removed': return { actor: true, lead: 'removed you from' };
         case 'league_team_assigned': return { actor: true, lead: 'gave you a team to manage in' };
+        case 'league_invite': return { actor: true, lead: 'invited you to take over a team in' };
         case 'league_co_commissioner': return { actor: true, lead: 'made you a co-commissioner of' };
         case 'league_head_commissioner': return { actor: true, lead: 'made you head commissioner of' };
         case 'league_cpu_takeover': return { actor: true, lead: 'had the CPU take over your drafting in' };

@@ -29,7 +29,7 @@ from ..core.league import (
     DraftConflict, DraftError, LeagueAlignment, LeagueCardPool, LeagueClubLooks, LeagueCommissioners, LeagueDraft, LeagueListItem, LeagueHistory, LeagueRecap, LeagueRosterMove, LeagueRules, LeagueSeasonAwards, LeagueSeasonCards, LeagueSeasonError, LeagueSeasonRunner, LeagueSettings,
     LeagueTeamEntries, LeagueTeamPreviews, LeagueTeamReport, SeasonConfig, SimTarget,
 )
-from ..core.notifications import Notifier
+from ..core.notifications import NotificationKind, Notifier
 from ..core.simulation.live_card_images import LiveCardImages
 from ..core.supabase.realtime_broadcast import RealtimeBroadcaster
 from .image_libraries import UserImageLibraries
@@ -417,6 +417,25 @@ class _LeagueContext:
         _recheck_entries(db, after, {slot_id})
         _seat_changed_mid_draft(db, after)
         return after
+
+    def slot_invite_code(self, db: PostgresDB, slot_id: str) -> str:
+        """The code that hands a team over, made if it has none."""
+        user_id = self.slot(slot_id).get('user_id')
+        self.takes_out_of_league(user_id)  # RAISES IF THE CALLER COULDN'T HAND IT OVER THEMSELVES
+        code = JoinCode.generate(db.is_league_join_code_taken)
+        if code is None:
+            raise _ApiError("Couldn't make an invite. Try again.", 503)
+        return db.create_league_slot_invite(slot_id, user_id, code, g.user_id)
+
+    def invite_problem(self, db: PostgresDB, slot_id: str, user: dict) -> Optional[str]:
+        """Why a team's invite can't be sent to `user`, if it can't."""
+        if user['user_id'] == self.slot(slot_id).get('user_id'):
+            return 'Already runs this team'
+        if user['user_id'] == g.user_id:
+            return "That's you. Use Change manager to take a team yourself."
+        if not Notifier(db).can_reach(user['user_id'], NotificationKind.LEAGUE_INVITE):
+            return 'Has league notifications turned off. Send them the link instead.'
+        return None
 
     def accept_invite(self, db: PostgresDB, requested_name) -> dict:
         """Take over the team the caller's invite is for, whether or not they're already in the league."""
@@ -925,12 +944,42 @@ def create_slot_invite(league_id: str, slot_id: str):
     same one comes back until it's used, turned off, or the team changes hands."""
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
-        user_id = context.slot(slot_id).get('user_id')
-        context.takes_out_of_league(user_id)  # RAISES IF THE CALLER COULDN'T HAND IT OVER THEMSELVES
-        code = JoinCode.generate(db.is_league_join_code_taken)
-        if code is None:
-            raise _ApiError("Couldn't make an invite. Try again.", 503)
-        return jsonify({'code': db.create_league_slot_invite(slot_id, user_id, code, g.user_id)}), 200
+        return jsonify({'code': context.slot_invite_code(db, slot_id)}), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/invite/user', methods=['GET'])
+@require_auth
+@_json_errors
+def find_slot_invitee(league_id: str, slot_id: str):
+    """`{user}` who goes by exactly `?username=`, or null, with the `problem` (if any) that keeps them from being invited."""
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        user = db.get_user_by_username(request.args.get('username', '').strip())
+        return jsonify({'user': user and {
+            **{key: user[key] for key in ('username', 'avatar_url', 'primary_color')},
+            'is_in_league': bool(context.managed_by(user['user_id'])),
+            'problem': context.invite_problem(db, slot_id, user),
+        }}), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/invite/user', methods=['POST'])
+@require_auth
+@_json_errors
+def invite_to_slot(league_id: str, slot_id: str):
+    """Send `{"username"}` the team's invite as a notification, making one if it has none. Whoever uses it first
+    still gets the team."""
+    username = str((request.get_json(silent=True) or {}).get('username') or '').strip()
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        user = db.get_user_by_username(username)
+        if user is None:
+            raise _ApiError(f'Nobody goes by "{username}"', 404)
+        problem = context.invite_problem(db, slot_id, user)
+        if problem:
+            raise _ApiError(problem, 409)
+        context.slot_invite_code(db, slot_id)
+        Notifier(db).league_manager_invited(slot_id, user['user_id'], g.user_id)
+        return jsonify({'invited': True}), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/invite', methods=['DELETE'])

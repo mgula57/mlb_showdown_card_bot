@@ -9828,6 +9828,12 @@ class PostgresDB:
         ('live_game', "internal.live_game lv ON lv.live_game_id = n.subject_id", "lv.live_game_id",
          "NULLIF(CONCAT_WS(' @ ', lv.setup #>> '{away,identity,name}', lv.setup #>> '{home,identity,name}'), '')"),
         ('sim_lobby', "internal.sim_lobby sl ON sl.lobby_id = n.subject_id", "sl.lobby_id", "sl.year || ' season sim'"),
+        # AN INVITE TO TAKE OVER A LEAGUE TEAM, BY ITS SLOT. GONE ONCE IT'S USED, TURNED OFF OR REPLACED BY A NEWER ONE.
+        # `USING`, SINCE THE FIRST ` ON ` HERE HAS TO BE THE NOTIFICATION'S
+        ('league_invite', "(SELECT i.slot_id, i.code, i.created_at, l.name FROM internal.league_slot_invite i "
+                          "JOIN internal.league_slot ls USING (slot_id) JOIN internal.league l USING (league_id) "
+                          "WHERE ls.user_id IS NOT DISTINCT FROM i.user_id) li ON li.slot_id = n.subject_id AND li.created_at <= n.created_at",
+         "li.slot_id", "li.name"),
     )
     # A recipient's notifications that still point at something: the subject exists, and the comment, if
     # any, isn't deleted. The list and the unread count both read from these
@@ -9897,7 +9903,7 @@ class PostgresDB:
                        n.actor_id, p.username AS actor_username, us.avatar_url AS actor_avatar_url,
                        us.default_primary_color AS actor_primary_color,
                        {self._NOTIFICATION_SUBJECT_NAME} AS subject_name,
-                       LEFT(c.body, %(excerpt)s) AS comment_excerpt
+                       LEFT(c.body, %(excerpt)s) AS comment_excerpt, li.code AS invite_code
                   {self._NOTIFICATION_FROM}
                   LEFT JOIN public.profiles p ON p.id::text = n.actor_id
                   LEFT JOIN internal.user_settings us ON us.user_id = n.actor_id
@@ -15010,6 +15016,7 @@ class PostgresDB:
                 INSERT INTO internal.league_slot_invite AS i (slot_id, code, user_id, created_by) VALUES (%s::uuid, %s, %s, %s)
                 ON CONFLICT (slot_id) DO UPDATE
                    SET code = CASE WHEN i.user_id IS NOT DISTINCT FROM EXCLUDED.user_id THEN i.code ELSE EXCLUDED.code END,
+                       created_at = CASE WHEN i.user_id IS NOT DISTINCT FROM EXCLUDED.user_id THEN i.created_at ELSE EXCLUDED.created_at END,
                        user_id = EXCLUDED.user_id, created_by = EXCLUDED.created_by
                 RETURNING code
                 """,
@@ -16089,6 +16096,21 @@ class PostgresDB:
             return None
         rows = self.execute_query("SELECT username FROM public.profiles WHERE id::text = %s", (user_id,))
         return rows[0]['username'] if rows else None
+
+    def get_user_by_username(self, username: str) -> dict | None:
+        """Who goes by a username (user_id, username, avatar_url, primary_color), in any case: the exact one first."""
+        if not self.connection:
+            return None
+        rows = self.execute_query(
+            """
+            SELECT p.id::text AS user_id, p.username, us.avatar_url, us.default_primary_color AS primary_color
+              FROM public.profiles p LEFT JOIN internal.user_settings us ON us.user_id = p.id::text
+             WHERE LOWER(p.username) = LOWER(%s)
+             ORDER BY p.username = %s DESC LIMIT 1
+            """,
+            (username, username),
+        )
+        return dict(rows[0]) if rows else None
 
     def get_league_team_context(self, team_id: str) -> dict | None:
         """The league season a `user_teams` row belongs to (league_id, season status, slot), or

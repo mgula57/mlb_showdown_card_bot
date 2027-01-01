@@ -94,6 +94,9 @@ class FakeDB(FakeLeagueDB):
     def get_league_edition_summaries(self, edition_ids, user_id):
         return []
 
+    def get_user_by_username(self, username):
+        return {'user_id': username, 'username': username, 'avatar_url': None, 'primary_color': None} if username != 'nobody' else None
+
     def set_league_commissioners(self, league_id, old_head_id, head_id, co_ids):
         if self.head != old_head_id:
             return False
@@ -133,6 +136,12 @@ class FakeNotifier:
 
     def league_team_assigned(self, league, user_id, actor_id):
         events.append(('assigned', user_id))
+
+    def can_reach(self, user_id, kind):
+        return user_id != 'muted'
+
+    def league_manager_invited(self, slot_id, user_id, actor_id):
+        events.append(('invited', slot_id, user_id))
 
     def league_joined(self, league, user_id, is_full):
         events.append(('joined', user_id, is_full))
@@ -265,6 +274,15 @@ db.cos = ['user2']
 invite(db, 'user2', 'm1')
 code, db.cos = db.invites['m1']['code'], []
 check("and its maker no longer being a commissioner", use_code(db, 'other', code) == 404)
+
+
+db = FakeDB(4, human_slots=(0, 1, 2))
+invite_user = lambda user_id, username, slot_id='m1': call(api.invite_to_slot, db, user_id, {'username': username}, slot_id)
+check("only a commissioner invites by username", invite_user('user1', 'newbie') == 403 and call(api.find_slot_invitee, db, 'user1', {}, 'm1') == 403)
+check("inviting someone makes the code and tells them", invite_user('user0', ' newbie ') == 200 and 'm1' in db.invites and events == [('invited', 'm1', 'newbie')], str(events))
+check("nobody by that name", invite_user('user0', 'nobody') == 404 and not events)
+check("not its manager, yourself, or someone who'd never see it", [invite_user('user0', name) for name in ('user1', 'user0', 'muted')] == [409] * 3 and not events)
+check("the head's only team can't be offered", invite_user('user0', 'newbie', 'm0') == 409 and 'm0' not in db.invites and not events)
 
 
 def set_role(db: FakeDB, user_id: str, member_id: str, role) -> int:

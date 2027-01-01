@@ -837,6 +837,23 @@ export const setSlotManager = (token: string, leagueId: string, slotId: string, 
 export const createSlotInvite = (token: string, leagueId: string, slotId: string) =>
     request<{ code: string }>(`${leaguePath(leagueId)}/slots/${slotId}/invite`, token, { method: 'POST' });
 
+export type InvitableUser = {
+    username: string;
+    avatar_url: string | null;
+    primary_color: string | null;
+    is_in_league: boolean;
+    /** What keeps them from being invited. */
+    problem: string | null;
+};
+
+/** Who goes by exactly this username, if anyone. Commissioner only. */
+export const findUserToInvite = (token: string, leagueId: string, slotId: string, username: string) =>
+    request<{ user: InvitableUser | null }>(`${leaguePath(leagueId)}/slots/${slotId}/invite/user?${new URLSearchParams({ username })}`, token);
+
+/** Send someone a team's invite as a notification. */
+export const inviteUserToSlot = (token: string, leagueId: string, slotId: string, username: string) =>
+    request<{ invited: boolean }>(`${leaguePath(leagueId)}/slots/${slotId}/invite/user`, token, { method: 'POST', body: { username } });
+
 export const cancelSlotInvite = (token: string, leagueId: string, slotId: string) =>
     request<{ cancelled: boolean }>(`${leaguePath(leagueId)}/slots/${slotId}/invite`, token, { method: 'DELETE' });
 

@@ -313,7 +313,7 @@ export function LeagueMembersTab({ state, token, userId, accoladesFor, onStateCh
                             leagueId={league.league_id}
                             slotId={openedSlot.slot_id}
                             token={token}
-                            note={`The first person to use this takes the team over. It works once, at any point in a season. ${handoverNote(openedSlot)}`.trim()}
+                            note={`The first person to accept takes the team over. It works once, at any point in a season. ${handoverNote(openedSlot)}`.trim()}
                             onCancelled={closePanel}
                         />
                     </div>

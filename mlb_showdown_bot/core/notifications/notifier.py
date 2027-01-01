@@ -52,6 +52,8 @@ class NotificationKind(str, Enum):
     LEAGUE_REMOVED = 'league_removed'
     # The commissioner gave you a team to manage, on top of any you had
     LEAGUE_TEAM_ASSIGNED = 'league_team_assigned'
+    # A commissioner invited you to take over a team
+    LEAGUE_INVITE = 'league_invite'
     # The head commissioner made you a co-commissioner, or handed you the league
     LEAGUE_CO_COMMISSIONER = 'league_co_commissioner'
     LEAGUE_HEAD_COMMISSIONER = 'league_head_commissioner'
@@ -96,6 +98,7 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_ON_THE_CLOCK: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REMOVED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_TEAM_ASSIGNED: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_INVITE: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_CO_COMMISSIONER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_HEAD_COMMISSIONER: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_SEASON_START: NotificationGroup.LEAGUES,
@@ -198,6 +201,14 @@ class Notifier:
     @_best_effort
     def league_team_assigned(self, league: dict, user_id: str, actor_id: str) -> None:
         self._send_league(league, actor_id, [user_id], NotificationKind.LEAGUE_TEAM_ASSIGNED)
+
+    def can_reach(self, user_id: str, kind: NotificationKind) -> bool:
+        """Whether they haven't turned this kind off."""
+        return NotificationPreferences.allows(self.db.get_notification_prefs([user_id]).get(user_id), kind)
+
+    def league_manager_invited(self, slot_id: str, user_id: str, actor_id: str) -> None:
+        """Points at the team's invite. Not best effort: the notification is the invite."""
+        self._send(actor_id, 'league_invite', slot_id, {user_id: NotificationKind.LEAGUE_INVITE}, skip_if_unread=True)
 
     @_best_effort
     def league_commissioner_named(self, league: dict, user_id: str, actor_id: str, is_head: bool) -> None:

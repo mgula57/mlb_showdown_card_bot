@@ -9,13 +9,13 @@ import { authHeaders, request, withCursor } from "./http";
 export type NotificationKind =
     | 'comment_reply' | 'subject_comment' | 'release_remix'
     | 'league_join' | 'league_full' | 'league_request' | 'league_request_approved' | 'league_request_declined'
-    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_co_commissioner' | 'league_head_commissioner' | 'league_cpu_takeover'
+    | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_invite' | 'league_co_commissioner' | 'league_head_commissioner' | 'league_cpu_takeover'
     | 'league_rules_changed' | 'league_season_start' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
     | 'live_game_accepted' | 'live_game_final'
     | 'lobby_join' | 'lobby_start' | 'lobby_finished';
 
 /** What a notification is about (`_NOTIFICATION_SUBJECTS` in postgres_db.py). */
-export type NotificationSubjectType = 'release' | 'team' | 'league' | 'live_game' | 'sim_lobby';
+export type NotificationSubjectType = 'release' | 'team' | 'league' | 'live_game' | 'sim_lobby' | 'league_invite';
 
 export type AppNotification = {
     id: string;
@@ -28,6 +28,8 @@ export type AppNotification = {
     comment_id: string | null;
     /** The start of that comment. */
     comment_excerpt: string | null;
+    /** The code that takes the team over, for an invite to one. */
+    invite_code: string | null;
     created_at: string;
     read_at: string | null;
     /** Who did it; null when a sim did (a season ending, a lobby finishing). */
@@ -78,6 +80,7 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_request': return `/leagues/${id}/commissioner`;
             default: return `/leagues/${id}`;
         }
+        case 'league_invite': return notification.invite_code ? `/leagues/join/${notification.invite_code}` : '/leagues';
         case 'live_game': return `/teams/live/${id}`;
         case 'sim_lobby': return `/simulate/lobby/${id}`;
     }
