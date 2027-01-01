@@ -6,7 +6,7 @@
  *   /leagues/:id[/members|season|rosters|report|history|commissioner]
  *   /leagues/:id/rosters/:slot       one team's roster, editable when it's mine
  *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: performance, cards or usage
- *   /leagues/:id/history/:view       all-time standings, leaders or records
+ *   /leagues/:id/history/:view       seasons and all-time standings, leaders or records
  *   /leagues/:id/players/:card       one card's seasons in the league, full screen over the page it was opened from
  *   /leagues/:id/teams/:team         one team's roster, read-only
  *   /leagues/:id/draft               the full-screen draft room

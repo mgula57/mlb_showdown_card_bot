@@ -8,7 +8,7 @@ import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { leagueTeamIdentity } from '../leagueUi';
-import { FINISH_LABEL, winLoss } from './reportLabels';
+import { FINISH_LABEL, runsColor, signedPoints, winLoss } from './reportLabels';
 
 const NUMBER = 'text-right tabular-nums whitespace-nowrap';
 
@@ -37,6 +37,11 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
             seasonWins('worst', 'Worst', all => Math.min(...all)),
             count('runs_scored', 'Runs for'),
             count('runs_allowed', 'Against'),
+            {
+                id: 'run_diff', header: '+/-', meta: { className: NUMBER },
+                accessorFn: team => team.runs_scored - team.runs_allowed,
+                cell: ({ getValue }) => { const diff = getValue() as number; return <span className={runsColor(diff)}>{signedPoints(diff)}</span>; },
+            },
         ];
     }, [teams]);
 
@@ -63,7 +68,10 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
 
     return (
         <div className="flex flex-col gap-6">
-            <BasicDataTable data={teams} columns={totals} initialColumnPinning={{ left: ['team'] }} />
+            <section className="flex flex-col gap-2">
+                <Heading level="panel" as="h3">All-time standings</Heading>
+                <BasicDataTable data={teams} columns={totals} initialColumnPinning={{ left: ['team'] }} />
+            </section>
             <section className="flex flex-col gap-2">
                 <Heading level="panel" as="h3">Season by season</Heading>
                 <BasicDataTable data={teams} columns={bySeason} initialColumnPinning={{ left: ['team'] }} />

@@ -1,9 +1,10 @@
 import { FaChevronRight, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../shared/TeamChip';
 import { ManagerName } from '../shared/ManagerName';
-import { fetchLeagueHistory, fetchLeagueHistoryTotals, type LeagueHistoryEntry, type LeagueHistoryTotals } from '../../api/leagues';
+import { fetchLeagueAllTimeStandings, fetchLeagueHistory, fetchLeagueHistoryTotals, type LeagueAllTimeTeam, type LeagueHistoryEntry, type LeagueHistoryTotals } from '../../api/leagues';
 import { usePolling } from '../../hooks/usePolling';
 import { SEASON_STATUS_LABEL } from './leagueUi';
+import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { choiceClass } from '../shared/choiceStyles';
@@ -14,8 +15,7 @@ import { LeagueRecords } from './reports/LeagueRecords';
 import { ReportSkeleton } from './reports/ReportSkeleton';
 
 const VIEWS = [
-    { id: 'seasons', label: 'Seasons' },
-    { id: 'standings', label: 'All-time standings' },
+    { id: 'seasons', label: 'Seasons & standings' },
     { id: 'leaders', label: 'Leaders' },
     { id: 'records', label: 'Records' },
 ] as const;
@@ -42,17 +42,32 @@ export function LeagueHistoryTab({ leagueId, token, view, onViewChange, onOpenSe
                 ))}
             </div>
             {activeView === 'seasons'
-                ? <SeasonList leagueId={leagueId} token={token} onOpenSeason={onOpenSeason} />
+                ? (
+                    <div className="flex flex-col gap-6">
+                        <section className="flex flex-col gap-2">
+                            <Heading level="panel" as="h3">Seasons</Heading>
+                            <SeasonList leagueId={leagueId} token={token} onOpenSeason={onOpenSeason} />
+                        </section>
+                        <Standings leagueId={leagueId} token={token} />
+                    </div>
+                )
                 : <HistoryTotals leagueId={leagueId} token={token} view={activeView} onOpenPlayer={onOpenPlayer} />}
         </div>
     );
+}
+
+/** Fetched without the leaders and records, which take longer to add up. */
+function Standings({ leagueId, token }: Pick<Props, 'leagueId' | 'token'>) {
+    const { data: teams, error } = usePolling<LeagueAllTimeTeam[]>(() => fetchLeagueAllTimeStandings(token, leagueId), null, [leagueId]);
+    if (error) return <InlineError size="md">{error}</InlineError>;
+    if (!teams) return <ReportSkeleton tiles={0} />;
+    return <AllTimeStandings teams={teams} />;
 }
 
 function HistoryTotals({ leagueId, token, view, onOpenPlayer }: Pick<Props, 'leagueId' | 'token' | 'onOpenPlayer'> & { view: Exclude<HistoryView, 'seasons'> }) {
     const { data: totals, error } = usePolling<LeagueHistoryTotals>(() => fetchLeagueHistoryTotals(token, leagueId), null, [leagueId]);
     if (error) return <InlineError size="md">{error}</InlineError>;
     if (!totals) return <ReportSkeleton tiles={0} />;
-    if (view === 'standings') return <AllTimeStandings teams={totals.standings} />;
     if (view === 'leaders') return <LeagueLeaders leaders={totals.leaders} onOpenPlayer={onOpenPlayer} />;
     return <LeagueRecords records={totals.records} />;
 }

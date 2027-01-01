@@ -94,6 +94,10 @@ class LiveCardImages:
                     self._render(spec, with_thumbnail=True)
         return spec.thumbnail_path
 
+    def expected_thumbnail_path(self, card: ShowdownPlayerCard) -> str:
+        """Where `thumbnail_path` keeps the card's thumbnail, whether or not it's made yet."""
+        return self._spec(card).thumbnail_path
+
     def _spec(self, card: ShowdownPlayerCard) -> LiveCardImageSpec:
         return LiveCardImageSpec(card_json=card.as_json(), image_libraries=self.image_libraries)
 

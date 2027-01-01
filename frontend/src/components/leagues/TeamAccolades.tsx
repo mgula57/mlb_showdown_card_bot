@@ -76,7 +76,7 @@ export function AccoladePlates({ accolades, leagueId, bannerCountClass = '', isS
             {finalsLost.length > 0 && (
                 <Plate size="sm" title={inSeasons('Lost the final', finalsLost)} className={bannerCountClass}>{counted(finalsLost.length, 'final')} lost</Plate>
             )}
-            <Link to={`/leagues/${leagueId}/history/standings`} title="All-time standings" className="flex hover:opacity-80">
+            <Link to={`/leagues/${leagueId}/history/seasons`} title="All-time standings" className="flex hover:opacity-80">
                 <Plate size="sm" variant="navy">{ordinal(rank)} all-time</Plate>
             </Link>
             {!isShort && divisionTitles > 0 && <Plate size="sm">{counted(divisionTitles, 'division title')}</Plate>}

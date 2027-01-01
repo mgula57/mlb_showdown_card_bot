@@ -251,14 +251,14 @@ class _LeagueContext:
             return False
         return any(entry['team_id'] == team_id for entry in db.get_league_entries(self.league['league_id']))
 
-    def team_previews(self, db: PostgresDB) -> tuple[LeagueTeamPreviews, dict[str, str]]:
-        """What previews the teams on the Members tab (the season's, or the ones entered for the next, which only members
-        see), and each one's team id -> whose image libraries its cards are shown in: its manager's, or the head
+    def team_previews(self, db: PostgresDB, shows_entered: bool) -> tuple[LeagueTeamPreviews, dict[str, str]]:
+        """What previews the teams on the Members tab (the season's, or with `shows_entered` the ones entered for the next,
+        which only members see), and each one's team id -> whose image libraries its cards are shown in: its manager's, or the head
         commissioner's for a CPU team."""
         season = db.get_league_season(self.league['league_id'])
         league = self.league
         if not self.settings.is_draft and (season is None or season['status'] == 'complete'):
-            teams = db.get_league_entries(league['league_id']) if self.is_member else []
+            teams = db.get_league_entries(league['league_id']) if shows_entered else []
         elif season:
             teams = db.get_league_teams(season['season_id'])
             league = LeagueRules.in_season(league, season) if season.get('rules') else league
@@ -266,6 +266,34 @@ class _LeagueContext:
             teams = []
         managers = {slot['slot_id']: slot['user_id'] for slot in self.slots}
         return LeagueTeamPreviews(db, league), {team['team_id']: managers.get(team['slot_id']) or league['commissioner_user_id'] for team in teams}
+
+    def full_cards(self, db: PostgresDB, team_id: str, card_ids: list[str]) -> dict[str, ShowdownPlayerCard]:
+        """Full cards by id, as `team_id` has them: kept for its season, or as they are now for a team entered for the next."""
+        kept = db.get_league_cards(self.league['league_id'], card_ids) if db.get_league_team_context(team_id) else {}
+        unkept = [{'card_id': card_id, 'card_source': self.settings.pool_source} for card_id in card_ids if card_id not in kept]
+        return {
+            **{card_id: ShowdownPlayerCard(**card) for card_id, card in kept.items()},
+            **(db.fetch_cards_for_roster_slots(unkept) if unkept else {}),
+        }
+
+    def reuse_card_images(self, db: PostgresDB, previews: list[dict], library_owners: dict[str, str]) -> None:
+        """Fill in top cards' images that were made for another team. Every season's teams are new ones, so without this
+        each card would be asked for one at a time again."""
+        missing = [(preview['team_id'], card) for preview in previews if preview['is_full'] for card in preview['top_cards'] if not card['thumbnail_path']]
+        made = db.get_league_card_image_paths(list({card['card_id'] for _, card in missing}))
+        missing = [(team_id, card) for team_id, card in missing if card['card_id'] in made]
+        if not missing:
+            return
+        # EITHER ALL OF THEM ARE IN A SEASON OR NONE ARE
+        cards = self.full_cards(db, missing[0][0], list(made))
+        images = {user_id: LiveCardImages(UserImageLibraries.for_card_build(user_id)) for user_id in {library_owners[team_id] for team_id, _ in missing}}
+        found: dict[tuple[str, str], str] = {}
+        for team_id, top_card in missing:
+            card = cards.get(top_card['card_id'])
+            path = images[library_owners[team_id]].expected_thumbnail_path(card) if card else None
+            if path in made[top_card['card_id']]:
+                top_card['thumbnail_path'] = found[(team_id, top_card['card_id'])] = path
+        db.save_league_card_images(found)
 
     @property
     def is_full(self) -> bool:
@@ -534,9 +562,14 @@ class _BotPickRun:
         except Exception:
             traceback.print_exc()
             return False
+        self._prepare_images_if_done(self.draft)
         if up_next and LeagueDraft.is_cpu_seat(up_next):
             threading.Thread(target=self._finish, name=f"league-draft-{self.league['league_id'][:8]}", daemon=True).start()
         return bool(made)
+
+    def _prepare_images_if_done(self, draft: LeagueDraft) -> None:
+        if draft.season['status'] == 'setup':  # THE LAST PICK MOVES IT THERE
+            _TopCardImages.prepare(self.league['league_id'])
 
     def _finish(self) -> None:
         try:
@@ -545,9 +578,70 @@ class _BotPickRun:
                 # EACH ROUND REREADS THE BOARD, SO A MANAGER WHO TAKES THEIR SEAT BACK GETS THEIR NEXT PICK
                 while draft.run_bot_picks(limit=self.round_size):
                     RealtimeBroadcaster().league_draft_changed(self.league['league_id'], self.season_number)
+                self._prepare_images_if_done(draft)
                 Notifier(db).league_draft_advanced(self.league, None, draft.board().on_the_clock)
         except Exception:
             traceback.print_exc()
+
+
+class _TopCardImages:
+    """Renders the top cards of a league's full teams before anyone opens the Members tab.
+
+    Leagues wait in line for one background thread, which renders a card at a time, so a big league filling up
+    doesn't crowd out requests. Nothing depends on it finishing: a tile asks for any image it finds missing
+    (`league_team_card_thumbnail`)."""
+
+    _waiting: list[str] = []
+    _is_running = False
+    _guard = threading.Lock()
+
+    @classmethod
+    def prepare(cls, league_id: str) -> None:
+        """Get in line, after a team that could be full was added."""
+        with cls._guard:
+            if league_id not in cls._waiting:
+                cls._waiting.append(league_id)
+            if cls._is_running:
+                return
+            cls._is_running = True
+        threading.Thread(target=cls._run, name='league-card-images', daemon=True).start()
+
+    @classmethod
+    def _run(cls) -> None:
+        while True:
+            with cls._guard:
+                if not cls._waiting:
+                    cls._is_running = False
+                    return
+                league_id = cls._waiting.pop(0)
+            try:
+                cls.render_missing(league_id)
+            except Exception:
+                traceback.print_exc()
+
+    @staticmethod
+    def render_missing(league_id: str) -> None:
+        with PostgresDB() as db:
+            context = _LeagueContext.load(db, league_id, require_member=False)
+            team_previews, library_owners = context.team_previews(db, shows_entered=True)
+            previews = team_previews.for_teams(list(library_owners))
+            context.reuse_card_images(db, previews, library_owners)
+            missing = [(preview['team_id'], card['card_id']) for preview in previews if preview['is_full']
+                       for card in preview['top_cards'] if not card['thumbnail_path']]
+            if not missing:
+                return
+            cards = context.full_cards(db, missing[0][0], list({card_id for _, card_id in missing}))
+        images = {user_id: LiveCardImages(UserImageLibraries.for_card_build(user_id)) for user_id in {library_owners[team_id] for team_id, _ in missing}}
+        for team_id, card_id in missing:
+            if card_id not in cards:
+                continue
+            try:
+                # NO CONNECTION IS HELD WHILE IT RENDERS
+                path = images[library_owners[team_id]].thumbnail_path(cards[card_id])
+                with PostgresDB() as db:
+                    db.save_league_card_images({(team_id, card_id): path})
+            except Exception:  # ONE BAD CARD (OR A TEAM DELETED MEANWHILE) DOESN'T STOP THE REST
+                traceback.print_exc()
 
 
 def _draft_advanced_payload(db: PostgresDB, context: _LeagueContext, draft: LeagueDraft) -> dict:
@@ -710,8 +804,11 @@ def get_league_team(league_id: str, team_id: str):
 def list_team_previews(league_id: str):
     """Each team's points and best cards, for the Members tab. Apart from the league payload, which is polled."""
     with PostgresDB() as db:
-        previews, teams = _LeagueContext.load_for_viewer(db, league_id).team_previews(db)
-        return jsonify(previews.for_teams(list(teams))), 200
+        context = _LeagueContext.load_for_viewer(db, league_id)
+        team_previews, library_owners = context.team_previews(db, shows_entered=context.is_member)
+        previews = team_previews.for_teams(list(library_owners))
+        context.reuse_card_images(db, previews, library_owners)
+        return jsonify(previews), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/teams/<team_id>/cards/<card_id>/thumbnail', methods=['GET'])
@@ -722,21 +819,19 @@ def league_team_card_thumbnail(league_id: str, team_id: str, card_id: str):
     (a few seconds), then kept for everyone."""
     with PostgresDB() as db:
         context = _LeagueContext.load_for_viewer(db, league_id)
-        previews, teams = context.team_previews(db)
+        previews, teams = context.team_previews(db, shows_entered=context.is_member)
         top_card = previews.top_card(team_id, card_id) if team_id in teams else None
         if top_card is None:
             raise _ApiError('Card not found', 404)
         if top_card['thumbnail_path']:
             return jsonify({'thumbnail_path': top_card['thumbnail_path']}), 200
-        kept = db.get_league_card(league_id, card_id) if db.get_league_team_context(team_id) else None
-        card = ShowdownPlayerCard(**kept) if kept else \
-            db.fetch_cards_for_roster_slots([{'card_id': card_id, 'card_source': context.settings.pool_source}]).get(card_id)
+        card = context.full_cards(db, team_id, [card_id]).get(card_id)
     if card is None:
         raise _ApiError('Card not found', 404)
     # NO CONNECTION IS HELD WHILE IT RENDERS
     thumbnail_path = LiveCardImages(UserImageLibraries.for_card_build(teams[team_id])).thumbnail_path(card)
     with PostgresDB() as db:
-        db.save_league_card_image(team_id, card_id, thumbnail_path)
+        db.save_league_card_images({(team_id, card_id): thumbnail_path})
     return jsonify({'thumbnail_path': thumbnail_path}), 200
 
 
@@ -1208,6 +1303,7 @@ def add_cpu_teams(league_id: str):
     with PostgresDB() as db:
         context = _LeagueContext.load(db, league_id, require_commissioner=True)
         skipped = LeagueTeamEntries(db, context.league, g.user_id).add_cpu_teams(context.slots, _team_ids(payload))
+        _TopCardImages.prepare(league_id)
         return jsonify({'state': _LeagueContext.load(db, league_id).payload(db), 'skipped': skipped}), 201
 
 
@@ -1225,6 +1321,7 @@ def set_cpu_team(league_id: str, slot_id: str):
             db.set_league_entry(slot_id, None)
         else:
             LeagueTeamEntries(db, context.league, g.user_id).set_cpu_team(context.slots, slot, _team_ids({'team_ids': [payload['team_id']]})[0])
+            _TopCardImages.prepare(league_id)
         return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
 
 
@@ -1244,16 +1341,19 @@ def set_team_entry(league_id: str):
             db.set_league_entry(slot['slot_id'], None)
         else:
             LeagueTeamEntries(db, context.league).enter(slot, str(team_id))
+            _TopCardImages.prepare(league_id)
         return jsonify(context.payload(db)), 200
 
 
-def _freeze_cards(season_id: str) -> None:
-    """Keep the new season's cards as they are now, off the request. The first sim freezes any this misses."""
+def _freeze_cards(league_id: str, season_id: str) -> None:
+    """Keep the new season's cards as they are now, off the request, then get the top ones' images ready. The first sim
+    freezes any this misses."""
     try:
         with PostgresDB() as db:
             LeagueSeasonCards(db, season_id).freeze()
     except Exception:
         traceback.print_exc()
+    _TopCardImages.prepare(league_id)
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/teams/start', methods=['POST'])
@@ -1270,7 +1370,7 @@ def start_with_entered_teams(league_id: str, season_number: int):
         if latest:
             db.update_league_season_config(season_id, latest.get('config') or {})
         LeagueClubLooks.apply(db, context.league, context.season(db, season_number))
-        threading.Thread(target=_freeze_cards, args=(season_id,), name=f'league-cards-{season_id[:8]}', daemon=True).start()
+        threading.Thread(target=_freeze_cards, args=(league_id, season_id), name=f'league-cards-{season_id[:8]}', daemon=True).start()
         Notifier(db).league_season_started(context.league, context.slots, g.user_id)
         return jsonify(_season_payload(context, db, context.season(db, season_number))), 201
 
@@ -1534,6 +1634,7 @@ def run_it_back(league_id: str):
         if new_season_id is None:
             raise _ApiError('The next season has already started', 409)
         LeagueClubLooks.apply(db, context.league, context.season(db, latest['season_number'] + 1))  # CLUBS MAY HAVE BEEN SWAPPED
+        _TopCardImages.prepare(league_id)
         return jsonify(_season_payload(context, db, context.season(db, latest['season_number'] + 1))), 201
 
 

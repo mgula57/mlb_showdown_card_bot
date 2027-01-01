@@ -5,6 +5,7 @@ No database, no network, no rendering. Run as `python tests/test_league_team_pre
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 sys.path.append(str(Path(os.path.dirname(__file__)).parent))
@@ -41,6 +42,7 @@ class FakeDB:
     visibility = 'public'
     roster_size = len(ROSTER)
     saved: dict = {}
+    made: dict = {}
 
     def __enter__(self): return self
     def __exit__(self, *_): return False
@@ -56,10 +58,11 @@ class FakeDB:
     def get_league_teams(self, season_id): return [{'slot_id': 's0', 'team_id': PLAYED}]
     def get_league_entries(self, league_id): return [{'slot_id': 's0', 'team_id': ENTERED}]
     def get_league_team_context(self, team_id): return {'league_id': 'league-1'} if team_id == PLAYED else None
-    def get_league_card(self, league_id, card_id): return {'from': 'kept'}
+    def get_league_cards(self, league_id, card_ids): return {card_id: {'from': 'kept'} for card_id in card_ids}
     def fetch_cards_for_roster_slots(self, slots): return {s['card_id']: 'current' for s in slots}
     def get_league_card_images(self, team_ids): return self.saved
-    def save_league_card_image(self, team_id, card_id, path): type(self).saved = {**self.saved, (team_id, card_id): path}
+    def get_league_card_image_paths(self, card_ids): return {c: p for c, p in self.made.items() if c in card_ids}
+    def save_league_card_images(self, images): type(self).saved = {**self.saved, **images}
 
     def get_league_preview_slots(self, team_ids):
         return [{**s, 'team_id': t, **({} if t == PLAYED else {'is_kept': False, 'name': None, 'points': None, 'bref_id': None, 'player_type': None})}
@@ -73,6 +76,8 @@ class FakeImages:
     rendered: list = []
 
     def __init__(self, libraries): self.libraries = libraries
+
+    def expected_thumbnail_path(self, card): return f'{self.libraries}-{card}.jpg'
 
     def thumbnail_path(self, card):
         self.rendered.append((self.libraries, card))
@@ -120,6 +125,54 @@ check("other cards on the team don't render", status('user1', PLAYED, 'closer') 
 check("nor does a team that isn't full yet", status('user1', PLAYED, 'ss', roster_size=25) == 404)
 rendered = len(FakeImages.rendered)
 check("one with an image isn't rendered again", status('user1', PLAYED, 'ss', saved={(PLAYED, 'ss'): 'old.jpg'}) == 200 and len(FakeImages.rendered) == rendered)
+
+made = {'ss': {'user1-kept.jpg', 'user9-kept.jpg'}, 'cf': {'user9-kept.jpg'}, 'twp-h': {'user1-older.jpg'}}
+[preview], _ = call(api.list_team_previews, 'user1', made=made)
+images = {c['card_id']: c['thumbnail_path'] for c in preview['top_cards']}
+check("an image made for another team with the same card and libraries is used right away", images['ss'] == 'user1-kept.jpg')
+check("and kept for this team", api.PostgresDB.saved == {(PLAYED, 'ss'): 'user1-kept.jpg'})
+check("but not one from other libraries, or from before the card changed", images['cf'] is None and images['twp-h'] is None)
+[preview], _ = call(api.list_team_previews, 'user1', made=made, roster_size=25)
+check("nor for a team that isn't full yet", all(c['thumbnail_path'] is None for c in preview['top_cards']))
+
+
+def prepare(**db) -> tuple[list, dict]:
+    """What getting a league's images ready renders and saves. Outside a request, like the background thread."""
+    api.PostgresDB = type('DB', (FakeDB,), {'saved': {}, **db})
+    before = len(FakeImages.rendered)
+    api._TopCardImages.render_missing('league-1')
+    return FakeImages.rendered[before:], api.PostgresDB.saved
+
+
+rendered, saved = prepare()
+check("getting images ready renders every top card and keeps them", len(rendered) == 3 and set(saved) == {(PLAYED, c) for c in ('ss', 'twp-h', 'cf')})
+rendered, saved = prepare(season_status='complete')
+check("including for teams entered for the next season", set(saved) == {(ENTERED, c) for c in ('ss', 'twp-h', 'cf')} and rendered[0] == ('user1', 'current'))
+rendered, saved = prepare(made=made)
+check("but not ones already made", len(rendered) == 2 and saved[(PLAYED, 'ss')] == 'user1-kept.jpg')
+check("nor for a team that isn't full yet", prepare(roster_size=25) == ([], {}))
+
+
+class OneBadCard(FakeImages):
+    def thumbnail_path(self, card):
+        if not self.rendered[broken_from:]:
+            self.rendered.append('failed')
+            raise RuntimeError('this failure is part of the check')
+        return super().thumbnail_path(card)
+
+
+broken_from = len(FakeImages.rendered)
+api.LiveCardImages = OneBadCard
+check("a card that fails doesn't stop the rest", len(prepare()[1]) == 2)
+api.LiveCardImages = FakeImages
+
+asked: list = []
+api._TopCardImages.render_missing = staticmethod(lambda league_id: (asked.append(league_id), api._TopCardImages.prepare('b') if league_id == 'a' else None))
+api._TopCardImages.prepare('a')
+for thread in threading.enumerate():
+    if thread.name == 'league-card-images':
+        thread.join(5)
+check("a league added while another is being done gets its turn, and the line ends", asked == ['a', 'b'] and not api._TopCardImages._is_running)
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED")

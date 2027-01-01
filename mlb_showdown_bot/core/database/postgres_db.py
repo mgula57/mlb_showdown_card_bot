@@ -15843,23 +15843,28 @@ class PostgresDB:
 
     def get_league_card(self, league_id: str, card_id: str) -> dict | None:
         """The full card behind a roster card id, as frozen the last season the league had it."""
-        if not self.connection:
-            return None
+        return self.get_league_cards(league_id, [card_id]).get(card_id)
+
+    def get_league_cards(self, league_id: str, card_ids: list[str]) -> dict[str, dict]:
+        """Card id -> the full card, as frozen the last season the league had it. Leaves out cards it never had."""
+        if not self.connection or not card_ids:
+            return {}
         rows = self.execute_query(
             """
-            SELECT kept.card_data
+            SELECT DISTINCT ON (kept.card_id) kept.card_id, kept.card_data
               FROM internal.league_season s
              CROSS JOIN LATERAL (
-                    SELECT card_data FROM internal.league_draft_pick WHERE season_id = s.season_id AND release_card_id::text = %s
+                    SELECT release_card_id::text AS card_id, card_data FROM internal.league_draft_pick
+                     WHERE season_id = s.season_id AND release_card_id::text = ANY(%s)
                      UNION ALL
-                    SELECT card_data FROM internal.league_card WHERE season_id = s.season_id AND card_id = %s
+                    SELECT card_id, card_data FROM internal.league_card WHERE season_id = s.season_id AND card_id = ANY(%s)
                    ) kept
              WHERE s.league_id = %s::uuid
-             ORDER BY s.season_number DESC LIMIT 1
+             ORDER BY kept.card_id, s.season_number DESC
             """,
-            (card_id, card_id, league_id),
+            (card_ids, card_ids, league_id),
         )
-        return rows[0]['card_data'] if rows else None
+        return {row['card_id']: row['card_data'] for row in rows}
 
     def get_league_preview_slots(self, team_ids: list[str]) -> list[dict]:
         """Every roster slot on `team_ids`, with the draft fields of its card as kept for the team's season. `is_kept` is
@@ -15893,16 +15898,29 @@ class PostgresDB:
         )
         return {(row['team_id'], row['card_id']): row['thumbnail_path'] for row in rows}
 
-    def save_league_card_image(self, team_id: str, card_id: str, thumbnail_path: str) -> None:
-        if not self.connection:
+    def get_league_card_image_paths(self, card_ids: list[str]) -> dict[str, set[str]]:
+        """Card id -> the thumbnails any league team has for it. They differ by image libraries, and by the card's content
+        when it was rendered."""
+        paths: dict[str, set[str]] = {}
+        if not self.connection or not card_ids:
+            return paths
+        for row in self.execute_query("SELECT DISTINCT card_id, thumbnail_path FROM internal.league_card_image WHERE card_id = ANY(%s)", (card_ids,)):
+            paths.setdefault(row['card_id'], set()).add(row['thumbnail_path'])
+        return paths
+
+    def save_league_card_images(self, images: dict[tuple[str, str], str]) -> None:
+        """Keep thumbnails' storage paths, by (team id, card id)."""
+        if not self.connection or not images:
             return
+        team_ids, card_ids = zip(*images)
         with self.connection.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO internal.league_card_image (team_id, card_id, thumbnail_path) VALUES (%s::uuid, %s, %s)
+                INSERT INTO internal.league_card_image (team_id, card_id, thumbnail_path)
+                SELECT * FROM UNNEST(%s::uuid[], %s::text[], %s::text[])
                 ON CONFLICT (team_id, card_id) DO UPDATE SET thumbnail_path = EXCLUDED.thumbnail_path, rendered_at = NOW()
                 """,
-                (team_id, card_id, thumbnail_path),
+                (list(team_ids), list(card_ids), list(images.values())),
             )
 
     def get_league_unfrozen_cards(self, season_id: str) -> list[dict]:

@@ -162,6 +162,7 @@ class FakeBroadcaster:
 
 
 api.Notifier, api.RealtimeBroadcaster = FakeNotifier, FakeBroadcaster
+api._TopCardImages.prepare = lambda league_id: None  # RENDERS IN THE BACKGROUND
 app = Flask(__name__)
 
 
