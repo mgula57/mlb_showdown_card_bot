@@ -1,6 +1,6 @@
 import type { TeamIdentity } from '../../domain/team';
 import { showdownSets } from '../../functions/showdownSets';
-import { DEFAULT_LEAGUE_AWARDS, type CommissionerRole, type League, type LeagueAward, type LeagueCardTeamLimit, type LeagueLook, type LeaguePoolSource, type LeagueSeason, type LeagueSeasonStatus, type LeagueSettings, type LeagueSlot, type LeagueState, type LeagueTeam, type LeagueTeamOverlap, type MlbClub } from '../../api/leagues';
+import { DEFAULT_LEAGUE_AWARDS, type CommissionerRole, type League, type LeagueAward, type LeagueCardTeamLimit, type LeagueLook, type LeaguePoolSource, type LeagueSeason, type LeagueSeasonStatus, type LeagueSettings, type LeagueSlot, type LeagueState, type LeagueTeam, type LeagueTeamOverlap, type MlbClub, type LeagueVisibility } from '../../api/leagues';
 
 /** The container of a page about one league. Detail pages run the full width of the content area. */
 export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 pt-4 pb-16 px-4 sm:px-8 w-full';
@@ -27,6 +27,9 @@ export function commissionerRole(league: Pick<League, 'commissioner_user_id' | '
 export const managersOf = (slots: LeagueSlot[]): Map<string, LeagueSlot> =>
     new Map(slots.flatMap(slot => (slot.user_id ? [[slot.user_id, slot] as const] : [])).reverse());
 
+/** What a season goes by: the commissioner's name for it, or its number. */
+export const seasonName = ({ season_number, name }: Pick<LeagueSeason, 'season_number' | 'name'>): string => name ?? `Season ${season_number}`;
+
 /** Whether no season is under way, which is when the rules and teams can change. */
 export const isBetweenSeasons = ({ season }: Pick<LeagueState, 'season'>): boolean => !season || season.status === 'complete';
 
@@ -38,6 +41,9 @@ export const isBeforeFirstGame = ({ season }: Pick<LeagueState, 'season'>): bool
 export const isMlbScheduleLeague = (settings: LeagueSettings): boolean => settings.schedule_source === 'mlb';
 
 export const CARD_TEAM_LIMIT_LABEL: Record<LeagueCardTeamLimit, string> = { none: 'Any club', club: 'Own franchise', custom: 'Set per team' };
+
+/** Who can find and join a league, before it starts. */
+export const VISIBILITY_LABEL: Record<LeagueVisibility, string> = { invite: 'Invite only', viewable: 'Invite to join', public: 'Public' };
 
 export const LEAGUE_AWARD_LABEL: Record<LeagueAward, string> = {
     mvp: 'MVP',

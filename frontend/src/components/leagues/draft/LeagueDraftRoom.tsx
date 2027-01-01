@@ -46,8 +46,9 @@ type Props = {
     /** The teams I manage. Empty for a spectator. */
     mySlotIds: string[];
     isCommissioner: boolean;
-    /** Back button / title the page puts at the start of the top bar, ahead of the draft status. */
+    /** Title the page puts at the start of the top bar, ahead of the draft status. */
     topBarLeading: ReactNode;
+    onClose: () => void;
     onOpenBigBoard: () => void;
     /** The draft just finished - the league page moves on to season setup. */
     onComplete: () => void;
@@ -61,7 +62,7 @@ type Props = {
  * with picks as a list since the grid is too wide for a phone, and the teams slide up in a sheet
  * from a floating button so they can be checked without leaving the pool.
  */
-export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, onClose, onOpenBigBoard, onComplete }: Props) {
     const isDesktop = useMediaQuery('(min-width: 768px)');
     const [mobileTab, setMobileTab] = useState<MobileTab>('pool');
     const [isTeamSheetOpen, setIsTeamSheetOpen] = useState(false);
@@ -169,7 +170,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     if (!draft || !view) {
         return (
             <>
-                <DraftTopBar leading={topBarLeading}>{!error && <DraftClockSkeleton />}</DraftTopBar>
+                <DraftTopBar leading={topBarLeading} onClose={onClose}>{!error && <DraftClockSkeleton />}</DraftTopBar>
                 {!error && <DraftPickStripSkeleton />}
                 <div className={CONTENT_CLASS}>
                     <div className={`${GUTTER_CLASS} ${DESKTOP_PY_CLASS}`}>
@@ -281,7 +282,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
 
     return (
         <>
-            <DraftTopBar leading={topBarLeading}>
+            <DraftTopBar leading={topBarLeading} onClose={onClose}>
                 <DraftClock
                     draft={draft}
                     view={view}

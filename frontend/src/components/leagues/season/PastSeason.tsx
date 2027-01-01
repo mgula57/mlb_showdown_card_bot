@@ -10,12 +10,15 @@ type Props = {
     seasonNumber: number;
     token: string;
     mySlotIds: string[];
+    isCommissioner: boolean;
+    /** Refetches the league, whose history this season is part of. */
+    onChange: () => Promise<void>;
     onBack: () => void;
 };
 
 /** A season before the league's latest, opened from History. Mount with a `key` per season. */
-export function PastSeason({ league, seasonNumber, token, mySlotIds, onBack }: Props) {
-    const { data, error } = usePolling<SeasonPayload>(() => fetchSeason(token, league.league_id, seasonNumber), null, [league.league_id, seasonNumber]);
+export function PastSeason({ league, seasonNumber, token, mySlotIds, isCommissioner, onChange, onBack }: Props) {
+    const { data, error, refresh } = usePolling<SeasonPayload>(() => fetchSeason(token, league.league_id, seasonNumber), null, [league.league_id, seasonNumber]);
     if (!data) {
         return (
             <div className="flex flex-col items-start gap-5">
@@ -33,7 +36,8 @@ export function PastSeason({ league, seasonNumber, token, mySlotIds, onBack }: P
             hidesResults={false}
             token={token}
             mySlotIds={mySlotIds}
-            canManage={false}
+            canManage={isCommissioner}
+            onChange={async () => { await Promise.all([refresh(), onChange()]); }}
             isPast
             onBack={onBack}
         />

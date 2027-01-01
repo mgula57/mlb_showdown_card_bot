@@ -8,7 +8,8 @@ import { Heading } from '../shared/Heading';
 import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { LeagueColorRule, LeagueMark } from './LeagueLook';
-import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, readyCount, waitingLabel } from './leagueUi';
+import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, readyCount, seasonName, waitingLabel } from './leagueUi';
+import { TestSeasonPlate } from './season/SeasonLabel';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
  *  row needs the width of a full league. */
@@ -72,7 +73,12 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
             <div className="relative flex-1 min-h-0 bg-(--release-tile-field) bg-pinstripe">
                 <div className="absolute top-1 inset-x-1 z-1 flex items-start justify-between gap-1">
                     <div className="flex flex-wrap gap-1">
-                        {league.current_season_number !== null && <Plate variant="ink" size="sm">Season {league.current_season_number}</Plate>}
+                        {league.current_season_number !== null && (
+                            <Plate variant="ink" size="sm" className="max-w-36">
+                                <span className="truncate">{seasonName({ season_number: league.current_season_number, name: league.current_season_name })}</span>
+                            </Plate>
+                        )}
+                        {league.current_season_is_test && <span className="inline-flex bg-(--background-secondary)"><TestSeasonPlate /></span>}
                         {myRole && <Plate variant="outline" size="sm" className="bg-(--background-secondary)">{COMMISSIONER_ROLE_LABEL[myRole]}</Plate>}
                     </div>
                     <SetBadgeRow sets={[league.showdown_set]} />

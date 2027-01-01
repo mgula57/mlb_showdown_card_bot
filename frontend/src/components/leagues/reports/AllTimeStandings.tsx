@@ -3,11 +3,12 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { FaTrophy } from 'react-icons/fa6';
 import type { LeagueAllTimeTeam } from '../../../api/leagues';
 import { BasicDataTable } from '../../shared/BasicDataTable';
+import { EmptyState } from '../../shared/EmptyState';
 import { Heading } from '../../shared/Heading';
 import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
-import { leagueTeamIdentity } from '../leagueUi';
+import { leagueTeamIdentity, seasonName } from '../leagueUi';
 import { FINISH_LABEL, runsColor, signedPoints, winLoss } from './reportLabels';
 
 const NUMBER = 'text-right tabular-nums whitespace-nowrap';
@@ -46,9 +47,10 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
     }, [teams]);
 
     const bySeason = useMemo<ColumnDef<LeagueAllTimeTeam, unknown>[]>(() => {
-        const numbers = [...new Set(teams.flatMap(team => team.seasons.map(season => season.season_number)))].sort((a, b) => b - a);
-        return [TEAM_COLUMN, ...numbers.map<ColumnDef<LeagueAllTimeTeam, unknown>>(number => ({
-            id: `s${number}`, header: `Season ${number}`, meta: { className: 'whitespace-nowrap' },
+        const names = new Map(teams.flatMap(team => team.seasons.map(season => [season.season_number, season.season_name] as const)));
+        const seasons = [...names].sort(([a], [b]) => b - a);
+        return [TEAM_COLUMN, ...seasons.map<ColumnDef<LeagueAllTimeTeam, unknown>>(([number, name]) => ({
+            id: `s${number}`, header: seasonName({ season_number: number, name }), meta: { className: 'whitespace-nowrap' },
             accessorFn: team => team.seasons.find(season => season.season_number === number)?.wins,
             cell: ({ row }) => {
                 const season = row.original.seasons.find(({ season_number }) => season_number === number);
@@ -66,6 +68,7 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
         }))];
     }, [teams]);
 
+    if (teams.length === 0) return <EmptyState size="inline">No standings yet. Test seasons don't count here.</EmptyState>;
     return (
         <div className="flex flex-col gap-6">
             <section className="flex flex-col gap-2">

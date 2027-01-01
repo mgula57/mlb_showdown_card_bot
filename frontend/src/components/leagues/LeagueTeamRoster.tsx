@@ -15,7 +15,7 @@ import { RetryableError } from '../shared/RetryableError';
 import { TeamDetail, TeamDetailSkeleton } from '../team_builder/TeamDetail';
 import { TeamLogo } from '../team_builder/TeamLogo';
 import { AccoladePlates } from './TeamAccolades';
-import { canEditLeagueTeams, isBetweenSeasons, isDraftLeague } from './leagueUi';
+import { canEditLeagueTeams, isBetweenSeasons, isDraftLeague, seasonName } from './leagueUi';
 
 type Props = {
     /** With the team being looked at first in `my_slot_ids`. */
@@ -63,7 +63,7 @@ export function LeagueTeamRoster({ state, token, userId, teamId, accoladesFor, o
 
     // Between seasons of brought teams, the last season's rosters and the next one's can both be opened
     const seasonLabel = !season || isDraftLeague(league.settings) || !isBetweenSeasons(state) ? null
-        : team ? `Season ${season.season_number}` : entry ? `Season ${season.season_number + 1}` : null;
+        : team ? seasonName(season) : entry ? `Season ${season.season_number + 1}` : null;
 
     return (
         <div className="flex flex-col gap-3">

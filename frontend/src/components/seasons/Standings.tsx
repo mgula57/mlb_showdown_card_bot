@@ -14,6 +14,8 @@ type StandingsProps = {
 	selectedTeamId?: number | null;
 	onTeamSelect?: (team: Team) => void;
 	isLoading?: boolean;
+	/** Stretches each division to the full width instead of laying them out in columns, for a panel with just one. */
+	fullWidth?: boolean;
 };
 
 const formatGamesBack = (gamesBack?: string): string => {
@@ -40,7 +42,7 @@ export function StandingsSkeleton() {
 	);
 }
 
-export default function Standings({ standingsEntries, selectedSportId, selectedTeamId, onTeamSelect, isLoading }: StandingsProps) {
+export default function Standings({ standingsEntries, selectedSportId, selectedTeamId, onTeamSelect, isLoading, fullWidth = false }: StandingsProps) {
 
 	// Flatten leagues into a single list of divisions, each rendered as its own card
 	const divisionStandings = standingsEntries.flatMap(([leagueAbbreviation, leagueStandings]) =>
@@ -54,8 +56,12 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 	// Managers need room beside the abbreviation: wider cards, tighter number columns
 	const hasManagers = divisionStandings.some(({ standing }) => standing.team_records?.some(record => record.manager));
 
+	const columns = fullWidth ? 'grid-cols-1'
+		: hasManagers ? 'grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))]'
+		: 'grid-cols-[repeat(auto-fill,minmax(300px,1fr))]';
+
 	return (
-		<div className={`grid gap-4 sm:mt-0 ${hasManagers ? 'grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(300px,1fr))]'}`}>
+		<div className={`grid gap-4 sm:mt-0 ${columns}`}>
 			{divisionStandings.map(({ leagueAbbreviation, standing }, index) => {
 				const showPoints = standing.team_records?.[0]?.showdown_points !== undefined;
 				const title = standing.division?.name_short || standing.division?.name || leagueAbbreviation;

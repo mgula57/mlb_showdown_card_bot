@@ -1,9 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
-    FaTrophy, FaArrowRotateLeft, FaChartLine, FaCalendarDays, FaBaseballBatBall,
-    FaTableList, FaRankingStar, FaSitemap, FaCheck, FaXmark, FaRightLeft, FaFire, FaSnowflake,
-    FaChevronRight, FaDiceD20, FaFileSignature, FaPlay,
+    FaTrophy, FaChartLine, FaCalendarDays, FaBaseballBatBall,
+    FaTableList, FaRankingStar, FaSitemap, FaRightLeft, FaFire, FaSnowflake,
+    FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
 import type { ChallengeStanding, SeasonSimSummary } from '../../../api/sim';
 import Standings from '../../seasons/Standings';
@@ -11,6 +11,7 @@ import { SimAwardsList } from './SimAwardsList';
 import { SimBracket } from './SimBracket';
 import { PostseasonReplayModal } from './PostseasonReplayModal';
 import { buildReplayRounds } from './postseasonReplay';
+import { SimResultHeader } from './SimResultHeader';
 import { SimSummaryTab } from './SimSummaryTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
@@ -24,36 +25,11 @@ import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
 import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
 import { useClubSeason } from './simClubSeason';
-import { describePostseasonExit } from './postseasonExit';
 import { radixTabTriggerClass } from '../../shared/tabStyles';
-import { SetBadge } from '../../shared/SetBadge';
 import { buttonClass } from '../../shared/buttonStyles';
-import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
-import { ordinal } from '../../../functions/formatters';
 
 const TAB_TRIGGER_CLASS = radixTabTriggerClass();
 
-type OutcomeTone = 'good' | 'mixed' | 'bad';
-
-/** Full class strings per outcome (Tailwind can't see classes assembled from a variable). */
-const OUTCOME_TONE_CLASSES: Record<OutcomeTone, { text: string; panel: string }> = {
-    good:  { text: 'text-(--green)', panel: 'border-(--green)/30 bg-(--green)/10 text-(--green)' },
-    mixed: { text: 'text-(--gold)',  panel: 'border-(--gold)/30 bg-(--gold)/10 text-(--gold)' },
-    bad:   { text: 'text-(--red)',   panel: 'border-(--red)/30 bg-(--red)/10 text-(--red)' },
-};
-
-/** One fact in the challenge standing row (attempt, budget, leaderboard). Clickable when it
- *  links somewhere. */
-function StandingTile({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
-    const className = 'flex flex-col text-left rounded-card border border-(--divider) bg-(--background-secondary) px-3 py-2';
-    return onClick ? (
-        <button type="button" onClick={onClick} className={`${className} hover:bg-(--background-tertiary) transition-colors cursor-pointer`}>
-            {children}
-        </button>
-    ) : (
-        <div className={className}>{children}</div>
-    );
-}
 const TAB_ICON_CLASS = 'text-[12px]';
 
 type Props = {
@@ -82,20 +58,20 @@ type Props = {
      *  place of the final outcome ("Won the World Series", "Missed the playoffs"), which isn't
      *  known yet. */
     inProgressLabel?: string;
+    /** `none` when the page around it already says whose season this is and how it's going, `slim`
+     *  when it still needs a line on that (see `SimResultHeader`). */
+    header?: 'full' | 'slim' | 'none';
     /** Fill the host's width instead of the centered page column, inside a detail page that stretches. */
     fullWidth?: boolean;
     /** Shown beside each team in the standings and the league-wide stat tables. */
     managers?: SimManagers;
 };
 
-export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, fullWidth = false, managers }: Props) {
+export function SimResult({ summary, challengeResult, challengeStanding, onOpenChallengeLeaderboard, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, managers }: Props) {
     const identityFor = useIdentity(summary);
-    const isOpenSim = (summary.season_games?.length ?? 0) > 0;
-    const isResumed = Object.keys(summary.seeded_records ?? {}).length > 0;
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
     const { team, games } = useClubSeason(summary, clubAbbr);
     const teamKey = team?.replaced_abbr ?? clubAbbr;
-    const teamName = team?.identity?.name || team?.identity?.abbreviation || 'Your team';
 
     // THE TEAM PERFORMANCE TAB'S PICK, UNTIL THE PAGE ITSELF MOVES TO ANOTHER TEAM
     const [picked, setPicked] = useState<{ from: string; teamKey: string } | null>(null);
@@ -106,7 +82,6 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     const standingsEntries = useStandingsEntries(summary, managers);
     const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
     const [isReplayOpen, setIsReplayOpen] = useState(false);
-    const postseasonExit = useMemo(() => describePostseasonExit(summary, teamKey), [summary, teamKey]);
 
     const gamesByMonth = useMemo(() => {
         type MonthGroup = { key: string; label: string; games: typeof games; wins: number; losses: number; temp: 'hot' | 'cold' | null };
@@ -164,123 +139,20 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     // CALLS WOULD BREAK THE RULES OF HOOKS THE MOMENT IT DID.
     if (!team) return null;
 
-    const outcome = inProgressLabel
-        ? inProgressLabel
-        : team.is_champion
-        ? 'Won the World Series'
-        : postseasonExit
-            ? `Lost ${postseasonExit.roundLabel.replace('NL ', '').replace('AL ', ' ')} to ${postseasonExit.opponentAbbr}`
-            : team.made_playoffs
-                ? 'Made the playoffs'
-                : 'Missed the playoffs';
-
-    // A CHALLENGE ATTEMPT IS COLORED BY ITS RESULT, SO A TITLE THAT STILL MISSED THE GOAL ISN'T GREEN.
-    // A SEASON STILL IN PROGRESS (E.G. A LIVE LEAGUE) READS AS 'mixed' UNTIL IT FINISHES.
-    const outcomeTone: OutcomeTone = inProgressLabel
-        ? 'mixed'
-        : challengeResult === 'failed'
-        ? 'bad'
-        : (team.is_champion || challengeResult === 'passed')
-        ? 'good'
-        : team.made_playoffs
-            ? 'mixed'
-            : 'bad';
-
     return (
-        <div className={`flex flex-col gap-2 py-4 w-full md:px-4 ${fullWidth ? '' : 'max-w-4xl lg:max-w-7xl mx-auto'}`}>
-            {/* Headline */}
-            <div className="px-4 flex items-center justify-between gap-3">
-                <div >
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                        <SetBadge set={summary.set} size="sm" />
-                        <p className="text-[10px] sm:text-[12px] text-(--text-tertiary)">
-                            {summary.year}
-                            {!isOpenSim && team.replaced_abbr ? ` · took over ${team.replaced_abbr}` : ''}
-                            {isResumed ? ' · resumed mid-season' : ''}
-                            {summary.real_stats_as_of ? ` (${new Date(summary.real_stats_as_of).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})` : ''}
-                        </p>
-                    </div>
-                    <h1 className="font-display-upright text-[28px] leading-none tabular-nums text-(--text-primary)">
-                        {team.wins}<span className="text-(--text-tertiary)">-</span>{team.losses}
-                        {team.is_champion && <FaTrophy className="inline ml-2 text-[18px] text-(--secondary)" />}
-                    </h1>
-                    <p className={`text-[10px] sm:text-[12px] ${OUTCOME_TONE_CLASSES[outcomeTone].text}`}>
-                        {teamName}
-                        {` ·  ${team.points} PTS`}
-                    </p>
-                </div>
-
-                <div className={`flex flex-col items-center space-y-0 px-2 sm:px-4 py-2 rounded-card border font-bold ${OUTCOME_TONE_CLASSES[outcomeTone].panel}`}>
-                    {challengeResult && (
-                        <div className={`text-[10px] sm:text-[12px] text-tertiary flex items-center gap-1 `}>
-                            {challengeResult === 'passed' ? <FaCheck /> : <FaXmark />}
-                            {challengeResult === 'passed' ? 'Challenge passed' : 'Challenge failed'}
-                        </div>
-                    )}
-                    <div className="text-[12px] sm:text-[14px]">
-                        {team.division && team.division_rank
-                            ? `${ordinal(team.division_rank)} in the ${team.division}`
-                            : ''}
-                    </div>
-                    <div className={`text-[10px] sm:text-[12px] text-tertiary`}>
-                        {outcome}
-                    </div>
-                    {(onTryAgain || onRunAgain) && (
-                        <button
-                            type="button"
-                            onClick={onTryAgain ?? onRunAgain}
-                            className={buttonClass('secondary', 'sm', 'mt-1 px-3! py-1! text-[10px]! sm:text-[12px]!')}
-                        >
-                            <FaArrowRotateLeft className="text-[10px]" />
-                            {onTryAgain ? 'Edit and try again' : 'Run again'}
-                        </button>
-                    )}
-                </div>
-
-            </div>
-
-            {challengeStanding && (
-                <div className="mx-4 flex flex-wrap items-stretch gap-2 text-[12px]">
-                    <StandingTile>
-                        <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>Attempt</span>
-                        <span className="font-bold text-(--text-primary)">#{challengeStanding.attempts}</span>
-                    </StandingTile>
-                    <StandingTile>
-                        <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>Budget</span>
-                        <span className="font-bold text-(--text-primary) tabular-nums">
-                            {challengeStanding.roster_points ?? '?'}
-                            {challengeStanding.pts_limit != null && (
-                                <span className="font-semibold text-(--text-tertiary)"> / {challengeStanding.pts_limit} pts</span>
-                            )}
-                        </span>
-                        {challengeStanding.pts_limit != null && challengeStanding.roster_points != null && (
-                            <span className="text-[10px] text-(--text-tertiary)">
-                                {challengeStanding.pts_limit - challengeStanding.roster_points >= 0
-                                    ? `${challengeStanding.pts_limit - challengeStanding.roster_points} under cap`
-                                    : `${challengeStanding.roster_points - challengeStanding.pts_limit} over cap`}
-                            </span>
-                        )}
-                    </StandingTile>
-                    {(() => {
-                        const inner = (
-                            <>
-                                <span className={`flex items-center gap-1 ${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>
-                                    Leaderboard
-                                    {onOpenChallengeLeaderboard && <FaChevronRight className="text-[8px]" />}
-                                </span>
-                                <span className="font-bold text-(--text-primary)">
-                                    {challengeStanding.rank != null
-                                        ? `${ordinal(challengeStanding.rank)} of ${challengeStanding.entrants}`
-                                        : `${challengeStanding.entrants} entered`}
-                                </span>
-                                <span className={`text-[10px] font-bold ${challengeStanding.is_best ? 'text-(--success)' : 'text-(--text-tertiary)'}`}>
-                                    {challengeStanding.is_best ? 'New personal best' : "Didn't beat your best"}
-                                </span>
-                            </>
-                        );
-                        return <StandingTile onClick={onOpenChallengeLeaderboard}>{inner}</StandingTile>;
-                    })()}
-                </div>
+        <div className={`flex flex-col gap-3 w-full md:px-4 ${header === 'none' ? 'pb-4' : 'py-4'} ${fullWidth ? '' : 'max-w-4xl lg:max-w-7xl mx-auto'}`}>
+            {header !== 'none' && (
+                <SimResultHeader
+                    summary={summary}
+                    team={team}
+                    variant={header}
+                    manager={managers?.[teamKey]}
+                    inProgressLabel={inProgressLabel}
+                    challengeResult={challengeResult}
+                    challengeStanding={challengeStanding}
+                    onOpenChallengeLeaderboard={onOpenChallengeLeaderboard}
+                    action={onTryAgain ? { label: 'Edit and try again', onClick: onTryAgain } : onRunAgain && { label: 'Run again', onClick: onRunAgain }}
+                />
             )}
 
             <Tabs.Root defaultValue="summary" className="flex flex-col">
@@ -308,7 +180,7 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
 
                 {/* Summary */}
                 <Tabs.Content value="summary" className="focus:outline-none px-4 pt-3">
-                    <SimSummaryTab summary={summary} teamKey={teamKey} managers={managers} />
+                    <SimSummaryTab summary={summary} teamKey={teamKey} hasKpisAbove={header === 'full'} managers={managers} />
                 </Tabs.Content>
 
                 {/* Schedule */}
@@ -450,18 +322,23 @@ export function SimResult({ summary, challengeResult, challengeStanding, onOpenC
     );
 }
 
-/** Placeholder shaped like `SimResult` (record headline, KPI row, two panels) while a finished
+/** Placeholder shaped like `SimResult` (header, two panels) while a finished
  *  sim's summary loads, shared by the team and season sim views. */
 export function SimResultSkeleton() {
     return (
         <div aria-label="Loading results" className="flex flex-col gap-4 py-4 max-w-4xl lg:max-w-7xl mx-auto w-full md:px-4 animate-pulse">
-            <div className="px-4 space-y-2">
-                <div className="h-3 w-40 rounded-plate bg-(--background-tertiary)" />
-                <div className="h-7 w-24 rounded-plate bg-(--background-tertiary)" />
-                <div className="h-3 w-32 rounded-plate bg-(--background-tertiary)" />
-            </div>
-            <div className="px-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-16 rounded-card bg-(--background-tertiary)" />)}
+            <div className="@container px-4">
+                <div className="flex items-center justify-between gap-5">
+                    <div className="space-y-2 @5xl:w-60">
+                        <div className="h-3 w-40 rounded-plate bg-(--background-tertiary)" />
+                        <div className="h-5 w-48 rounded-plate bg-(--background-tertiary)" />
+                        <div className="h-7 w-24 rounded-plate bg-(--background-tertiary)" />
+                    </div>
+                    <div className="hidden @5xl:grid flex-1 grid-cols-6 gap-2">
+                        {Array.from({ length: 6 }, (_, i) => <div key={i} className="h-16 rounded-card bg-(--background-tertiary)" />)}
+                    </div>
+                    <div className="h-16 w-36 rounded-card bg-(--background-tertiary)" />
+                </div>
             </div>
             <div className="px-4 grid md:grid-cols-2 gap-3">
                 <div className="h-64 rounded-card bg-(--background-tertiary)" />

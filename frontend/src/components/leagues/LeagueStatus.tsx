@@ -7,6 +7,7 @@ import { Heading } from '../shared/Heading';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { PostseasonRounds } from './season/PostseasonRounds';
 import { SeasonChampion } from './season/SeasonChampion';
+import { SeasonLabel } from './season/SeasonLabel';
 import { gamesPlayed, teamPlace } from './season/seasonProgress';
 import { leaguePhase } from './leaguePhase';
 import { isDraftLeague, isPastDeadline, leagueChampion, readyCount } from './leagueUi';
@@ -52,7 +53,7 @@ export function SeasonStatus({ state, shown }: { state: LeagueState; shown: Leag
     }
 
     const champion = leagueChampion(state, shown);
-    const label = `Season ${season.season_number}`;
+    const label = <SeasonLabel season={season} />;
     if (season.job_status === 'running') {
         const round = shown?.status === 'postseason' ? currentRound(shown.summary) : null;
         return <StatusLine label={label} title={title} progress={progress}>{[round && `From the ${round.label}`, `${season.job_progress} games played`].filter(Boolean).join(' · ')}</StatusLine>;
@@ -84,7 +85,7 @@ function StatusLabel({ children }: { children: ReactNode }) {
 }
 
 type StatusLineProps = {
-    label: string;
+    label: ReactNode;
     title: string;
     /** Done and total, for a bar. */
     progress?: [number, number];

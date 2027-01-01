@@ -9,6 +9,7 @@ import { SimDiceRoll } from '../../team_builder/sim/SimDiceRoll';
 import { currentRound, type RoundProgress } from '../../team_builder/sim/postseasonProgress';
 import { LeagueStatus, StatusLine } from '../LeagueStatus';
 import { errorMessage } from '../leagueUi';
+import { SeasonLabel } from './SeasonLabel';
 
 const REGULAR_TARGETS: ChoiceCardOption<SimTarget>[] = [
     { value: 'day', label: 'One day', detail: 'The next day of games' },
@@ -86,7 +87,7 @@ export function SimSeasonModal({ state, season, shown, isWaitingForReplay, token
             <div className="flex flex-col gap-5 p-4">
                 <div className="flex flex-col gap-2" aria-live="polite">
                     {isWaitingForReplay && !isRunning
-                        ? <StatusLine label={`Season ${season.season_number}`} title="Games played" progress={[1, 1]}>Getting the results ready</StatusLine>
+                        ? <StatusLine label={<SeasonLabel season={season} />} title="Games played" progress={[1, 1]}>Getting the results ready</StatusLine>
                         : <LeagueStatus state={state} shown={shown} />}
                 </div>
                 {isPlaying ? (

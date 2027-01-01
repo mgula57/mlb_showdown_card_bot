@@ -43,12 +43,13 @@ leagues_bp = Blueprint('leagues', __name__)
 
 _MAX_EDITIONS = 10
 _LEAGUE_NAME_MAX = 80
+_SEASON_NAME_MAX = 40
 _DISPLAY_NAME_MAX = 40
 _OPEN_LEAGUES_LIMIT = 24
 _MAX_TEAMS_CHECKED = 100
 # WHAT THE COLOR PICKER SENDS: `rgb(r, g, b)` OR HEX
 _COLOR_PATTERN = re.compile(r'#(?:[0-9a-f]{3}|[0-9a-f]{6})|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)', re.IGNORECASE)
-_PRIVATE_POOL_ERROR = "A public league can't use a private or unpublished release. Publish it, or keep the league invite only."
+_PRIVATE_POOL_ERROR = "A league anyone can view can't use a private or unpublished release. Publish it, or keep the league invite only."
 
 
 class _ApiError(Exception):
@@ -134,6 +135,11 @@ def _parse_card_pool(db: PostgresDB, payload: dict, settings: LeagueSettings, is
     if len(showdown_sets) != 1:
         raise _ApiError('Every edition in a league must use the same Showdown set')
     return LeagueCardPool.from_settings(settings, showdown_sets.pop(), edition_ids)
+
+
+def _is_viewable(visibility: Optional[str]) -> bool:
+    """Whether anyone can look at a league, so its card pool has to be one anyone may see."""
+    return visibility in ('viewable', 'public')
 
 
 def _parse_access(payload: dict) -> dict:
@@ -229,13 +235,13 @@ class _LeagueContext:
         return True
 
     @property
-    def is_public(self) -> bool:
-        """Listed and viewable by anyone. A card pool that has since gone private hides the league too."""
-        return self.league['visibility'] == 'public' and self.league['is_pool_shared']
+    def is_open_to_view(self) -> bool:
+        """Viewable by anyone. A card pool that has since gone private hides the league too."""
+        return _is_viewable(self.league['visibility']) and self.league['is_pool_shared']
 
     @property
     def can_view(self) -> bool:
-        return self.is_public or self.is_member
+        return self.is_open_to_view or self.is_member
 
     def can_view_team(self, db: PostgresDB, team_id: str) -> bool:
         """Any team that has played a season here, for anyone who can view the league. The teams entered for the next
@@ -351,6 +357,7 @@ class _LeagueContext:
             'join_requests': db.get_league_join_requests(self.league['league_id'])
                              if self.is_commissioner and self.league['status'] == 'open' else [],
             'season': LeagueSeasonAwards(season).visible_season() if season else None,
+            'seasons': db.get_league_season_names(self.league['league_id']),
             'teams': db.get_league_teams(season['season_id']) if season else [],
             # LEAGUES WITHOUT A DRAFT: WHO HAS A TEAM IN FOR THE NEXT SEASON
             'entries': self.entries(db),
@@ -669,7 +676,7 @@ def create_league():
     colors = _parse_colors(payload)
 
     with PostgresDB() as db:
-        card_pool = _parse_card_pool(db, payload, settings, is_public=access.get('visibility') == 'public')
+        card_pool = _parse_card_pool(db, payload, settings, is_public=_is_viewable(access.get('visibility')))
         _check_pool_size(db, card_pool, settings, settings.team_count)
 
         join_code = JoinCode.generate(db.is_league_join_code_taken)
@@ -741,7 +748,10 @@ def join_league(league_id: str):
     """Join (or ask to join) a public league without its code."""
     payload = request.get_json(silent=True) or {}
     with PostgresDB() as db:
-        body, status = _LeagueContext.load_for_viewer(db, league_id).join(db, payload.get('display_name'))
+        context = _LeagueContext.load_for_viewer(db, league_id)
+        if context.league['visibility'] != 'public' and not context.is_member:
+            raise _ApiError("You need an invite to join this league. Ask the commissioner for the code or link.", 403)
+        body, status = context.join(db, payload.get('display_name'))
         return jsonify(body), status
 
 
@@ -853,8 +863,8 @@ def update_league(league_id: str):
         if uses_club_looks is not None and not isinstance(uses_club_looks, bool):
             raise _ApiError('uses_club_looks must be true or false')
         if any(payload.get(key) for key in ('settings', 'showdown_set', 'edition_ids')):
-            _change_rules(db, context, payload, is_public=access.get('visibility', context.league['visibility']) == 'public')
-        elif access.get('visibility') == 'public' and not context.league['is_pool_shared']:
+            _change_rules(db, context, payload, is_public=_is_viewable(access.get('visibility', context.league['visibility'])))
+        elif _is_viewable(access.get('visibility')) and not context.league['is_pool_shared']:
             raise _ApiError(_PRIVATE_POOL_ERROR)
         db.update_league(league_id, name=name, uses_club_looks=uses_club_looks, **access, **colors)
         updated = _LeagueContext.load(db, league_id)
@@ -1462,6 +1472,25 @@ def get_season(league_id: str, season_number: int):
         return jsonify(_season_payload(context, db, context.season(db, season_number))), 200
 
 
+@leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>', methods=['PATCH'])
+@require_auth
+@_json_errors
+def update_season(league_id: str, season_number: int):
+    """`{"name": text, or null for its number, "is_test": true | false}`, either or both, at any time. A test season
+    stays as it is but is left out of the league's history."""
+    payload = request.get_json(silent=True) or {}
+    with PostgresDB() as db:
+        context = _LeagueContext.load(db, league_id, require_commissioner=True)
+        season = context.season(db, season_number)
+        name, is_test = payload.get('name', season['name']), payload.get('is_test', season['is_test'])
+        if not isinstance(is_test, bool):
+            raise _ApiError('is_test must be true or false')
+        if 'name' in payload:
+            name = _clean_name(name, 'Season name', _SEASON_NAME_MAX) if str(name or '').strip() else None
+        db.update_league_season_details(season['season_id'], name, is_test)
+        return jsonify(_season_payload(context, db, context.season(db, season_number))), 200
+
+
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/config', methods=['PUT'])
 @require_auth
 @_json_errors
@@ -1692,7 +1721,7 @@ def league_history_standings(league_id: str):
 @require_auth
 @_json_errors
 def league_history_totals(league_id: str):
-    """Every season added up: all-time standings, career, single-season and award leaders, and the record book."""
+    """Every season but the test ones added up: all-time standings, career, single-season and award leaders, and the record book."""
     with PostgresDB() as db:
         context = _LeagueContext.load_for_viewer(db, league_id)
         _fill_missing_totals(db, context.league)

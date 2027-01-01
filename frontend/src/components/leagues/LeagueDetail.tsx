@@ -63,7 +63,7 @@ function findTeam({ teams, entries }: LeagueState, key: string | undefined): Lea
 
 /** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Team report /
  *  History / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
- *  public league sees the same page read-only, with a Join button while it has seats. */
+ *  public league sees the same page read-only, with a Join button while it has seats and doesn't need an invite. */
 export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack, onBackOr }: Props) {
     const [isRunning, setIsRunning] = useState(false);
     const { data: loaded, setData, error, refresh } = usePolling<LeagueState>(() => fetchLeague(token, leagueId), isRunning ? RUNNING_POLL_MS : POLL_MS, [leagueId]);
@@ -111,7 +111,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
 
     const { league, is_commissioner: isCommissioner, my_slot_ids: mySlotIds, slots } = state;
     const isVisitor = mySlotIds.length === 0;
-    const canJoin = isVisitor && league.status === 'open' && slots.length < league.settings.team_count;
+    const canJoin = isVisitor && league.visibility === 'public' && league.status === 'open' && slots.length < league.settings.team_count;
 
     const isDraft = isDraftLeague(league.settings);
 
@@ -120,7 +120,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
             <LeagueDraftScreen
                 state={{ ...state, league: leagueInSeason(league, season) }}
                 token={token}
-                onBack={() => onNavigate(base)}
+                onClose={() => onNavigate(base)}
                 onOpenBigBoard={() => onNavigate(`${base}/board`)}
                 onComplete={refresh}
             />
@@ -194,7 +194,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
             {pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
                 <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} onBack={() => onNavigate(`${base}/history`)} />
             ) : pastSeasonNumber !== null ? (
-                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
+                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} isCommissioner={isCommissioner} onChange={refresh} onBack={() => onNavigate(`${base}/history`)} />
             ) : (
                 <>
                     {activeTab === 'teams' && (openedTeamId ? (

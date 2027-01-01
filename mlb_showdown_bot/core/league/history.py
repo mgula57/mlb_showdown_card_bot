@@ -45,9 +45,15 @@ class LeagueHistory:
     SERIES_LABELS = {'CS': 'Championship Series MVP', 'WS': 'World Series MVP'}
 
     def __init__(self, team_rows: list[dict]) -> None:
-        """`team_rows` are `get_league_team_seasons`', every season's."""
-        self.teams = team_rows
+        """`team_rows` are `get_league_team_seasons`', every season's. Test seasons only show on a card's own page
+        (`card`), and never count toward anything."""
+        self.test_seasons = {row['season_number'] for row in team_rows if row['is_test']}
+        self.teams = self._counted(team_rows)
         self.team_by_season = {(row['season_number'], row['slot_id']): row for row in team_rows}
+
+    def _counted(self, rows: list[dict]) -> list[dict]:
+        """The `rows` that aren't from a test season."""
+        return [row for row in rows if row['season_number'] not in self.test_seasons]
 
     @property
     def _finished(self) -> list[dict]:
@@ -87,13 +93,14 @@ class LeagueHistory:
 
     @staticmethod
     def _season_line(row: dict) -> dict:
-        return {key: row[key] for key in ('season_number', 'status', 'wins', 'losses', 'finish', 'playoff_seed', 'is_division_winner',
+        return {key: row[key] for key in ('season_number', 'season_name', 'status', 'wins', 'losses', 'finish', 'playoff_seed', 'is_division_winner',
                                           'name', 'abbreviation', 'user_id', 'manager')}
 
     # MARK: Leaders
 
     def leaders(self, player_rows: list[dict]) -> dict[str, list[dict]]:
         """`career` and `season` boards from every regular-season player row. A player's cards are each their own entry."""
+        player_rows = self._counted(player_rows)
         careers: dict[str, list[dict]] = defaultdict(list)
         for row in player_rows:
             careers[row['card_id']].append(row)
@@ -191,6 +198,8 @@ class LeagueHistory:
         for key, player_type in self.AWARD_BOARDS.items():
             won: dict[str, list[dict]] = defaultdict(list)
             for season_number, season in sorted(awards.items()):
+                if season_number in self.test_seasons:
+                    continue
                 for winner in season.get(key) or []:
                     player = winner['player']
                     rows = rows_by_card.get((season_number, player['id']))
@@ -248,7 +257,7 @@ class LeagueHistory:
     # MARK: Cards
 
     def card(self, rows: list[dict], season_sums: list[dict], years: dict[str, int], awards: dict[int, Optional[dict]]) -> dict:
-        """One card's whole time in the league, whichever teams had it. `rows` are its own, both stages, oldest first;
+        """One card's whole time in the league, whichever teams had it. Test seasons are listed, but aren't in its totals or awards. `rows` are its own, both stages, oldest first;
         `season_sums` each season's league totals; `years` the stats year each season uses; `awards` each season's
         (`with_gold_gloves`)."""
         league = {
@@ -265,6 +274,8 @@ class LeagueHistory:
             regular, postseason = stages.get(LeagueSeasonTotals.REGULAR), stages.get(LeagueSeasonTotals.POSTSEASON)
             seasons.append({
                 'season_number': season_number,
+                'season_name': team['season_name'],
+                'is_test': team['is_test'],
                 'slot_id': slot_id,
                 'team': {key: team[key] for key in ('team_id', 'name', 'abbreviation', 'primary_color', 'secondary_color')},
                 'manager': team['manager'],
@@ -274,8 +285,8 @@ class LeagueHistory:
         return {
             **{key: rows[-1][key] for key in ('card_id', 'card_source', 'card_year', 'card_team', 'name', 'player_type', 'points', 'command')},
             'seasons': seasons,
-            'regular': self._total(rows, LeagueSeasonTotals.REGULAR),
-            'postseason': self._total(rows, LeagueSeasonTotals.POSTSEASON),
+            'regular': self._total(self._counted(rows), LeagueSeasonTotals.REGULAR),
+            'postseason': self._total(self._counted(rows), LeagueSeasonTotals.POSTSEASON),
             'awards': self._card_awards(rows[-1]['card_id'], awards),
         }
 
@@ -287,6 +298,8 @@ class LeagueHistory:
     def _card_awards(self, card_id: str, awards: dict[int, Optional[dict]]) -> list[dict]:
         won = []
         for season_number, season in sorted(awards.items(), reverse=True):
+            if season_number in self.test_seasons:
+                continue
             season = season or {}
             for key, label in self.AWARD_LABELS.items():
                 won += [{'season_number': season_number, 'label': label} for winner in season.get(key) or [] if winner['player']['id'] == card_id]

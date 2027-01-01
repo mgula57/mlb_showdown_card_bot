@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { FaAward, FaXmark } from 'react-icons/fa6';
+import { FaAward } from 'react-icons/fa6';
 import { fetchLeaguePlayer, fetchPlayerGames, type LeaguePlayer, type LeaguePlayerGame, type LeaguePlayerSeason } from '../../../api/leagues';
 import { formatShortDate } from '../../../functions/formatters';
 import { usePolling } from '../../../hooks/usePolling';
 import { CardThumbnailSkeleton } from '../../cards/CardThumbnail';
 import { BasicDataTable } from '../../shared/BasicDataTable';
-import { buttonClass } from '../../shared/buttonStyles';
 import { choiceClass } from '../../shared/choiceStyles';
 import { EmptyState } from '../../shared/EmptyState';
 import { FullScreenPage, FullScreenTopBar } from '../../shared/FullScreenPage';
@@ -18,7 +17,8 @@ import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { COLUMN_LABELS, formatStat } from '../../team_builder/sim/simStatColumns';
 import { ROUND_ORDER, roundLabel } from '../../team_builder/sim/roundLabel';
-import { leagueTeamIdentity } from '../leagueUi';
+import { leagueTeamIdentity, seasonName } from '../leagueUi';
+import { SeasonLabel } from '../season/SeasonLabel';
 import { LeagueCardImage } from './LeagueCardImage';
 import { ReportSkeleton } from './ReportSkeleton';
 import { playerCardName } from './reportLabels';
@@ -40,6 +40,8 @@ const LEAGUE_RELATIVE_STATS = ['ops+', 'wRC+'];
 const statLabel = (key: string) => COLUMN_LABELS[key] ?? key.toUpperCase();
 const seasonKey = (season: LeaguePlayerSeason) => `${season.season_number}:${season.slot_id}`;
 
+const labelled = ({ season_number, season_name, is_test }: LeaguePlayerSeason) => ({ season_number, name: season_name, is_test });
+
 type Props = {
     leagueId: string;
     leagueName: string;
@@ -56,9 +58,8 @@ export function LeaguePlayerPage({ leagueId, leagueName, cardId, token, hidesRes
     const card = hidesResults ? null : data;
     return (
         <FullScreenPage>
-            <FullScreenTopBar>
+            <FullScreenTopBar onClose={onExit} closeLabel="Close player">
                 <span className="min-w-0 flex-1 truncate text-[13px] text-(--text-secondary)">{leagueName}</span>
-                <button type="button" onClick={onExit} className={buttonClass('secondary', 'md')}><FaXmark aria-hidden /> Exit</button>
             </FullScreenTopBar>
             <div className="mx-auto w-full max-w-screen-2xl px-4 pt-6 pb-16 sm:px-6">
                 {error ? <InlineError size="md">{error}</InlineError> : (
@@ -120,7 +121,7 @@ function SeasonLines({ stage, playerType, seasons, total }: { stage: Stage; play
         return stats ? [{ key: seasonKey(season), stats, season }] : [];
     }), [seasons, stage]);
     const columns = useMemo<ColumnDef<StatRow, unknown>[]>(() => [
-        { id: 'season', accessorFn: row => row.season.season_number, header: 'Season', meta: { className: 'tabular-nums whitespace-nowrap' }, cell: ({ row }) => row.original.season.season_number },
+        { id: 'season', accessorFn: row => row.season.season_number, header: 'Season', meta: { className: 'tabular-nums whitespace-nowrap max-w-48' }, cell: ({ row: { original: { season } } }) => <SeasonLabel season={labelled(season)} /> },
         { id: 'team', accessorFn: row => row.season.team.abbreviation, header: 'Team', meta: { className: 'whitespace-nowrap' }, cell: ({ row: { original: { season } } }) => (
             <span className="flex items-center gap-1.5"><TeamChip size="sm" team={leagueTeamIdentity(season.team)} /><ManagerName manager={season.manager} className="max-w-32" /></span>
         ) },
@@ -179,7 +180,7 @@ function GameLog({ leagueId, cardId, seasons, token }: { leagueId: string; cardI
             <div className="flex flex-wrap gap-1.5">
                 {seasons.map(option => (
                     <button key={seasonKey(option)} type="button" onClick={() => setSelectedKey(seasonKey(option))} className={choiceClass(option === season, 'sm')}>
-                        Season {option.season_number}{isSplit(option) && ` · ${option.team.abbreviation}`}
+                        {seasonName(labelled(option))}{isSplit(option) && ` · ${option.team.abbreviation}`}
                     </button>
                 ))}
             </div>

@@ -173,7 +173,7 @@ def pitcher_row(slot: str, card_id: str, role: str, earned: int, expected_hr: fl
 
 
 def team_row(slot: str, wins: int, scored: int, allowed: int, number: int = 1, **more) -> dict:
-    return {'season_number': number, 'season_id': 's', 'slot_id': slot, 'team_id': f't{slot}', 'team_key': slot.upper(), 'abbreviation': slot.upper(), 'name': f'Team {slot}', 'user_id': 'u', 'display_name': slot, 'manager': f'@{slot}',
+    return {'season_number': number, 'season_name': None, 'is_test': False, 'season_id': 's', 'slot_id': slot, 'team_id': f't{slot}', 'team_key': slot.upper(), 'abbreviation': slot.upper(), 'name': f'Team {slot}', 'user_id': 'u', 'display_name': slot, 'manager': f'@{slot}',
             'primary_color': None, 'secondary_color': None, 'status': 'complete', 'wins': wins, 'losses': 162 - wins, 'runs_scored': scored, 'runs_allowed': allowed, 'is_division_winner': False,
             'playoff_seed': None, 'finish': None, 'postseason_wins': 0, 'postseason_losses': 0, 'longest_win_streak': 5, 'longest_losing_streak': 4, **more}
 
@@ -406,6 +406,42 @@ trophies = history.with_gold_gloves({1: {'mvp': [{'player': {'id': 'steady', 'te
 boards = {board['key']: board for board in history.award_leaders(trophies, gloves)}
 check("awards add up over seasons and teams", [(entry['card_id'], entry['value'], entry['seasons'], len(entry['teams'])) for entry in boards['gold_gloves']['entries']] == [('slick', 2, [1, 2], 2)], boards)
 check("only awards somebody won", list(boards) == ['mvp', 'gold_gloves'], list(boards))
+
+# ----------------------------------------------------------
+print("\nTEST SEASONS")
+
+
+def league_with(*test_seasons: int) -> LeagueHistory:
+    """`a` wins 90, 120 and 70 games over three seasons, with a title in the second."""
+    return LeagueHistory([
+        team_row(slot, wins, 700, 600, number, is_test=number in test_seasons, **({'finish': 'CHAMPION', 'playoff_seed': 1} if (slot, number) == ('a', 2) else {}))
+        for number, wins_by_slot in ((1, {'a': 90, 'b': 72}), (2, {'a': 120, 'b': 42}), (3, {'a': 70, 'b': 92})) for slot, wins in wins_by_slot.items()
+    ])
+
+
+def titles(league: LeagueHistory) -> tuple[int, int]:
+    team = next(team for team in league.standings() if team['slot_id'] == 'a')
+    return team['wins'], team['championships']
+
+
+across = [{**rows[0], 'season_number': number, 'season_id': f's{number}'} for number in (1, 2, 3)]
+mvps = {number: {'mvp': [{'player': {'id': 'x-1998', 'team': 'A'}}]} for number in (1, 2, 3)}
+years = {f's{number}': 2001 for number in (1, 2, 3)}
+tested, real = league_with(2), league_with()
+check("a test between two seasons doesn't count in the standings", titles(tested) == (160, 0), titles(tested))
+check("and unmarking it brings it back", titles(real) == (280, 1), titles(real))
+check("nor in the season by season", all([line['season_number'] for line in team['seasons']] == [1, 3] for team in tested.standings()))
+check("nor in records", {row['label']: row['value'] for row in tested.records({})}['Most wins'] == '92', tested.records({}))
+boards = {span: {board['key']: board['entries'] for board in found} for span, found in tested.leaders(across).items()}
+check("nor in career or season leaders", (boards['career']['hr'][0]['value'], len(boards['season']['hr'])) == (80, 2), boards['career']['hr'])
+check("nor in award leaders", tested.award_leaders(mvps, across)[0]['entries'][0]['seasons'] == [1, 3], tested.award_leaders(mvps, across))
+card = tested.card(across, [], years, mvps)
+check("a card's page lists it, marked", [(season['season_number'], season['is_test']) for season in card['seasons']] == [(3, False), (2, True), (1, False)], card['seasons'])
+check("without adding it up", (card['regular']['hr'], [award['season_number'] for award in card['awards']]) == (80, [3, 1]), card['awards'])
+card = tested.card([across[1]], [], years, {2: mvps[2]})
+check("a card that only played in a test still has a page", (len(card['seasons']), card['regular'], card['awards']) == (1, None, []), card)
+empty = league_with(1, 2, 3)
+check("a league of only tests has no history", (empty.standings(), empty.leaders(across), empty.award_leaders(mvps, across), empty.records({})) == ([], {'career': [], 'season': []}, [], []))
 
 
 def award_season(status: str, **settings) -> dict:

@@ -6,7 +6,7 @@ import { useSiteSettings } from '../shared/SiteSettingsContext';
 import { useLeagueLookDraft } from '../../hooks/useLeagueLookDraft';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
 import { createLeague, DEFAULT_LEAGUE_SETTINGS, type LeagueAccess, type LeagueRulesSnapshot, type LeagueState } from '../../api/leagues';
-import { errorMessage, leaguePoolSource } from './leagueUi';
+import { VISIBILITY_LABEL, errorMessage, leaguePoolSource } from './leagueUi';
 import { availableSet, leagueRulesProblems } from './ruleHelpers';
 import { CpuFillField } from './CpuFillField';
 import { LeagueAccessFields } from './LeagueAccessFields';
@@ -101,7 +101,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
                                 <LeagueAccessFields access={access} onChange={patch => setAccess(prev => ({ ...prev, ...patch }))} />
                             </>
                         ),
-                        summary: [!!settings.cpu_fill && 'CPU fill', access.visibility === 'public' ? 'Public' : 'Invite only', access.requires_approval && 'Approval'],
+                        summary: [!!settings.cpu_fill && 'CPU fill', VISIBILITY_LABEL[access.visibility], access.requires_approval && 'Approval'],
                     }}
                 />
             </div>

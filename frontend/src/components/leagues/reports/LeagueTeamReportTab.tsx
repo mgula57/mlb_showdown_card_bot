@@ -15,7 +15,8 @@ import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { ViewTeamButton } from '../LeagueTeamLink';
-import { leagueTeamIdentity } from '../leagueUi';
+import { leagueTeamIdentity, seasonName } from '../leagueUi';
+import { TestSeasonPlate } from '../season/SeasonLabel';
 import { FINISH_LABEL, VERDICT, runsColor, signedPoints, signedRuns, winLoss } from './reportLabels';
 import { playerColumn } from './playerColumn';
 import { ReportSkeleton } from './ReportSkeleton';
@@ -79,10 +80,12 @@ export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId
                 />
                 <CustomSelect
                     size="sm"
-                    className="w-36"
+                    className="w-44"
                     value={String(shownSeason)}
                     onChange={value => onSelect(Number(value), shownSlot, activeView)}
-                    options={Array.from({ length: latestPlayed }, (_, i) => ({ value: String(latestPlayed - i), label: `Season ${latestPlayed - i}` }))}
+                    options={state.seasons.filter(option => option.season_number <= latestPlayed).reverse().map(option => ({
+                        value: String(option.season_number), label: seasonName(option), trailing: option.is_test && <TestSeasonPlate />,
+                    }))}
                 />
             </div>
             {error ? <InlineError size="md">{error}</InlineError> : report ? (

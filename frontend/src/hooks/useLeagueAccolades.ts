@@ -14,9 +14,11 @@ export function useLeagueAccolades(state: LeagueState | null, shown: LeagueSeaso
     const season = state?.season;
     // The last season whose result can be shown
     const lastFinished = season ? season.season_number - (shown?.status === 'complete' ? 0 : 1) : 0;
+    // Marking a season as a test, or taking that back, changes what counts
+    const testSeasons = state?.seasons.filter(({ is_test }) => is_test).map(({ season_number }) => season_number).join();
     // A nice-to-have: without it, the page just has no accolades
     const { data: standings } = usePolling<LeagueAllTimeTeam[]>(
-        () => (leagueId && lastFinished > 0 ? fetchLeagueAllTimeStandings(token, leagueId) : Promise.resolve([])), null, [leagueId, lastFinished],
+        () => (leagueId && lastFinished > 0 ? fetchLeagueAllTimeStandings(token, leagueId) : Promise.resolve([])), null, [leagueId, lastFinished, testSeasons],
     );
     return useCallback(slotId => {
         const slot = slots?.find(({ slot_id }) => slot_id === slotId);

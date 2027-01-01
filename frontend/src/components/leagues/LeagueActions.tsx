@@ -87,6 +87,7 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
 
         if (!season) {
             if (onJoin) return { actions: [{ key: 'join', label: 'Join', icon: <FaRightToBracket className="text-[11px]" />, onClick: onJoin }] };
+            if (isVisitor && state.league.visibility === 'viewable') return { actions: [], note: 'You need an invite to join this league.' };
             if (!isCommissioner) return { actions: [] };
             const action = serverAction('start', isDraft ? 'Start draft' : 'Start season 1', <FaPlay className="text-[11px]" />,
                 () => (isDraft ? startDraft(token, leagueId, 1) : startWithEnteredTeams(token, leagueId, 1)), onStarted);

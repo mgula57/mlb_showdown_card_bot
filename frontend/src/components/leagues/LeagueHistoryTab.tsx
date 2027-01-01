@@ -12,6 +12,7 @@ import { choiceClass } from '../shared/choiceStyles';
 import { leagueRuleChanges } from './ruleHelpers';
 import { AllTimeStandings } from './reports/AllTimeStandings';
 import { LeagueLeaders } from './reports/LeagueLeaders';
+import { SeasonLabel } from './season/SeasonLabel';
 import { LeagueRecords } from './reports/LeagueRecords';
 import { ReportSkeleton } from './reports/ReportSkeleton';
 
@@ -107,6 +108,9 @@ function SeasonList({ leagueId, token, onOpenSeason }: Pick<Props, 'leagueId' | 
                             <div className="font-display-upright text-[22px] leading-none tabular-nums text-(--text-primary)">{season.season_number}</div>
                         </div>
                         <div className="flex-1 min-w-0">
+                            {(season.name || season.is_test) && (
+                                <div className="text-[12px] font-semibold text-(--text-secondary)"><SeasonLabel season={season} /></div>
+                            )}
                             {season.champion_name ? (
                                 <>
                                     <div className="flex items-center gap-2 min-w-0">

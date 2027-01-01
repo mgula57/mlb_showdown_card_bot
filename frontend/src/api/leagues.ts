@@ -126,9 +126,9 @@ export type LeagueRulesSnapshot = {
 export type LeagueRuleUpdate = { changed_at: string; rules: LeagueRulesSnapshot };
 
 export type LeagueStatus = 'open' | 'active' | 'archived';
-/** Who can find a league: `invite` needs its code or link, `public` is listed while it has seats and
- *  viewable by anyone signed in. */
-export type LeagueVisibility = 'invite' | 'public';
+/** Who can find a league: `invite` needs its code or link, `viewable` lets anyone signed in look but needs the code to
+ *  join, and `public` is viewable too, and listed for anyone to join while it has seats. */
+export type LeagueVisibility = 'invite' | 'viewable' | 'public';
 /** Who can join, as the commissioner sets it. Approval holds every join, by code or not. */
 export type LeagueAccess = { visibility: LeagueVisibility; requires_approval: boolean };
 /** A league's own logo and colors, apart from its teams'. Null until the commissioner sets them. */
@@ -187,6 +187,8 @@ export type LeagueListItem = Omit<League, 'join_code' | 'is_pool_shared' | 'uses
     my_request_status: LeagueRequestStatus | null;
     member_count: number;
     current_season_number: number | null;
+    current_season_name: string | null;
+    current_season_is_test: boolean;
     current_season_status: LeagueSeasonStatus | null;
     /** The latest season's teams. Empty before the first draft starts. */
     teams: LeagueListTeam[];
@@ -266,6 +268,10 @@ export type LeagueSeason = {
     season_id: string;
     league_id: string;
     season_number: number;
+    /** What the commissioner calls it. Null to go by its number (`seasonName`). */
+    name: string | null;
+    /** Left out of the league's history. */
+    is_test: boolean;
     status: LeagueSeasonStatus;
     config: Partial<SeasonConfig>;
     /** The league's rules when it started, which it keeps however they change later. */
@@ -355,6 +361,8 @@ export type LeagueState = {
     /** The clubs teams can be given. Empty unless the league's schedule or card limits use them. */
     mlb_clubs: MlbClub[];
     season: LeagueSeason | null;
+    /** Every season so far, oldest first. */
+    seasons: Pick<LeagueSeason, 'season_number' | 'name' | 'is_test'>[];
     teams: LeagueTeam[];
     /** The slots I manage. Empty when looking in on a public league. */
     my_slot_ids: string[];
@@ -491,6 +499,8 @@ export type LeagueRecap = {
 export type LeagueHistoryEntry = {
     season_id: string;
     season_number: number;
+    name: string | null;
+    is_test: boolean;
     status: LeagueSeasonStatus;
     awards: SeasonAwards | null;
     completed_at: string | null;
@@ -510,6 +520,8 @@ export type LeagueFinish = 'WC' | 'DIV' | 'CS' | 'WS' | 'CHAMPION' | null;
 /** One team's results in one season. */
 export type LeagueTeamSeason = Pick<LeagueTeam, 'slot_id' | 'team_id' | 'user_id' | 'display_name' | 'manager' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color' | 'logo_url'> & {
     season_number: number;
+    season_name: string | null;
+    is_test: boolean;
     status: LeagueSeasonStatus;
     /** Its key in the schedule. */
     team_key: string;
@@ -680,7 +692,7 @@ export type LeagueAllTimeTeam = WinLoss & {
     division_titles: number;
     playoff_trips: number;
     /** Oldest first. */
-    seasons: Pick<LeagueTeamSeason, 'season_number' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'user_id' | 'manager'>[];
+    seasons: Pick<LeagueTeamSeason, 'season_number' | 'season_name' | 'status' | 'wins' | 'losses' | 'finish' | 'playoff_seed' | 'is_division_winner' | 'name' | 'abbreviation' | 'user_id' | 'manager'>[];
 };
 
 export type LeagueLeaderBoard = {
@@ -710,6 +722,9 @@ export type LeagueHistoryTotals = {
 /** One card's season with one team. */
 export type LeaguePlayerSeason = {
     season_number: number;
+    season_name: string | null;
+    /** Listed, but not in the totals or awards. */
+    is_test: boolean;
     slot_id: string;
     team: Pick<LeagueTeam, 'team_id' | 'name' | 'abbreviation' | 'primary_color' | 'secondary_color'>;
     manager: string;
@@ -984,6 +999,10 @@ export const updateSeasonConfig = (token: string, leagueId: string, seasonNumber
 /** Whether my team's lineup is set for the season to start. */
 export const setTeamReady = (token: string, leagueId: string, seasonNumber: number, slotId: string, ready: boolean) =>
     request<SeasonPayload>(`${seasonPath(leagueId, seasonNumber)}/teams/${slotId}/ready`, token, { method: 'PUT', body: { ready } });
+
+/** Commissioner: name a season (null for its number) or mark it as a test, at any time. */
+export const updateSeason = (token: string, leagueId: string, seasonNumber: number, payload: Partial<Pick<LeagueSeason, 'name' | 'is_test'>>) =>
+    request<SeasonPayload>(seasonPath(leagueId, seasonNumber), token, { method: 'PATCH', body: payload });
 
 /** Commissioner: when every team counts as ready (an ISO time), or null for no deadline. */
 export const setReadyBy = (token: string, leagueId: string, seasonNumber: number, readyBy: string | null) =>

@@ -13,7 +13,7 @@ export function KpiTile({ label, value, info, comparison }: { label: string; val
     return (
         <div className="rounded-card flex flex-col items-center border border-(--divider) bg-(--background-secondary) px-3 py-2">
             <div className="flex items-center gap-1">
-                <p className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>{label}</p>
+                <p className={`${CAPS_LABEL_CLASS} text-center text-(--text-tertiary)`}>{label}</p>
                 {info && <InfoTooltip text={info} />}
             </div>
             <p className="font-display-upright text-xl leading-6 text-(--text-primary) tabular-nums">{value}</p>

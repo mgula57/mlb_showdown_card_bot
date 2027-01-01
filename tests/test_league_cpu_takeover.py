@@ -40,6 +40,7 @@ class FakeDB(FakeLeagueDB):
             team.setdefault('name', team['display_name'])
         self.is_simming = False
         self.head, self.cos, self.league_status = 'user0', [], 'active'
+        self.visibility = 'invite'
         self.added = []
         self.invites = {}
 
@@ -50,7 +51,7 @@ class FakeDB(FakeLeagueDB):
         return False
 
     def get_league(self, league_id):
-        return {'league_id': 'league-1', 'name': 'L', 'showdown_set': '2001', 'requires_approval': False, 'primary_color': None, 'secondary_color': None, 'logo_url': None, 'commissioner_user_id': self.head, 'co_commissioner_user_ids': list(self.cos), 'status': self.league_status, 'visibility': 'invite', 'is_pool_shared': True,
+        return {'league_id': 'league-1', 'name': 'L', 'showdown_set': '2001', 'requires_approval': False, 'primary_color': None, 'secondary_color': None, 'logo_url': None, 'commissioner_user_id': self.head, 'co_commissioner_user_ids': list(self.cos), 'status': self.league_status, 'visibility': self.visibility, 'is_pool_shared': True,
                 'edition_ids': [EDITION_A], 'settings': LeagueSettings(team_count=len(self.teams)).model_dump()}
 
     def get_league_slots(self, league_id):
@@ -58,6 +59,9 @@ class FakeDB(FakeLeagueDB):
 
     def get_league_season(self, league_id, season_number=None):
         return {'season_id': 's1', 'season_number': 1, 'status': self.status, 'seed': 3}
+
+    def get_league_season_names(self, league_id):
+        return [{'season_number': 1, 'name': None, 'is_test': False}]
 
     def get_league_teams(self, season_id):
         return [dict(t) for t in self.teams]
@@ -311,6 +315,33 @@ remove = lambda user_id, slot_id: call(api.remove_slot, db, user_id, {}, slot_id
 check("a co-commissioner can remove a member, but not the head", remove('user0', 'm3') == 200 and remove('user0', 'm1') == 409)
 check("the head can remove a co-commissioner", remove('user1', 'm0') == 200 and ('removed', 'user0') in events)
 check("a co-commissioner who's out of the league has no say", set_cpu(db, 'user0', 'm2', False) == 403)
+
+db = FakeDB(2, human_slots=(0, 1))
+db.league_status = 'open'
+
+
+def join_by_id(visibility: str, user_id: str = 'stranger') -> tuple[bool, str]:
+    """Whether someone can view the league, and why they can't join it without a code."""
+    db.visibility = visibility
+    with Flask('test').test_request_context(json={}):
+        g.user_id = user_id
+        can_view = api._LeagueContext.load(db, 'league-1', require_member=False).can_view
+    real, api.PostgresDB = api.PostgresDB, lambda: db
+    try:
+        with Flask('test').test_request_context(json={}):
+            g.user_id = user_id
+            response, status = api.join_league.__wrapped__('league-1')
+            return can_view, (response.get_json() or {}).get('error', '') if status != 200 else ''
+    finally:
+        api.PostgresDB = real
+
+
+can_view, problem = join_by_id('viewable')
+check("anyone can view a league that needs an invite to join", can_view and 'need an invite' in problem, problem)
+can_view, problem = join_by_id('invite')
+check("nobody else can view an invite only one", not can_view and 'not a member' in problem, problem)
+can_view, problem = join_by_id('public')
+check("a public one doesn't ask for an invite", can_view and 'invite' not in problem, problem)
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED")

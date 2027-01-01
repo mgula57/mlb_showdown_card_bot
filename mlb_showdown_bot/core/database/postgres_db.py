@@ -14188,13 +14188,12 @@ class PostgresDB:
             """)
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_commissioner ON internal.league (commissioner_user_id);")
 
-            # WHO CAN FIND IT: 'invite' NEEDS THE CODE OR LINK, 'public' IS LISTED WHILE IT HAS SEATS AND
-            # VIEWABLE BY ANY SIGNED-IN USER. `requires_approval` HOLDS EVERY JOIN, CODE OR NOT, FOR
+            # WHO CAN FIND IT: 'invite' NEEDS THE CODE OR LINK TO SEE OR JOIN, 'viewable' ONLY TO JOIN (ANY SIGNED-IN
+            # USER WITH ITS LINK CAN LOOK), 'public' IS VIEWABLE TOO, AND LISTED FOR ANYONE TO JOIN WHILE IT HAS SEATS. `requires_approval` HOLDS EVERY JOIN, CODE OR NOT, FOR
             # THE COMMISSIONER.
             cur.execute("""
                 ALTER TABLE internal.league
-                    ADD COLUMN IF NOT EXISTS visibility        TEXT    NOT NULL DEFAULT 'invite'
-                        CONSTRAINT league_visibility_check CHECK (visibility IN ('invite', 'public')),
+                    ADD COLUMN IF NOT EXISTS visibility        TEXT    NOT NULL DEFAULT 'invite',
                     ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
                     -- `{changed_at, rules}` PER EDIT SINCE THE LAST SEASON STARTED, OLDEST FIRST: THE RULES AS THEY WERE BEFORE IT
                     ADD COLUMN IF NOT EXISTS rule_changes      JSONB   NOT NULL DEFAULT '[]',
@@ -14206,6 +14205,12 @@ class PostgresDB:
                     ADD COLUMN IF NOT EXISTS co_commissioner_user_ids TEXT[] NOT NULL DEFAULT '{}',
                     -- TEAMS SHOW THEIR MLB CLUB'S ABBREVIATION AND COLORS (`LeagueClubLooks`)
                     ADD COLUMN IF NOT EXISTS uses_club_looks   BOOLEAN NOT NULL DEFAULT FALSE;
+            """)
+            # APART FROM THE COLUMN, SO TABLES FROM BEFORE 'viewable' GET IT TOO
+            cur.execute("""
+                ALTER TABLE internal.league
+                    DROP CONSTRAINT IF EXISTS league_visibility_check,
+                    ADD CONSTRAINT league_visibility_check CHECK (visibility IN ('invite', 'viewable', 'public'));
             """)
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_league_open_public
@@ -14418,6 +14423,13 @@ class PostgresDB:
                  WHERE l.league_id = s.league_id AND s.rules IS NULL;
             """)
 
+            # WHAT THE COMMISSIONER CALLS IT (NULL FOR "SEASON N"), AND WHETHER IT'S LEFT OUT OF THE LEAGUE'S HISTORY
+            cur.execute("""
+                ALTER TABLE internal.league_season
+                    ADD COLUMN IF NOT EXISTS name    TEXT,
+                    ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAULT FALSE;
+            """)
+
             # THE LAST DAY PLAYED, AND THE LAST DAY EACH SLOT'S MANAGER HAS WATCHED THE RECAP OF. GAMES FROM BEFORE
             # RECAPS EXISTED COUNT AS WATCHED.
             cur.execute("""
@@ -14535,7 +14547,7 @@ class PostgresDB:
         return row
 
     _LEAGUE_UUID_FIELDS = ('league_id', 'edition_ids')
-    LEAGUE_VISIBILITIES = ('invite', 'public')
+    LEAGUE_VISIBILITIES = ('invite', 'viewable', 'public')
     # An open public league drops off the list after this long with no joins or changes
     _OPEN_LEAGUE_STALE_DAYS = 14
     # An edition anyone may see the cards of (`e` release_editions, `r` releases)
@@ -14637,6 +14649,7 @@ class PostgresDB:
                      WHERE jr.league_id = l.league_id AND jr.user_id = %(user_id)s) AS my_request_status,
                    (SELECT COUNT(*) FROM internal.league_slot mm WHERE mm.league_id = l.league_id) AS member_count,
                    s.season_number AS current_season_number, s.status AS current_season_status,
+                   s.name AS current_season_name, COALESCE(s.is_test, FALSE) AS current_season_is_test,
                    s.champion_team_id, s.config->>'games_per_team' AS games_per_team,
                    s.summary->'standings'->'divisions' AS standing_divisions,
                    (SELECT COUNT(*) FROM internal.league_draft_pick p WHERE p.season_id = s.season_id) AS picks_made,
@@ -14672,7 +14685,7 @@ class PostgresDB:
                    ) AS unwatched_games
               FROM internal.league l
               LEFT JOIN LATERAL (
-                  SELECT season_id, season_number, status, config, summary, champion_team_id, last_day, ready_by FROM internal.league_season
+                  SELECT season_id, season_number, name, is_test, status, config, summary, champion_team_id, last_day, ready_by FROM internal.league_season
                    WHERE league_id = l.league_id ORDER BY season_number DESC LIMIT 1
               ) s ON TRUE
              WHERE {where}
@@ -15255,7 +15268,7 @@ class PostgresDB:
 
     # `state` (the sim carry-over) is deliberately left out - only the season runner reads it, via
     # `get_league_season_state`.
-    _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, status, config, rules, seed, champion_team_id, awards, summary,
+    _LEAGUE_SEASON_COLUMNS = """season_id, league_id, season_number, name, is_test, status, config, rules, seed, champion_team_id, awards, summary,
         created_at, completed_at, last_day, ready_by, job_status, job_progress, job_total, job_error, job_started_at"""
     _LEAGUE_SEASON_UUID_FIELDS = ('season_id', 'league_id', 'champion_team_id')
 
@@ -15509,6 +15522,20 @@ class PostgresDB:
             "SELECT state->>'year' AS year, state->>'start_date' AS start_date FROM internal.league_season WHERE season_id = %s::uuid", (season_id,))
         return dict(rows[0]) if rows else {}
 
+    def get_league_season_names(self, league_id: str) -> list[dict]:
+        """`{season_number, name, is_test}` for every season, oldest first."""
+        if not self.connection:
+            return []
+        return [dict(row) for row in self.execute_query(
+            "SELECT season_number, name, is_test FROM internal.league_season WHERE league_id = %s::uuid ORDER BY season_number", (league_id,))]
+
+    def update_league_season_details(self, season_id: str, name: str | None, is_test: bool) -> None:
+        """Set what a season is called (None for its number) and whether it's left out of the league's history."""
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute("UPDATE internal.league_season SET name = %s, is_test = %s WHERE season_id = %s::uuid", (name, is_test, season_id))
+
     def update_league_season_config(self, season_id: str, config: dict) -> bool:
         """Replace a season's config before its regular season starts (while drafting or in setup)."""
         if not self.connection:
@@ -15697,7 +15724,7 @@ class PostgresDB:
         columns = ', '.join(f'ts.{column}' for column in self._LEAGUE_TEAM_SEASON_COLUMNS)
         rows = self.execute_query(
             f"""
-            SELECT s.season_id, s.season_number, s.status, {columns}, manager.user_id, manager.display_name, manager.manager,
+            SELECT s.season_id, s.season_number, s.name AS season_name, s.is_test, s.status, {columns}, manager.user_id, manager.display_name, manager.manager,
                    t.team_id, t.name, t.abbreviation, t.primary_color, t.secondary_color, t.logo_url
               FROM internal.league_season s
               JOIN internal.league_team_season ts ON ts.season_id = s.season_id
@@ -15813,7 +15840,7 @@ class PostgresDB:
         )]
 
     def get_league_extreme_games(self, league_id: str) -> dict[str, dict]:
-        """The league's most lopsided game (`margin`) and the one with the most runs by a team (`runs`)."""
+        """The league's most lopsided game (`margin`) and the one with the most runs by a team (`runs`), test seasons aside."""
         if not self.connection:
             return {}
         games = {}
@@ -15822,7 +15849,7 @@ class PostgresDB:
                 f"""
                 SELECT s.season_number, {self._LEAGUE_GAME_LIST_COLUMNS.replace('status', 'g.status')}
                   FROM internal.league_game g JOIN internal.league_season s ON s.season_id = g.season_id
-                 WHERE s.league_id = %s::uuid AND g.status = 'final'
+                 WHERE s.league_id = %s::uuid AND NOT s.is_test AND g.status = 'final'
                  ORDER BY {amount} DESC, s.season_number, g.game_index LIMIT 1
                 """,
                 (league_id,),
@@ -15990,7 +16017,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             f"""
-            SELECT s.season_id, s.season_number, s.status, s.awards, s.rules, s.completed_at, s.champion_team_id,
+            SELECT s.season_id, s.season_number, s.name, s.is_test, s.status, s.awards, s.rules, s.completed_at, s.champion_team_id,
                    t.name AS champion_name, t.abbreviation AS champion_abbreviation,
                    t.primary_color AS champion_primary_color, t.secondary_color AS champion_secondary_color,
                    manager.manager AS champion_manager

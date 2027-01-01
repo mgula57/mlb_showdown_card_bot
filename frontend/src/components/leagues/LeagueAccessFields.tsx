@@ -1,10 +1,17 @@
-import type { LeagueAccess } from '../../api/leagues';
+import type { LeagueAccess, LeagueVisibility } from '../../api/leagues';
+import { VISIBILITY_LABEL } from './leagueUi';
 import FormEnabler from '../customs/FormEnabler';
 import { ChoiceCards, type ChoiceCardOption } from '../shared/ChoiceCards';
 
-const VISIBILITY_OPTIONS: ChoiceCardOption<LeagueAccess['visibility']>[] = [
-    { value: 'invite', label: 'Invite only', detail: 'Needs your code or link' },
-    { value: 'public', label: 'Public', detail: 'Listed in Open Leagues, and anyone can view results' },
+const JOIN_OPTIONS: ChoiceCardOption<LeagueVisibility>[] = [
+    { value: 'invite', label: VISIBILITY_LABEL.invite, detail: 'Your code or link to join, and only members can view it' },
+    { value: 'viewable', label: VISIBILITY_LABEL.viewable, detail: 'Your code or link to join, but anyone can view it' },
+    { value: 'public', label: VISIBILITY_LABEL.public, detail: 'Listed in Open Leagues for anyone to join or view' },
+];
+/** Once the seats are set, the two anyone can view come to the same thing. */
+const VIEW_OPTIONS: ChoiceCardOption<LeagueVisibility>[] = [
+    { value: 'invite', label: 'Members only', detail: 'Nobody else can open it' },
+    { value: 'viewable', label: 'Anyone', detail: 'Anyone signed in can look, but not join' },
 ];
 
 type LeagueAccessFieldsProps = {
@@ -18,12 +25,13 @@ type LeagueAccessFieldsProps = {
 
 /** Who can find and join a league, for the New league form and the Commissioner tab. */
 export function LeagueAccessFields({ access, onChange, saving = null, showApproval = true }: LeagueAccessFieldsProps) {
+    const shown = (visibility: LeagueVisibility) => (!showApproval && visibility === 'public' ? 'viewable' : visibility);
     return (
         <div className="flex flex-col gap-2">
             <ChoiceCards
                 label={showApproval ? 'Who can join' : 'Who can view it'}
-                options={VISIBILITY_OPTIONS}
-                value={access.visibility}
+                options={showApproval ? JOIN_OPTIONS : VIEW_OPTIONS}
+                value={shown(access.visibility)}
                 onChange={visibility => onChange({ visibility })}
                 savingValue={saving?.visibility}
                 disabled={saving !== null}

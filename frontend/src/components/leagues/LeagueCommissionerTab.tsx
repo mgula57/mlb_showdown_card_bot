@@ -96,8 +96,8 @@ export function LeagueCommissionerTab({ state, token, userId, onStateChange }: P
                     <LeagueAccessFields access={league} onChange={saveAccess} saving={savingAccess} showApproval={isOpen} />
                     {isOpen && <CpuFillField isEnabled={!!league.settings.cpu_fill} onChange={saveCpuFill} isDisabled={savingCpuFill} />}
                 </div>
-                {league.visibility === 'public' && (league.is_pool_shared
-                    ? !isOpen && <CopyLinkButton path={`/leagues/${league.league_id}`} label="Copy league link" />
+                {league.visibility !== 'invite' && (league.is_pool_shared
+                    ? (!isOpen || league.visibility === 'viewable') && <CopyLinkButton path={`/leagues/${league.league_id}`} label={isOpen ? 'Copy view-only link' : 'Copy league link'} />
                     : <SoftNotice>A release in the card pool is private or unpublished now, so only members can see this league.</SoftNotice>
                 )}
                 {error && <InlineError size="md">{error}</InlineError>}
