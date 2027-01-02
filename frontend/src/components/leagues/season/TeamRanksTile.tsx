@@ -3,7 +3,7 @@ import { ordinal } from '../../../functions/formatters';
 import { SectionCard, type SectionAction } from '../../team_builder/sim/SectionCard';
 import { formatStat, sumStat, weightedAvgStat } from '../../team_builder/sim/simStatColumns';
 import { FactList, type Fact } from '../../team_builder/sim/summary/FactList';
-import { allRecords } from './leagueRace';
+import { allRecords } from '../../team_builder/sim/simStandings';
 
 type TeamTotals = { hitters: SimStatLine[]; starters: SimStatLine[]; bullpen: SimStatLine[]; scored: number; allowed: number; games: number };
 

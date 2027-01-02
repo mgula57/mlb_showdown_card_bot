@@ -57,6 +57,9 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
         }
         return `Regular season · ${gamesPlayed(shown.summary)} of ${shown.config.games_per_team ?? '?'} games`;
     }, [shown]);
+    const playoffTeams = shown?.config.postseason?.teams ?? 0;
+    // An MLB schedule has an AL and an NL, each with half the playoff spots
+    const isByLeague = isMlbScheduleLeague(league.settings);
 
     return (
         <div className="flex flex-col gap-5">
@@ -124,6 +127,7 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                     <SimResult
                         summary={shown.summary}
                         hasRealClubs={false}
+                        playoffSpots={playoffTeams / (isByLeague ? 2 : 1)}
                         // The league's own header is about my team in the latest season
                         header={!myAbbr ? 'tabs' : isPast ? 'slim' : 'none'}
                         renderSummary={context => (
@@ -132,8 +136,8 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                                 hasTeam={!!myAbbr}
                                 managers={managers}
                                 status={shown.status}
-                                playoffTeams={shown.config.postseason?.teams ?? 0}
-                                isByLeague={isMlbScheduleLeague(league.settings)}
+                                playoffTeams={playoffTeams}
+                                isByLeague={isByLeague}
                             />
                         )}
                         fullWidth

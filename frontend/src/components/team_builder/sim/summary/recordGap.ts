@@ -26,5 +26,10 @@ export function gapLabel({ diff, isWins, isEven }: { diff: number; isWins: boole
     return isWins ? `${sign}${size} ${size === 1 ? 'win' : 'wins'}` : `${sign}${formatSlashlineValue(size)} win %`;
 }
 
+/** "+12", "-3" */
+export const signed = (value: number): string => `${value > 0 ? '+' : ''}${value}`;
+
+export const signedColor = (value: number): string => (value > 0 ? 'text-(--success)' : value < 0 ? 'text-(--error)' : 'text-(--text-tertiary)');
+
 /** Games one team is ahead of another in the standings. */
 export const gamesAhead = (team: WinLoss, other: WinLoss) => ((team.wins - other.wins) + (other.losses - team.losses)) / 2;

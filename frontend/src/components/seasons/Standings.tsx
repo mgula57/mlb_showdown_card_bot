@@ -1,4 +1,3 @@
-import { Fragment } from "react";
 import ReactCountryFlag from "react-country-flag";
 
 import { type Standings, type Team } from '../../api/mlbAPI';
@@ -7,15 +6,13 @@ import { getContrastTextColor } from "../../functions/colors";
 
 import { Eyebrow } from '../shared/Eyebrow';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
-import { ManagerName } from '../shared/ManagerName';
+
 type StandingsProps = {
 	standingsEntries: [string, Standings[]][];
 	selectedSportId?: number;
 	selectedTeamId?: number | null;
 	onTeamSelect?: (team: Team) => void;
 	isLoading?: boolean;
-	/** Stretches each division to the full width instead of laying them out in columns, for a panel with just one. */
-	fullWidth?: boolean;
 };
 
 const formatGamesBack = (gamesBack?: string): string => {
@@ -42,7 +39,7 @@ export function StandingsSkeleton() {
 	);
 }
 
-export default function Standings({ standingsEntries, selectedSportId, selectedTeamId, onTeamSelect, isLoading, fullWidth = false }: StandingsProps) {
+export default function Standings({ standingsEntries, selectedSportId, selectedTeamId, onTeamSelect, isLoading }: StandingsProps) {
 
 	// Flatten leagues into a single list of divisions, each rendered as its own card
 	const divisionStandings = standingsEntries.flatMap(([leagueAbbreviation, leagueStandings]) =>
@@ -53,21 +50,12 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 		return <StandingsSkeleton />;
 	}
 
-	// Managers need room beside the abbreviation: wider cards, tighter number columns
-	const hasManagers = divisionStandings.some(({ standing }) => standing.team_records?.some(record => record.manager));
-
-	const columns = fullWidth ? 'grid-cols-1'
-		: hasManagers ? 'grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))]'
-		: 'grid-cols-[repeat(auto-fill,minmax(300px,1fr))]';
-
 	return (
-		<div className={`grid gap-4 sm:mt-0 ${columns}`}>
+		<div className="grid gap-4 sm:mt-0 grid-cols-[repeat(auto-fill,minmax(300px,1fr))]">
 			{divisionStandings.map(({ leagueAbbreviation, standing }, index) => {
 				const showPoints = standing.team_records?.[0]?.showdown_points !== undefined;
 				const title = standing.division?.name_short || standing.division?.name || leagueAbbreviation;
-				const rowTemplate = hasManagers
-					? (showPoints ? "grid-cols-[minmax(0,1fr)_4.25rem_2.25rem_2.75rem]" : "grid-cols-[minmax(0,1fr)_4.25rem_2.25rem]")
-					: (showPoints ? "grid-cols-[minmax(0,1fr)_4.5rem_3rem_3.5rem]" : "grid-cols-[minmax(0,1fr)_4.5rem_3rem]");
+				const rowTemplate = showPoints ? "grid-cols-[minmax(0,1fr)_4.5rem_3rem_3.5rem]" : "grid-cols-[minmax(0,1fr)_4.5rem_3rem]";
 				return (
 					<div key={`${leagueAbbreviation}-${index}`} className="rounded-card border border-(--divider) bg-(--background-secondary) p-3">
 						<Eyebrow className="px-1 pb-2">
@@ -84,23 +72,15 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 
 						{/* Team bars */}
 						<div className="space-y-1.5">
-							{standing.team_records?.map((record, index) => {
+							{standing.team_records?.map((record) => {
 								const isoCountryCode = countryCodeForTeam(selectedSportId || 0, record.team.abbreviation || record.team.name);
 								const backgroundColor = record.team.primary_color || "var(--background-quaternary)";
 								const isSelected = selectedTeamId != null && record.team.id === selectedTeamId;
-								const showCutline = standing.wildCardCutLine != null && index === standing.wildCardCutLine;
 								return (
-									<Fragment key={record.team.id}>
-									{showCutline && (
-										<div className={`flex items-center gap-2 px-1 py-0.5 ${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>
-											<span className="h-px flex-1 bg-(--divider)" />
-											Wild Card cutoff
-											<span className="h-px flex-1 bg-(--divider)" />
-										</div>
-									)}
 									<div
+										key={record.team.id}
 										onClick={() => onTeamSelect?.(record.team)}
-										title="View team roster below"
+										title={onTeamSelect && 'View team roster below'}
 										className={`
 											grid ${rowTemplate} gap-x-2 items-center
 											rounded-control border border-(--field-ink)/70 px-3 py-2
@@ -123,8 +103,7 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 													}}
 												/>
 											)}
-											<span className={`font-display-upright uppercase truncate ${record.manager ? 'shrink-0' : ''}`}>{record.team.abbreviation || record.team.name}</span>
-											<ManagerName manager={record.manager} onField />
+											<span className="font-display-upright uppercase truncate">{record.team.abbreviation || record.team.name}</span>
 										</span>
 										<span className="text-center font-bold tabular-nums whitespace-nowrap">
 											{record.league_record.wins}-{record.league_record.losses}
@@ -138,7 +117,6 @@ export default function Standings({ standingsEntries, selectedSportId, selectedT
 											</span>
 										)}
 									</div>
-									</Fragment>
 								);
 							})}
 						</div>

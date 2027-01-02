@@ -2,45 +2,31 @@ import { useCallback, useMemo } from 'react';
 import { useAsyncData } from '../../../hooks/useAsyncData';
 import { fetchSimSeasonTeams } from '../../../api/sim';
 import type { SeasonSimSummary, SimTeamIdentity, SimTeamRecord, SimTeamSeason, TakeoverClub } from '../../../api/sim';
-import type { Standings as StandingsGroup, TeamRecords } from '../../../api/mlbAPI';
-
-/** Standings.tsx keys teams by numeric id; sim teams only have schedule-key strings, so derive one. */
-export function hashId(value: string): number {
-    let hash = 0;
-    for (let i = 0; i < value.length; i++) {
-        hash = (hash * 31 + value.charCodeAt(i)) | 0;
-    }
-    return hash;
-}
 
 /** Schedule key -> who runs that team, as shown. Only a league has them. */
 export type SimManagers = Record<string, string>;
 
-/** Maps a sim standings record into the shared `TeamRecords` shape Standings.tsx renders. */
-function toTeamRecord(summary: SeasonSimSummary, record: SimTeamRecord, managers?: SimManagers): TeamRecords {
-    return {
-        team: {
-            id: hashId(record.name),
-            name: record.identity?.name ?? record.name,
-            abbreviation: record.identity?.abbreviation ?? record.name,
-            primary_color: record.identity?.primary_color ?? undefined,
-        },
-        manager: managers?.[record.name],
-        season: summary.year,
-        league_record: { wins: record.wins, losses: record.losses },
-        games_back: record.games_back === null ? undefined : String(record.games_back),
-        showdown_points: record.points,
-    };
+/** Best record first, the way the sim seeds the postseason. Level teams go by the seed they were given. */
+const byRecord = (a: SimTeamRecord, b: SimTeamRecord) =>
+    b.win_pct - a.win_pct || b.wins - a.wins || (a.playoff_seeding ?? Infinity) - (b.playoff_seeding ?? Infinity) || 0;
+
+/** Every team, best record first. */
+export const allRecords = (summary: SeasonSimSummary) => Object.values(summary.standings.divisions).flat().sort(byRecord);
+
+/** Teams playing for the same playoff spots: each division's winner, then everyone else, best first in both. */
+export function playoffRace(divisions: SimTeamRecord[][]): { winners: SimTeamRecord[]; others: SimTeamRecord[] } {
+    const winners = divisions.filter(records => records.length > 0).map(records => [...records].sort(byRecord)[0]).sort(byRecord);
+    return { winners, others: divisions.flat().filter(record => !winners.includes(record)).sort(byRecord) };
 }
 
-/** Best record first: win% then wins, matching the sim engine's `(win_pct, wins)` seeding sort. */
-function sortByRecord(a: SimTeamRecord, b: SimTeamRecord): number {
-    return b.win_pct - a.win_pct || b.wins - a.wins;
+/** Everyone who made the postseason, empty before it's set. Season sims saved without seeds still have its series. */
+export function playoffRecords(summary: SeasonSimSummary): SimTeamRecord[] {
+    const inSeries = new Set(summary.postseason.flatMap(series => [series.home_team, series.away_team]));
+    return allRecords(summary).filter(record => record.playoff_seeding != null || inSeries.has(record.name));
 }
 
 /** Non-division-winner playoff spots per league for a sim year, mirroring `PostseasonFormat.year_range`
- *  in `core/simulation/models.py`. Used only as a fallback when the summary carries no
- *  `playoff_seeding` (postseason not simulated, or an older persisted summary). */
+ *  in `core/simulation/models.py`. Only for a season with no postseason to read them from. */
 function wildCardSpotsForYear(year: number): number {
     if (year >= 2022) return 3; // WILDCARD_3
     if (year >= 2012) return 2; // WILDCARD_2 (incl. 2020's simplification)
@@ -48,91 +34,59 @@ function wildCardSpotsForYear(year: number): number {
     return 0;                    // CHAMPIONSHIP_SERIES / WORLD_SERIES eras — no wild card
 }
 
-const formatWildCardGb = (halfGames: number): string => {
-    if (halfGames <= 0) return '-';
-    return Number.isInteger(halfGames) ? String(halfGames) : halfGames.toFixed(1);
+export type StandingsTable = {
+    title: string;
+    /** Best first. */
+    records: SimTeamRecord[];
+    /** Playoff spots this table decides. The line goes under that many teams. */
+    cutAfter?: number;
+    /** Games back of the last of those spots, rather than of first place. */
+    isWildCard?: boolean;
 };
 
-/** Builds a "Wild Card" standings group per league from the sim's division standings: every
- *  non-division-winner ranked by record, with a cutoff line after the era-correct number of spots.
- *  Emits nothing for a league in an era / format with no wild card, or with fewer than two divisions. */
-function buildWildCardEntries(summary: SeasonSimSummary, managers?: SimManagers): [string, StandingsGroup[]][] {
-    const flat: { record: SimTeamRecord; divisionKey: string }[] = [];
-    for (const [divisionKey, records] of Object.entries(summary.standings.divisions)) {
-        for (const record of records) flat.push({ record, divisionKey });
-    }
-    if (flat.length === 0) return [];
+/** Tables shown together, under a title when there's more than one group. */
+export type StandingsGroup = { title: string; tables: StandingsTable[] };
 
-    const hasSeeding = flat.some(({ record }) => record.playoff_seeding != null);
+const REGIONS = ['EAST', 'CENTRAL', 'WEST'];
 
-    const leagues = new Map<string, typeof flat>();
-    for (const item of flat) {
-        const league = item.record.league ?? item.divisionKey;
-        const bucket = leagues.get(league) ?? [];
-        bucket.push(item);
-        leagues.set(league, bucket);
-    }
-
-    const entries: [string, StandingsGroup[]][] = [];
-    for (const [league, items] of leagues) {
-        const divisionKeys = new Set(items.map(i => i.divisionKey));
-        if (divisionKeys.size < 2) continue; // wild card is meaningless with one division
-
-        // Division winners: best record in each division key.
-        const winners = new Set<SimTeamRecord>();
-        for (const key of divisionKeys) {
-            const leader = items
-                .filter(i => i.divisionKey === key)
-                .map(i => i.record)
-                .sort(sortByRecord)[0];
-            if (leader) winners.add(leader);
-        }
-
-        const contenders = items
-            .map(i => i.record)
-            .filter(r => !winners.has(r))
-            .sort(sortByRecord);
-        if (contenders.length === 0) continue;
-
-        let cut = hasSeeding
-            ? contenders.filter(r => r.playoff_seeding != null).length
-            : wildCardSpotsForYear(summary.year);
-        cut = Math.min(cut, contenders.length);
-        if (cut === 0) continue; // eras / formats with no wild card
-
-        const lead = contenders[0];
-        const teamRecords: TeamRecords[] = contenders.map(record => ({
-            ...toTeamRecord(summary, record, managers),
-            // Stored games_back is the division deficit — recompute it against the top wild card.
-            games_back: formatWildCardGb(((lead.wins - record.wins) + (record.losses - lead.losses)) / 2),
-        }));
-
-        entries.push([league, [{
-            standingsType: 'wildCard',
-            division: { id: hashId(`${league}-wc`), name: `${league} Wild Card` },
-            team_records: teamRecords,
-            wildCardCutLine: cut,
-        }]]);
-    }
-    return entries;
+/** East, Central, West. Any other division stays where it was. */
+function byRegion([a]: [string, unknown], [b]: [string, unknown]): number {
+    const [first, second] = [a, b].map(name => REGIONS.indexOf(name.split(' ').pop()?.toUpperCase() ?? ''));
+    return first === -1 || second === -1 ? 0 : first - second;
 }
 
-/** Reshapes sim standings into the [leagueAbbr, Standings[]][] shape the shared Standings component
- *  expects: every division card first, then both leagues' wild-card cards. */
-export function useStandingsEntries(summary: SeasonSimSummary, managers?: SimManagers): [string, StandingsGroup[]][] {
-    return useMemo(() => {
-        const divisionEntries: [string, StandingsGroup[]][] = Object.entries(summary.standings.divisions).map(([division, records]) => {
-            const league = records[0]?.league ?? division;
-            const standing: StandingsGroup = {
-                standingsType: 'regularSeason',
-                division: { id: hashId(division), name: division },
-                team_records: records.map(record => toTeamRecord(summary, record, managers)),
-            };
-            return [league, [standing]];
-        });
+/**
+ * The standings as tables: each league's divisions, then its wild card race when the postseason has room for teams
+ * that didn't win one. `playoffSpots` is how many of a league's teams make it, when that's a setting (0 for none).
+ */
+export function buildStandings(summary: SeasonSimSummary, playoffSpots?: number): StandingsGroup[] {
+    const leagues = new Map<string, [string, SimTeamRecord[]][]>();
+    for (const [division, records] of Object.entries(summary.standings.divisions)) {
+        if (records.length === 0) continue;
+        const league = records[0].league ?? division;
+        leagues.set(league, [...(leagues.get(league) ?? []), [division, [...records].sort(byRecord)]]);
+    }
+    const made = new Set(playoffRecords(summary).map(record => record.name));
+    const isIn = (record: SimTeamRecord) => made.has(record.name);
 
-        return [...divisionEntries, ...buildWildCardEntries(summary, managers)];
-    }, [summary, managers]);
+    const groups = [...leagues].sort(([a], [b]) => a.localeCompare(b)).map(([league, divisions]): StandingsGroup => {
+        divisions.sort(byRegion);
+        const tables = divisions.map(([title, records]): StandingsTable => ({ title, records }));
+        if (tables.length === 1) {
+            const [table] = tables;
+            return { title: league, tables: [{ ...table, cutAfter: made.size > 0 ? table.records.filter(isIn).length : playoffSpots }] };
+        }
+        const { winners, others } = playoffRace(divisions.map(([, records]) => records));
+        const spots = made.size > 0 ? others.filter(isIn).length
+            : playoffSpots !== undefined ? Math.max(playoffSpots - winners.length, 0)
+            : wildCardSpotsForYear(summary.year);
+        const cutAfter = Math.min(spots, others.length);
+        if (cutAfter > 0) tables.push({ title: leagues.size > 1 ? `${league} Wild Card` : 'Wild Card', records: others, cutAfter, isWildCard: true });
+        return { title: league, tables };
+    });
+
+    // Leagues with just a table each sit side by side
+    return groups.every(group => group.tables.length === 1) ? [{ title: '', tables: groups.flatMap(group => group.tables) }] : groups;
 }
 
 /** Resolve a schedule key to its branding. The takeover team's key is the club it replaced. */

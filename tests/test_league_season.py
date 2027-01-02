@@ -26,6 +26,7 @@ from mlb_showdown_bot.core.league.season import SimTarget
 from mlb_showdown_bot.core.simulation.game import Game
 from mlb_showdown_bot.core.simulation.models import SeasonSimulationConfig
 from mlb_showdown_bot.core.simulation.rules import GameRules
+from mlb_showdown_bot.core.simulation.standings import Standings
 from mlb_showdown_bot.core.simulation.summary import SeasonSummaryBuilder
 
 with contextlib.redirect_stdout(io.StringIO()):
@@ -248,6 +249,26 @@ for abbr in (None, light[0].home_team):
     lines = builder._build_season_games() if abbr is None else builder._build_games()
     ids = [(line.home_starter_id, line.away_starter_id) if abbr is None else (line.starter_id, line.opponent_starter_id) for line in lines]
     check(f"games point at their starters ({abbr or 'whole league'})", all(i in starters and starters[i].card_source for pair in ids[:2] for i in pair) and ids[2] == (None, None), ids)
+
+# ----------------------------------------------------------
+print("Standings")
+
+
+def standings_of(records: dict[str, tuple[int, int]]) -> Standings:
+    teams = {name: build_team(name) for name in records}
+    for name, (wins, losses) in records.items():
+        teams[name].wins, teams[name].losses = wins, losses
+    return Standings(year=2024, tournament=None, team_leagues={name: 'AL' for name in teams}, teams=teams, divisions_mapping={'AL EAST': list(teams)})
+
+
+uneven = standings_of({'AAA': (10, 5), 'BBB': (10, 7), 'CCC': (8, 7), 'DDD': (10, 5)})
+snapshot = uneven.as_result()
+gaps = {record.name: record.games_back for record in snapshot.divisions['AL EAST']}
+check("games back with uneven games played", gaps == {'AAA': None, 'DDD': None, 'BBB': 1.0, 'CCC': 2.0}, gaps)
+uneven.teams['BBB'].playoff_seeding = 4
+uneven.add_seeding(snapshot)
+seeds = {record.name: record.playoff_seeding for record in snapshot.divisions['AL EAST']}
+check("seeds reach a snapshot taken before the postseason", seeds == {'AAA': None, 'DDD': None, 'BBB': 4, 'CCC': None}, seeds)
 
 # ----------------------------------------------------------
 

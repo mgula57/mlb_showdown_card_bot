@@ -31,6 +31,15 @@ export function longestStreaks(games: SimGameLine[]): [number, number] {
     return [bestWin, bestLoss];
 }
 
+/** How many games count as how a team is playing lately. */
+export const RECENT_GAMES = 10;
+
+/** The record over some of a team's games, like "7-3". */
+export function recordIn(games: SimGameLine[]): string {
+    const wins = games.filter(game => game.is_win).length;
+    return `${wins}-${games.length - wins}`;
+}
+
 /** Direct port of `SeasonSummaryBuilder._build_games`, reading from `season_games` (every game,
  *  once) instead of a per-team list. `opponent_identity` is left null - nothing in this codebase
  *  reads it; identity is resolved separately via `useIdentity(summary)` wherever it's needed. */

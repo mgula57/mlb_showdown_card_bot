@@ -1,9 +1,7 @@
 import type { SeasonSimSummary, SimGameLine } from '../../../api/sim';
-import { buildGames } from '../../team_builder/sim/simClubSeason';
-import { allRecords } from './leagueRace';
+import { RECENT_GAMES, buildGames } from '../../team_builder/sim/simClubSeason';
+import { allRecords } from '../../team_builder/sim/simStandings';
 
-/** Games that count as a team's recent form, and how far back its movement is measured. */
-export const RECENT_GAMES = 10;
 /** Before this many games, where a team ranked 10 games ago says nothing. */
 const MIN_GAMES_TO_MOVE = RECENT_GAMES * 2;
 

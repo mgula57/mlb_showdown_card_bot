@@ -21,11 +21,6 @@ export const VERDICT: Record<ReportVerdict, { label: string; variant: PlateVaria
 /** "+12.4", "-3.0" */
 export const signedRuns = (runs: number): string => `${runs > 0 ? '+' : ''}${runs.toFixed(1)}`;
 
-/** "+150", "-30" */
-export const signedPoints = (points: number): string => `${points > 0 ? '+' : ''}${points}`;
-
-export const runsColor = (runs: number): string => (runs > 0 ? 'text-(--success)' : runs < 0 ? 'text-(--error)' : 'text-(--text-tertiary)');
-
 export const winLoss = ({ wins, losses }: { wins: number; losses: number }): string => `${wins}-${losses}`;
 
 /** A player with the card's year, since they can have more than one card in a league: "Juan Soto '18". */

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { SeasonSimSummary, SimGameLine, SimTeamSeason } from '../../../../api/sim';
 import { SectionCard } from '../SectionCard';
+import { playoffRecords } from '../simStandings';
 import { SimWinPctChart } from '../SimWinPctChart';
 
 type Props = {
@@ -15,9 +16,9 @@ type Props = {
 /** A team's win % through the season, against what it took to make the playoffs or meet a goal. */
 export function WinPctTile({ summary, team, teamKey, games, cutline }: Props) {
     const playoffCutlinePct = useMemo(() => {
-        const playoffTeams = Object.values(summary.standings.divisions).flat().filter(record => record.playoff_seeding != null);
+        const playoffTeams = playoffRecords(summary);
         return playoffTeams.length > 0 ? Math.min(...playoffTeams.map(record => record.win_pct)) : null;
-    }, [summary.standings]);
+    }, [summary]);
 
     // This club's real record as of the resume date, for the chart to plot as a distinct landmark ahead of the
     // simulated games. None (not resumed, or this club wasn't a real one that season) is the same as 0-0.

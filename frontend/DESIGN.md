@@ -193,6 +193,10 @@ A season's Schedule tab (`SimScheduleTab`, `team_builder/sim/`) shows one month 
 
 A season's Postseason tab (`SimBracket`, `team_builder/sim/`) goes champion, bracket, then one series' games. Hairlines join each series to the one it feeds, and the page's team gets a tinted row and a navy trail as far as it got. Two leagues meet in the middle; a bracket without leagues reads left to right. Where the container is too narrow for that it's a list of rounds, the last on top, never a sideways scroll. One series is always picked, at first the one being played or the final, and `SeriesDetail` shows its games as tiles with each side's starter and score. Teams keep the same order in every tile, whoever's at home.
 
+### Season standings
+
+A season's Standings tab (`SimStandingsTab`, `team_builder/sim/`) groups its tables by league: on a wide screen the divisions stack on the left with the wild card race beside them, and without a wild card they go two across. Each is a `SimStandingsTable` in a `SectionCard`, the same table as the Summary's standings tile: team chips rather than team-color rows, the page's own team in the bracket's navy tint, and a red line under the last playoff spot. Columns that don't fit a narrow table are marked `isWideOnly` and go by the table's own width, not the screen's. A row opens that team in Team Performance.
+
 ### Season awards
 
 A season's Awards tab (`SimAwardsList`, `team_builder/sim/`) has a `SectionCard` each for MVP, Cy Young and Rookie of the Year side by side, then the postseason MVPs, then the Silver Sluggers on a `FieldView` per league. Each winner is a full `CardItem` with the simulated stats, under its league or round, its team and what won it. The page's own team gets the bracket's navy tint. How an award is decided goes in the section's `info`. Silver Sluggers carry their OPS in the card's corner (`seasonBadge`), which takes the command's place on a phone's narrow cards.

@@ -9,7 +9,8 @@ import { TeamChip } from '../../shared/TeamChip';
 import { ManagerName } from '../../shared/ManagerName';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { leagueTeamIdentity, seasonName } from '../leagueUi';
-import { FINISH_LABEL, runsColor, signedPoints, winLoss } from './reportLabels';
+import { signed, signedColor } from '../../team_builder/sim/summary/recordGap';
+import { FINISH_LABEL, winLoss } from './reportLabels';
 
 const NUMBER = 'text-right tabular-nums whitespace-nowrap';
 
@@ -41,7 +42,7 @@ export function AllTimeStandings({ teams }: { teams: LeagueAllTimeTeam[] }) {
             {
                 id: 'run_diff', header: '+/-', meta: { className: NUMBER },
                 accessorFn: team => team.runs_scored - team.runs_allowed,
-                cell: ({ getValue }) => { const diff = getValue() as number; return <span className={runsColor(diff)}>{signedPoints(diff)}</span>; },
+                cell: ({ getValue }) => { const diff = getValue() as number; return <span className={signedColor(diff)}>{signed(diff)}</span>; },
             },
         ];
     }, [teams]);

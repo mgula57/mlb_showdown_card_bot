@@ -475,6 +475,7 @@ class Season:
                 series_lengths=config.postseason_series_lengths,
             )
             self.postseason.simulate(rng=self.rng)
+            self.standings.add_seeding(standings_result)
 
         return self._build_result(started_at=started_at, standings_result=standings_result)
 

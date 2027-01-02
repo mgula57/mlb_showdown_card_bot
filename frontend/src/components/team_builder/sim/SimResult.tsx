@@ -6,7 +6,6 @@ import {
     FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
 import type { SeasonSimSummary } from '../../../api/sim';
-import Standings from '../../seasons/Standings';
 import { SimAwardsList } from './SimAwardsList';
 import { SimBracket } from './SimBracket';
 import { PostseasonReplayModal } from './PostseasonReplayModal';
@@ -15,6 +14,7 @@ import { SimResultHeader } from './SimResultHeader';
 import { MlbSeasonSummary } from './summary/MlbSeasonSummary';
 import { TeamSimSummary } from './summary/TeamSimSummary';
 import type { SummaryContext } from './summary/tileContext';
+import { SimStandingsTab } from './SimStandingsTab';
 import { SimScheduleTab } from './SimScheduleTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
@@ -26,7 +26,7 @@ import { SimOutliers } from './SimOutliers';
 import { SimTeamPerformanceTab } from './SimTeamPerformanceTab';
 import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
-import { useStandingsEntries, hashId, type SimManagers } from './simStandings';
+import type { SimManagers } from './simStandings';
 import { isTakeoverSeason, useClubSeason } from './simClubSeason';
 import { radixSubTabTriggerClass, radixTabTriggerClass } from '../../shared/tabStyles';
 import { buttonClass } from '../../shared/buttonStyles';
@@ -72,9 +72,11 @@ type Props = {
     managers?: SimManagers;
     /** False in a league: its teams only borrow clubs' names and schedules, so the clubs' real records say nothing about them. */
     hasRealClubs?: boolean;
+    /** How many of each league's teams make the postseason, when that's a setting rather than the year's format. */
+    playoffSpots?: number;
 };
 
-export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, isNested = false, tabsStart, managers, hasRealClubs = true }: Props) {
+export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, isNested = false, tabsStart, managers, hasRealClubs = true, playoffSpots }: Props) {
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
     const { team, games } = useClubSeason(summary, clubAbbr);
     const teamKey = team?.replaced_abbr ?? clubAbbr;
@@ -85,7 +87,6 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
     const selectTeam = onFocusChange ?? ((abbr: string) => setPicked({ from: teamKey, teamKey: abbr }));
 
     const leagueStatsKpis = useMemo(() => buildLeagueStatsKpis(summary.league_totals), [summary.league_totals]);
-    const standingsEntries = useStandingsEntries(summary, managers);
     const canReplayPostseason = useMemo(() => buildReplayRounds(summary).length > 0, [summary]);
     const [isReplayOpen, setIsReplayOpen] = useState(false);
 
@@ -96,6 +97,12 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
         setTab(next);
         tabList?.scrollIntoView({ block: 'nearest' });
     }, [tabList]);
+    // Only a summary with every club's games has every club's players
+    const hasEveryTeam = (summary.season_games?.length ?? 0) > 0;
+    const openTeam = (abbr: string) => {
+        selectTeam(abbr);
+        openTab('team_performance');
+    };
     const openReplay = useCallback(() => setIsReplayOpen(true), []);
 
     const hasAwards = useMemo(() => {
@@ -196,10 +203,7 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
 
                 {/* Standings */}
                 <Tabs.Content value="standings" className="focus:outline-none px-4 pt-3">
-                    <Standings
-                        standingsEntries={standingsEntries}
-                        selectedTeamId={teamKey ? hashId(teamKey) : null}
-                    />
+                    <SimStandingsTab summary={summary} teamKey={teamKey} managers={managers} playoffSpots={playoffSpots} onSelectTeam={hasEveryTeam ? openTeam : undefined} />
                 </Tabs.Content>
 
                 {/* League leaders */}

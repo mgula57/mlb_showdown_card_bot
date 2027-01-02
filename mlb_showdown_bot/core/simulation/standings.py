@@ -150,10 +150,19 @@ class Standings:
             top_team = teams_sorted[0][1]
             records: list[TeamRecord] = []
             for team_name, team in teams_sorted:
-                games_back = None if team.wins == top_team.wins else round(( abs(top_team.wins - team.wins) + abs(top_team.losses - team.losses) ) / 2.0, 1)
+                # SIGNED, NOT ABSOLUTE - TEAMS MID-SEASON CAN HAVE PLAYED DIFFERENT NUMBERS OF GAMES
+                gap = ((top_team.wins - team.wins) + (team.losses - top_team.losses)) / 2.0
+                games_back = gap if gap > 0 else None
                 records.append(team.as_record(division=division, games_back=games_back, apply_bench_multiplier=apply_bench_multiplier))
             divisions[division] = records
         return StandingsResult(divisions=divisions)
+
+    def add_seeding(self, result: StandingsResult) -> None:
+        """Fill in the playoff seeds on a snapshot taken before the postseason was seeded."""
+        seeds = {team.name: team.playoff_seeding for team in self.teams.values()}
+        for records in result.divisions.values():
+            for record in records:
+                record.playoff_seeding = seeds.get(record.name)
 
     @property
     def default_division_mapping(self) -> dict[str, list[str]]:

@@ -1,20 +1,10 @@
 import type { SeasonSimSummary, SimTeamRecord } from '../../../api/sim';
 import { ordinal } from '../../../functions/formatters';
+import { allRecords, playoffRace } from '../../team_builder/sim/simStandings';
 import { gamesAhead } from '../../team_builder/sim/summary/recordGap';
 
-const byRecord = (a: SimTeamRecord, b: SimTeamRecord) => b.win_pct - a.win_pct || b.wins - a.wins;
 const plural = (count: number) => `${count} ${count === 1 ? 'game' : 'games'}`;
 const nameOf = (record: SimTeamRecord) => record.identity?.name ?? record.name;
-
-export const allRecords = (summary: SeasonSimSummary) => Object.values(summary.standings.divisions).flat().sort(byRecord);
-
-/** Teams playing for the same playoff spots, division winners first, the way the bracket seeds them. */
-function playoffOrder(summary: SeasonSimSummary, league: string | null): SimTeamRecord[] {
-    const isIn = (record: SimTeamRecord) => league === null || record.league === league;
-    const divisions = Object.values(summary.standings.divisions).map(records => records.filter(isIn)).filter(records => records.length > 0);
-    const winners = divisions.map(records => [...records].sort(byRecord)[0]).sort(byRecord);
-    return [...winners, ...divisions.flat().filter(record => !winners.includes(record)).sort(byRecord)];
-}
 
 export type RaceStatus = { headline: string; detail: string };
 
@@ -25,8 +15,9 @@ export type RaceStatus = { headline: string; detail: string };
 export function teamRace(summary: SeasonSimSummary, teamKey: string, spots: number, isByLeague: boolean): RaceStatus | null {
     const mine = allRecords(summary).find(record => record.name === teamKey);
     if (!mine) return null;
-    const division = [...(Object.values(summary.standings.divisions).find(records => records.includes(mine)) ?? [])].sort(byRecord);
-    const order = playoffOrder(summary, isByLeague ? mine.league : null);
+    const division = allRecords(summary).filter(record => record.division === mine.division);
+    const { winners, others } = playoffRace(Object.values(summary.standings.divisions).map(records => records.filter(record => !isByLeague || record.league === mine.league)));
+    const order = [...winners, ...others];
     const open = isByLeague ? spots / 2 : spots;
     const place = order.indexOf(mine) + 1;
     const isLeading = division[0] === mine;

@@ -585,8 +585,6 @@ export interface Record {
 export interface TeamRecords {
 
     team: Team;
-    /** Who manages it, in a league of users. Never set for real clubs. */
-    manager?: string;
     season: number;
 
     league_record: Record;
@@ -602,10 +600,6 @@ export interface Standings {
     division?: Division;
     league?: League;
     team_records?: TeamRecords[];
-
-    /** Wild-card standings only: number of wild-card spots — render a cutoff divider after this row.
-     *  Set by the sim standings builder; never populated by the real MLB API path. */
-    wildCardCutLine?: number;
 }
 
 export type GameType =

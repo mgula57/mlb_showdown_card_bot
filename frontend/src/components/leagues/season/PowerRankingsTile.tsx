@@ -3,7 +3,9 @@ import type { SeasonSimSummary } from '../../../api/sim';
 import { SectionCard, type SectionAction } from '../../team_builder/sim/SectionCard';
 import type { SimManagers } from '../../team_builder/sim/simStandings';
 import { SimTeamTag } from '../../team_builder/sim/summary/SimTeamTag';
-import { RECENT_GAMES, powerRankings } from './powerRankings';
+import { RECENT_GAMES } from '../../team_builder/sim/simClubSeason';
+import { signed } from '../../team_builder/sim/summary/recordGap';
+import { powerRankings } from './powerRankings';
 
 const SHOWN = 8;
 
@@ -53,7 +55,7 @@ export function PowerRankingsTile({ summary, mine, managers, action }: Props) {
                                 <td className="py-2 px-1">{moved !== null && <Movement places={moved} />}</td>
                                 <td className="w-full max-w-0 py-2 px-2"><SimTeamTag identities={summary.identities} teamKey={teamKey} managers={managers} /></td>
                                 <td className="text-right py-2 px-2 text-(--text-secondary)">{wins}-{recent.length - wins}</td>
-                                <td className="text-right py-2 px-2 text-(--text-primary)">{runDiff > 0 ? '+' : ''}{runDiff}</td>
+                                <td className="text-right py-2 px-2 text-(--text-primary)">{signed(runDiff)}</td>
                             </tr>
                         );
                     })}

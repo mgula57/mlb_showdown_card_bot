@@ -1,6 +1,7 @@
 import type { ReportCard } from '../../../api/leagues';
 import { StatTile } from '../../shared/StatTile';
-import { runsColor, signedPoints, signedRuns } from './reportLabels';
+import { signed, signedColor } from '../../team_builder/sim/summary/recordGap';
+import { signedRuns } from './reportLabels';
 
 const sum = (values: number[]): number => values.reduce((total, value) => total + value, 0);
 
@@ -23,12 +24,12 @@ export function CardTotals({ cards }: { cards: ReportCard[] }) {
             <div className={`grid grid-cols-3 gap-2 ${priced.length ? 'lg:grid-cols-6' : ''}`}>
                 <StatTile label="Expected runs" value={signedRuns(expected)} />
                 <StatTile label="Actual runs" value={signedRuns(actual)} />
-                <StatTile label="Runs +/-" value={<span className={runsColor(luck)}>{signedRuns(luck)}</span>} />
+                <StatTile label="Runs +/-" value={<span className={signedColor(luck)}>{signedRuns(luck)}</span>} />
                 {priced.length > 0 && (
                     <>
                         <StatTile label="Card PTS" value={cost} />
                         <StatTile label="Sim PTS" value={worth} />
-                        <StatTile label="PTS +/-" value={<span className={runsColor(worth - cost)}>{signedPoints(worth - cost)}</span>} />
+                        <StatTile label="PTS +/-" value={<span className={signedColor(worth - cost)}>{signed(worth - cost)}</span>} />
                     </>
                 )}
             </div>

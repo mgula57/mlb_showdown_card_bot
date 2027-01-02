@@ -1,6 +1,7 @@
 import type { ReportSpotPlayer, ReportVerdict } from '../../../api/leagues';
 import { Plate } from '../../shared/Plate';
-import { VERDICT, playerCardName, runsColor, signedRuns } from './reportLabels';
+import { signedColor } from '../../team_builder/sim/summary/recordGap';
+import { VERDICT, playerCardName, signedRuns } from './reportLabels';
 
 /** Runs are left out when they can't be told apart by player. `position` goes before the name when a bar covers several. */
 type RunBarPlayer = Pick<ReportSpotPlayer, 'card_id' | 'name' | 'card_year'> & Partial<Pick<ReportSpotPlayer, 'share' | 'runs'>> & { position?: string };
@@ -45,7 +46,7 @@ export function RunBars({ bars, scale, onOpenPlayer }: Props) {
                             />
                         </div>
                     </div>
-                    <span className={`text-right font-display-upright text-[17px] leading-none tabular-nums ${runsColor(runs)}`}>{signedRuns(runs)}</span>
+                    <span className={`text-right font-display-upright text-[17px] leading-none tabular-nums ${signedColor(runs)}`}>{signedRuns(runs)}</span>
                     <span className="flex justify-end"><Plate size="sm" variant={VERDICT[verdict].variant}>{verdictLabel ?? VERDICT[verdict].label}</Plate></span>
                 </li>
             ))}
@@ -71,7 +72,7 @@ function Players({ players, onOpenPlayer }: { players: RunBarPlayer[]; onOpenPla
                     <span className="font-semibold">{playerCardName(player)}</span>
                     {/* A lone player's runs are the bar's */}
                     {player.runs !== undefined && players.length > 1 && (
-                        <span className={`ml-1 text-[11px] tabular-nums ${runsColor(player.runs)}`}>{signedRuns(player.runs)}</span>
+                        <span className={`ml-1 text-[11px] tabular-nums ${signedColor(player.runs)}`}>{signedRuns(player.runs)}</span>
                     )}
                 </button>
             ))}

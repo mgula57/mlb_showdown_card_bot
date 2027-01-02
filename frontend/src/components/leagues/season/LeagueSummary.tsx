@@ -5,8 +5,8 @@ import { missedPostseason } from '../../team_builder/sim/postseasonReplay';
 import { currentRound } from '../../team_builder/sim/postseasonProgress';
 import { roundLabel } from '../../team_builder/sim/roundLabel';
 import { SectionCard } from '../../team_builder/sim/SectionCard';
-import { buildGames, longestStreaks, useClubSeason } from '../../team_builder/sim/simClubSeason';
-import { computePtsEfficiency, type SimManagers } from '../../team_builder/sim/simStandings';
+import { RECENT_GAMES, buildGames, longestStreaks, recordIn, useClubSeason } from '../../team_builder/sim/simClubSeason';
+import { allRecords, computePtsEfficiency, type SimManagers } from '../../team_builder/sim/simStandings';
 import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { AwardsTile, AwardWinnersTile } from '../../team_builder/sim/summary/AwardsTile';
 import { FactList, type Fact } from '../../team_builder/sim/summary/FactList';
@@ -23,8 +23,7 @@ import { divisionRecords, tileActions, type SummaryContext } from '../../team_bu
 import { TopPerformersTile } from '../../team_builder/sim/summary/TopPerformersTile';
 import { WinPctTile } from '../../team_builder/sim/summary/WinPctTile';
 import { GamesOverEvenChart } from './GamesOverEvenChart';
-import { allRecords, leagueRace, teamRace } from './leagueRace';
-import { RECENT_GAMES } from './powerRankings';
+import { leagueRace, teamRace } from './leagueRace';
 import { PowerRankingsTile } from './PowerRankingsTile';
 import { TeamRanksTile } from './TeamRanksTile';
 import { postseasonRun } from './seasonProgress';
@@ -33,11 +32,6 @@ const RACE_TEAMS = 4;
 const OPPONENTS_SHOWN = 8;
 /** How a league names a seat the CPU runs (`managersByTeam`). */
 const CPU_MANAGER = 'CPU';
-
-const recordIn = (games: SimGameLine[]) => {
-    const wins = games.filter(game => game.is_win).length;
-    return `${wins}-${games.length - wins}`;
-};
 
 type LeadProps = {
     summary: SeasonSimSummary;

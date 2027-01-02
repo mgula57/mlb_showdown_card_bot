@@ -513,7 +513,7 @@ class TeamRecord(BaseModel):
     wins: int = 0
     losses: int = 0
     win_pct: float = 0.0
-    games_back: Optional[float] = None  # None FOR DIVISION LEADER
+    games_back: Optional[float] = None  # None FOR DIVISION LEADER, OR LEVEL WITH THEM
     playoff_seeding: Optional[int] = None
 
 

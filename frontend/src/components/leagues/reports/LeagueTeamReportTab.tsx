@@ -17,7 +17,8 @@ import { formatStat } from '../../team_builder/sim/simStatColumns';
 import { ViewTeamButton } from '../LeagueTeamLink';
 import { leagueTeamIdentity, seasonName } from '../leagueUi';
 import { TestSeasonPlate } from '../season/SeasonLabel';
-import { FINISH_LABEL, VERDICT, runsColor, signedPoints, signedRuns, winLoss } from './reportLabels';
+import { signed, signedColor } from '../../team_builder/sim/summary/recordGap';
+import { FINISH_LABEL, VERDICT, signedRuns, winLoss } from './reportLabels';
 import { playerColumn } from './playerColumn';
 import { ReportSkeleton } from './ReportSkeleton';
 import { CardTotals } from './CardTotals';
@@ -218,7 +219,7 @@ function ReportCards({ cards, team, onOpenPlayer }: { cards: ReportCard[]; team:
         const number = 'text-right tabular-nums';
         const runs = (key: 'runs' | 'card_runs' | 'luck_runs', header: string): ColumnDef<ReportCard, unknown> => ({
             accessorKey: key, header, meta: { className: number },
-            cell: ({ row }) => <span className={key === 'runs' ? `font-bold ${runsColor(row.original.runs)}` : ''}>{signedRuns(row.original[key])}</span>,
+            cell: ({ row }) => <span className={key === 'runs' ? `font-bold ${signedColor(row.original.runs)}` : ''}>{signedRuns(row.original[key])}</span>,
         });
         return [
             playerColumn<ReportCard>(team),
@@ -250,7 +251,7 @@ function ReportCards({ cards, team, onOpenPlayer }: { cards: ReportCard[]; team:
 function PointsWorth({ points, worth }: { points: number; worth: number | null }) {
     if (worth === null) return <span title="Not enough playing time">—</span>;
     const gap = worth - points;
-    return <>{worth} <span className={`text-[11px] ${runsColor(gap)}`}>{signedPoints(gap)}</span></>;
+    return <>{worth} <span className={`text-[11px] ${signedColor(gap)}`}>{signed(gap)}</span></>;
 }
 
 function statLine({ player_type, stats }: ReportCard): string {
