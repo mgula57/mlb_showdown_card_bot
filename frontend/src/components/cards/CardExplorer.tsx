@@ -91,7 +91,7 @@ export default function CardExplorer() {
                     className="focus:outline-none data-[state=inactive]:hidden"
                     forceMount
                 >
-                    <ReleaseCardSearch />
+                    <ReleaseCardSearch enableSetSwitcher enableThumbnailView />
                 </Tabs.Content>
             )}
         </Tabs.Root>

@@ -32,12 +32,13 @@ import { SlideOver } from '../shared/SlideOver';
 import { SearchFrame } from '../shared/SearchFrame';
 import { FloatingActionButton } from '../shared/FloatingActionButton';
 import { tabButtonClass, radixTabTriggerClass } from '../shared/tabStyles';
+import ReleaseCardSearch from '../cards/ReleaseCardSearch';
 import ShowdownCardSearch, { type FilterSelections } from '../cards/ShowdownCardSearch';
 import {
     FaSpinner, FaArrowLeft, FaPlus, FaCircleCheck, FaWandMagicSparkles,
     FaShuffle, FaPenToSquare, FaStar, FaRegStar, FaRegComment, FaGear, FaUsers,
     FaList, FaRing, FaClipboardList, FaListOl, FaCodeFork, FaPlay, FaChartLine,
-    FaRobot, FaBaseball, FaBaseballBatBall, FaDiceD20, FaHatWizard, FaMagnifyingGlass, FaArrowRight, FaTrash,
+    FaRobot, FaLayerGroup, FaBaseball, FaBaseballBatBall, FaDiceD20, FaHatWizard, FaMagnifyingGlass, FaArrowRight, FaTrash,
     FaHandPointer, FaFileImport, FaHeart, FaRegHeart, FaEye, FaGaugeHigh, FaCompass, FaPeopleGroup
 } from 'react-icons/fa6';
 import type { IconType } from 'react-icons';
@@ -53,10 +54,12 @@ import { SimSeasonRow } from './sim/SimSeasonRow';
 import PointsEstimateComparison from '../cards/card_elements/PointsEstimateComparison';
 import { CardItemCompactFromCardDatabaseRecord } from '../cards/CardItemCompact';
 import { SetBadge } from '../shared/SetBadge';
+import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
 import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../domain/teamSets';
-import { playerFiltersFor } from '../../domain/playerFilters';
-import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, getEligiblePositions, expandCardPositions, activeRotationRoles, teamTwoWayPtsMultiplier, twoWayPtsMultipliers } from '../../domain/roster';
+import { cleanPlayerFilters, playerFiltersFor } from '../../domain/playerFilters';
+import { rosterCardId, effectiveBenchBullpenMinimums, benchBullpenSlotCounts, getEligiblePositions, expandCardPositions, activeRotationRoles, teamTwoWayPtsMultiplier, twoWayPtsMultipliers } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
+import { InlineError } from '../shared/InlineError';
 import { Modal } from '../shared/Modal';
 import { DraftPositionModal, type DraftPositionOption } from './DraftPositionModal';
 import { type PendingSlot, getSearchFiltersForSlot, pendingSlotLabel, pendingSlotHighlight } from './draftSlot';
@@ -237,8 +240,12 @@ function getSettingsChanges(original: Team, pending: TeamUpdatePayload): string[
         const next = (pending.allowed_card_sources ?? []).sort().join(', ') || 'all';
         if (orig !== next) lines.push(`Card sources: ${orig} → ${next}`);
     }
-    if ('player_filters' in pending)
-        lines.push('Player filters updated');
+    if ('player_filters' in pending) {
+        const { release_edition_id: origEditions = [], ...origFilters } = cleanPlayerFilters(original.player_filters);
+        const { release_edition_id: nextEditions = [], ...nextFilters } = cleanPlayerFilters(pending.player_filters);
+        if (origEditions.join() !== nextEditions.join()) lines.push(`Release editions: ${origEditions.length || 'any'} → ${nextEditions.length || 'any'}`);
+        if (JSON.stringify(origFilters) !== JSON.stringify(nextFilters)) lines.push('Player filters updated');
+    }
     return lines;
 }
 
@@ -313,6 +320,8 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const [guidedTarget, setGuidedTarget] = useState<number | undefined>(undefined);
     // Whether Fill rounds walk the roster in order or target a random open slot each round.
     const [guidedOrder, setGuidedOrder] = useState<GuidedFillOrder>('random');
+    /** Why the last save was refused, like a card that can't go on a public team. */
+    const [saveError, setSaveError] = useState<string | null>(null);
     const [draftToast, setDraftToast] = useState<{ name: string; position: string } | null>(
         () => justCopied ? { name: 'Team Copied', position: 'Added to My Teams' } : null
     );
@@ -490,14 +499,16 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         saveImmediatelyRef.current = false;
         saveTimerRef.current = setTimeout(async () => {
             setSaveStatus('saving');
+            setSaveError(null);
             try {
                 const { team_id, user_id, created_at, updated_at, total_points, ...payload } = draft;
                 await onSave(payload);
                 setDirty(false);
                 setSaveStatus('saved');
                 setTimeout(() => setSaveStatus(s => s === 'saved' ? 'idle' : s), 2000);
-            } catch {
+            } catch (err) {
                 setSaveStatus('error');
+                setSaveError(err instanceof Error ? err.message : null);
                 setPendingPickPositions(new Set());
             }
         }, delay);
@@ -658,14 +669,13 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
         return Math.max(0, ...draft.roster.map(s => s.draft_order ?? 0)) + 1;
     }
 
-    /** The (card_id, card_source) a drafted slot must key on. Both come from the picked record
+    /** The (card_id, card_source) a drafted slot must key on (see `rosterCardId`). Both come from the picked record
      *  itself, never from `draftSource`: the pick handlers are memoized on `pendingSlot` and can
      *  fire with a `draftSource` that has since drifted to a different tab, which historically
      *  saved WOTC cards under `card_source: 'BOT'` (and vice versa) — leaving them unresolvable
-     *  by `useCardMap` and silently dropped from sims. `card_id` prefers the showdown card's own
-     *  id but falls back to `id` for sources whose search rows don't carry a separate `card_id`. */
+     *  by `useCardMap` and silently dropped from sims. */
     function slotRefForCard(card: CardDatabaseRecord): { card_id: string; card_source: CardSourceType } {
-        return { card_id: card.card_id || card.id, card_source: card.source ?? draftSource };
+        return { card_id: rosterCardId(card), card_source: card.source ?? draftSource };
     }
 
     /** Bench and bullpen are drafted free-form: the pick is appended with a generic
@@ -1266,6 +1276,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     const draftPanel = (
         <DraftPanel
             draftSource={draftSource}
+            isPublicTeam={draft.is_public}
             draftMode={draftMode}
             onTabChange={handleDraftTabChange}
             guidedPanel={renderGuidedPanel('full')}
@@ -1601,6 +1612,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                             </div>
                         )}
                     </div>
+                    {saveStatus === 'error' && saveError && <InlineError>Your last change wasn't saved. {saveError}</InlineError>}
 
                     <div className="flex items-center gap-3 md:gap-4 min-w-0">
                         <TeamLogo
@@ -2155,6 +2167,7 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
                     >
                         <DraftPanel
                             draftSource={draftSource}
+                            isPublicTeam={draft.is_public}
                             draftMode={draftMode}
                             onTabChange={handleDraftTabChange}
                             guidedPanel={renderGuidedPanel('full')}
@@ -2496,10 +2509,33 @@ type DraftPanelProps = {
     /** Greys out the draft/select action (grid button, sidebar and modal "Draft" button) — set
      *  while the last pick is still being saved, to prevent rapid-fire drafting. */
     actionDisabled?: boolean;
+    /** Anyone can see this team, so cards from a private release can't go on it. */
+    isPublicTeam?: boolean;
 };
 
-const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChange, guidedPanel, allowedSources, pendingLabel, searchFilters, lockedFilterKeys, draftedCardIds, onCardPicked, hideSourceTabs = false, onDismissPending, resetTrigger, fitsRosterToggle, actionDisabled = false }: DraftPanelProps) {
+const isPublishedEdition = (option: ReleaseEditionOption) => option.isPublished;
+const isSharedEdition = (option: ReleaseEditionOption) => option.isShared;
+
+const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChange, guidedPanel, allowedSources, pendingLabel, searchFilters, lockedFilterKeys, draftedCardIds, onCardPicked, hideSourceTabs = false, onDismissPending, resetTrigger, fitsRosterToggle, actionDisabled = false, isPublicTeam = false }: DraftPanelProps) {
     const isGuided = draftMode === 'guided';
+    const searchProps = {
+        compact: true,
+        disableLocalStorage: true,
+        verticalOffset: '36',
+        defaultFilters: searchFilters,
+        lockedFilters: lockedFilterKeys,
+        excludeIds: draftedCardIds,
+        resetTrigger,
+        // "Fits my roster" lets a two-way card through when one side fits the budget
+        priceTwoWayBySide: true,
+        actionButton: {
+            icon: <FaPlus />,
+            label: 'Select',
+            emphasis: 'primary' as const,
+            onClick: onCardPicked,
+            disabled: actionDisabled,
+        },
+    };
     return (
         <Tabs.Root
             value={isGuided ? GUIDED_TAB : draftSource}
@@ -2512,6 +2548,7 @@ const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChang
                         <Tabs.Trigger key={s.key} value={s.key} className={TAB_TRIGGER_CLASS}>
                             {s.key === 'BOT' && <FaRobot className="inline-block" />}
                             {s.key === 'WOTC' && <FaHatWizard className="inline-block" />}
+                            {s.key === 'RELEASE' && <FaLayerGroup className="inline-block" />}
                             {s.key === 'WBC' && <FaBaseball className="inline-block" />}
                             {s.label}
                         </Tabs.Trigger>
@@ -2533,26 +2570,10 @@ const DraftPanel = memo(function DraftPanel({ draftSource, draftMode, onTabChang
             )}
             {allowedSources.map(s => (
                 <Tabs.Content key={s.key} value={s.key} className="flex-1 min-h-0 flex flex-col focus:outline-none">
-                    <ShowdownCardSearch
-                        source={s.key}
-                        compact={true}
-                        disableLocalStorage={true}
-                        verticalOffset="36"
-                        defaultFilters={searchFilters}
-                        lockedFilters={lockedFilterKeys}
-                        excludeIds={draftedCardIds}
-                        resetTrigger={resetTrigger}
-                        includeTwoWayCards={s.key === CardSource.BOT}
-                        // "Fits my roster" lets a two-way card through when one side fits the budget
-                        priceTwoWayBySide
-                        actionButton={{
-                            icon: <FaPlus />,
-                            label: 'Select',
-                            emphasis: 'primary',
-                            onClick: onCardPicked,
-                            disabled: actionDisabled,
-                        }}
-                    />
+                    {/* A team with its own editions searches just those. Otherwise the drafter picks some first. */}
+                    {s.key === CardSource.RELEASE && !searchFilters.release_edition_id?.length
+                        ? <ReleaseCardSearch {...searchProps} scope="public" canPickEdition={isPublicTeam ? isSharedEdition : isPublishedEdition} />
+                        : <ShowdownCardSearch {...searchProps} source={s.key} includeTwoWayCards={s.key === CardSource.BOT} />}
                 </Tabs.Content>
             ))}
             <Tabs.Content value={GUIDED_TAB} className="flex-1 min-h-0 flex flex-col focus:outline-none">

@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { FaCheck, FaSpinner } from 'react-icons/fa6';
 import { updateLeague, type LeagueRulesSnapshot, type LeagueState } from '../../api/leagues';
 import { cleanPlayerFilters } from '../../domain/playerFilters';
+import { useCardPoolSize } from '../../hooks/useCardPoolSize';
 import { useLeagueGameRules } from '../../hooks/useLeagueGameRules';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
 import { InlineError } from '../shared/InlineError';
 import { Modal } from '../shared/Modal';
 import { SoftNotice } from '../shared/SoftNotice';
 import { buttonClass } from '../shared/buttonStyles';
+import { CardPoolSizeNote } from './CardPoolSizeNote';
 import { LeagueRulesForm } from './LeagueRulesForm';
 import { SimulationRulesSection } from './SimulationRulesSection';
 import { RuleChangeList } from './RuleChangeList';
@@ -43,7 +45,9 @@ export function EditRulesModal({ state, token, group, onSaved, onClose }: EditRu
     const lockedTeams = league.status === 'open' ? null : slots.length;
     const changes = leagueRuleChanges(before, rules, simCatalog);
     const problems = isSimulationOnly ? [] : leagueRulesProblems(rules, { visibility: league.visibility, editionOptions, lockedTeams });
-    const canSave = changes.length > 0 && problems.length === 0 && (isSimulationOnly || !isReleasePool || rules.edition_ids.length > 0) && !saving;
+    const hasPool = problems.length === 0 && (!isReleasePool || rules.edition_ids.length > 0);
+    const poolSize = useCardPoolSize(token, !isSimulationOnly && hasPool ? cardPoolPayload(rules) : null, league.league_id);
+    const canSave = changes.length > 0 && (isSimulationOnly || (hasPool && !poolSize.problem)) && !saving;
 
     async function save() {
         if (!canSave) return;
@@ -73,6 +77,7 @@ export function EditRulesModal({ state, token, group, onSaved, onClose }: EditRu
                 </SoftNotice>
             )}
             {problems.map(problem => <InlineError key={problem} icon>{problem}</InlineError>)}
+            <CardPoolSizeNote {...poolSize} />
             {error && <InlineError size="md">{error}</InlineError>}
             <div className="flex justify-end gap-2">
                 <button type="button" onClick={onClose} className={buttonClass('secondary', 'sm')}>Cancel</button>

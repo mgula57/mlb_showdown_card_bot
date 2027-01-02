@@ -14,7 +14,7 @@ class CardSource(str, Enum):
     WOTC   = "WOTC"    # card_wotc table (WOTC cards)
     WBC    = "WBC"     # card_wbc table (World Baseball Classic cards)
     CUSTOM = "CUSTOM"  # internal.log_custom_card (user's own generated cards)
-    RELEASE = "RELEASE"  # internal.release_cards (Release Builder edition cards, drafted in leagues)
+    RELEASE = "RELEASE"  # internal.release_cards (Release Builder edition cards)
 
 
 # Sets a team can allow, per card source. WOTC only ever printed 2000-2005 —
@@ -24,7 +24,7 @@ BOT_SETS  = WOTC_SETS + ['CLASSIC', 'EXPANDED']
 
 # Card sources the team builder lets you draft from. WBC cards exist in the archive but are
 # not draftable, so a synthesized roster made of them carries no source restriction.
-DRAFTABLE_CARD_SOURCES = (CardSource.BOT.value, CardSource.WOTC.value, CardSource.CUSTOM.value)
+DRAFTABLE_CARD_SOURCES = (CardSource.BOT.value, CardSource.WOTC.value, CardSource.CUSTOM.value, CardSource.RELEASE.value)
 # Bot and Custom cards are each generated against exactly one baseline set, so those sources
 # pin to a single set; WOTC sets were printed alongside each other and combine freely.
 _SINGLE_SET_SOURCES = (CardSource.BOT.value, CardSource.CUSTOM.value)
@@ -363,9 +363,12 @@ class Team(BaseModel):
 
         Teams saved before the per-source split have no map entry and fall back to their flat
         `allowed_sets`, narrowed to what that source could have produced. An empty result means
-        no set restriction for that source.
+        no set restriction for that source. Release cards never have one: their editions
+        (`player_filters.release_edition_id`) decide.
         """
         source = source.upper()
+        if source == CardSource.RELEASE.value:
+            return []
         stored = self.allowed_sets_by_source.get(source)
         if stored is not None:
             return stored

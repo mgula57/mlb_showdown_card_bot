@@ -7,6 +7,7 @@ import {
 } from '../../api/leagues';
 import { InlineError } from '../shared/InlineError';
 import { buttonClass } from '../shared/buttonStyles';
+import { CancelDraftModal } from './draft/CancelDraftModal';
 import { RosterDeadlineModal } from './RosterDeadlineModal';
 import { NextSeasonModal } from './NextSeasonModal';
 import { leagueStart } from './leagueStart';
@@ -58,6 +59,7 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
     const [error, setError] = useState<string | null>(null);
     const [isNextSeasonOpen, setIsNextSeasonOpen] = useState(false);
     const [isDeadlineOpen, setIsDeadlineOpen] = useState(false);
+    const [isCancelDraftOpen, setIsCancelDraftOpen] = useState(false);
 
     const leagueId = league.league_id;
     const isVisitor = state.my_slot_ids.length === 0;
@@ -96,7 +98,12 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
 
         const { season_number: number, status } = season;
         if (status === 'drafting') {
-            return { actions: [{ key: 'draft', label: isVisitor ? 'Watch draft' : 'Join draft', icon: <FaArrowRightToBracket className="text-[11px]" />, onClick: onOpenDraft }] };
+            return {
+                actions: [
+                    { key: 'draft', label: isVisitor ? 'Watch draft' : 'Join draft', icon: <FaArrowRightToBracket className="text-[11px]" />, onClick: onOpenDraft },
+                    ...(isCommissioner ? [{ key: 'cancel_draft', label: 'Cancel draft', icon: <FaXmark />, onClick: () => setIsCancelDraftOpen(true) }] : []),
+                ],
+            };
         }
 
         if (status === 'setup') {
@@ -164,6 +171,9 @@ export function LeagueActions({ state, shown, token, onJoin, onOpenDraft, onOpen
             )}
             {isDeadlineOpen && season?.status === 'setup' && (
                 <RosterDeadlineModal season={season} token={token} onChange={onChange} onClose={() => setIsDeadlineOpen(false)} />
+            )}
+            {isCancelDraftOpen && season?.status === 'drafting' && (
+                <CancelDraftModal season={season} token={token} onChange={onChange} onClose={() => setIsCancelDraftOpen(false)} />
             )}
             {isNextSeasonOpen && season && (
                 <NextSeasonModal

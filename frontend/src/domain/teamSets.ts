@@ -11,6 +11,7 @@ import { CardSource, type CardSource as CardSourceType } from '../types/cardSour
 export const TEAM_CARD_SOURCES: { value: CardSourceType; label: string }[] = [
     { value: CardSource.BOT, label: 'Bot' },
     { value: CardSource.WOTC, label: 'WOTC' },
+    { value: CardSource.RELEASE, label: 'Releases' },
     { value: CardSource.CUSTOM, label: 'Customs' },
 ];
 
@@ -39,6 +40,9 @@ export const setOptionsForSource = (source: CardSourceType): string[] =>
 export const isSingleSetSource = (source: CardSourceType): boolean =>
     source === CardSource.BOT || source === CardSource.CUSTOM;
 
+/** Release cards come from editions (a team's `release_edition_id` restriction), not sets. */
+export const hasSetRestriction = (source: CardSourceType): boolean => source !== CardSource.RELEASE;
+
 /** Sources the team drafts from — an empty restriction (or one naming only sources no longer
  *  offered, e.g. a team saved as WBC-only) means all of them. */
 export function activeSources(team: TeamSetSettings): CardSourceType[] {
@@ -54,6 +58,7 @@ export function activeSources(team: TeamSetSettings): CardSourceType[] {
  * An empty result means "no set restriction" to the callers that build search filters.
  */
 export function allowedSetsForSource(team: TeamSetSettings, source: CardSourceType): string[] {
+    if (!hasSetRestriction(source)) return [];
     const stored = team.allowed_sets_by_source?.[source];
     if (stored !== undefined) return stored;
     const valid = setOptionsForSource(source);
@@ -71,7 +76,7 @@ export function normalizeSetSettings(team: TeamSetSettings): {
     allowed_sets: string[];
 } {
     const map: AllowedSetsBySource = {};
-    for (const source of activeSources(team)) map[source] = allowedSetsForSource(team, source);
+    for (const source of activeSources(team).filter(hasSetRestriction)) map[source] = allowedSetsForSource(team, source);
     return {
         allowed_sets_by_source: map,
         allowed_sets: [...new Set(Object.values(map).flat())],

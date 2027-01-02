@@ -47,6 +47,8 @@ class NotificationKind(str, Enum):
     LEAGUE_REQUEST_DECLINED = 'league_request_declined'
     # The commissioner started a draft (members)
     LEAGUE_DRAFT_START = 'league_draft_start'
+    # The commissioner called off a draft before it finished (members)
+    LEAGUE_DRAFT_CANCELLED = 'league_draft_cancelled'
     # It's your pick. At most one unread per league, and making a pick marks it read
     LEAGUE_ON_THE_CLOCK = 'league_on_the_clock'
     # The commissioner removed you from a league
@@ -102,6 +104,7 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_REQUEST_APPROVED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REQUEST_DECLINED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_DRAFT_START: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_DRAFT_CANCELLED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_ON_THE_CLOCK: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REMOVED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_TEAM_ASSIGNED: NotificationGroup.LEAGUES,
@@ -239,6 +242,11 @@ class Notifier:
     @_best_effort
     def league_draft_started(self, league: dict, league_slots: list[dict], actor_id: str) -> None:
         self._send_league(league, actor_id, [m.get('user_id') for m in league_slots], NotificationKind.LEAGUE_DRAFT_START)
+
+    @_best_effort
+    def league_draft_cancelled(self, league: dict, league_slots: list[dict], actor_id: str) -> None:
+        self.db.mark_stale_notifications_read(NotificationKind.LEAGUE_ON_THE_CLOCK.value, 'league', str(league['league_id']), None)
+        self._send_league(league, actor_id, [m.get('user_id') for m in league_slots], NotificationKind.LEAGUE_DRAFT_CANCELLED)
 
     @_best_effort
     def league_season_started(self, league: dict, league_slots: list[dict], actor_id: str) -> None:

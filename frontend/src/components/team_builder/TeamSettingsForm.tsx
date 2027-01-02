@@ -9,10 +9,11 @@ import { showdownSets } from '../../functions/showdownSets';
 import FormSection from '../customs/FormSection';
 import { PlayerRestrictionFields } from './PlayerRestrictionFields';
 import { WotcReleaseFields } from './WotcReleaseFields';
+import { TeamEditionFields } from './TeamEditionFields';
 import { keepWotcReleasesIn, wotcReleaseLabels } from '../../domain/wotcReleases';
 import { HAND_OPTIONS, cleanPlayerFilters, type PlayerFilters } from '../../domain/playerFilters';
 import {
-    TEAM_CARD_SOURCES, activeSources, allowedSetsForSource, isSingleSetSource,
+    TEAM_CARD_SOURCES, activeSources, allowedSetsForSource, hasSetRestriction, isSingleSetSource,
     normalizeSetSettings, setOptionsForSource, toggleSetForSource,
 } from '../../domain/teamSets';
 import { FaUser, FaLayerGroup, FaGears, FaFilter, FaBoxArchive, FaSpinner, FaCheck, FaFloppyDisk, FaTrashCan } from 'react-icons/fa6';
@@ -143,6 +144,8 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
                 items.push({ value: set, set });
             });
         });
+        const editionCount = pf.release_edition_id?.length ?? 0;
+        if (editionCount && activeSources(team).includes(CardSource.RELEASE)) items.push({ value: `${editionCount} edition${editionCount === 1 ? '' : 's'}` });
         return items;
     })();
 
@@ -397,7 +400,7 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
 
                 {/* Sets are chosen per source: Bot cards exist in every set so a team pins one,
                     while WOTC sets were printed alongside each other and can be combined. */}
-                {activeSources(team).map(source => (
+                {activeSources(team).filter(hasSetRestriction).map(source => (
                     <SetToggleGroup
                         key={source}
                         label={`${TEAM_CARD_SOURCES.find(s => s.value === source)?.label ?? source} Sets`}
@@ -409,6 +412,13 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
                 ))}
                 {activeSources(team).includes(CardSource.WOTC) && (
                     <WotcReleaseFields sets={setOptionsForSource(CardSource.WOTC).filter(set => wotcSets.includes(set))} filters={pf} onChange={changePlayerFilters} />
+                )}
+                {activeSources(team).includes(CardSource.RELEASE) && (
+                    <TeamEditionFields
+                        editionIds={pf.release_edition_id ?? []}
+                        isPublicTeam={!!team.is_public}
+                        onChange={ids => changePlayerFilters(cleanPlayerFilters({ ...pf, release_edition_id: ids }))}
+                    />
                 )}
             </FormSection>
 

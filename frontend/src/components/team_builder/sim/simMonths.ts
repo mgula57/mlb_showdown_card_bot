@@ -13,11 +13,14 @@ function merge(into: MonthGroup, other: MonthGroup, prepend: boolean) {
     into.label = prepend ? `${other.label} / ${into.label}` : `${into.label} / ${other.label}`;
 }
 
+/** A game's date at local midnight, so it never slips a day. */
+export const parseGameDate = (iso: string): Date => new Date(`${iso}T00:00:00`);
+
 /** A team's games by month, in order, with its record in each. */
 export function groupGamesByMonth(games: SimGameLine[]): MonthGroup[] {
     const groups: MonthGroup[] = [];
     for (const game of games) {
-        const d = new Date(`${game.date}T00:00:00`);
+        const d = parseGameDate(game.date);
         const key = `${d.getFullYear()}-${d.getMonth()}`;
         let group = groups.at(-1);
         if (group?.key !== key) {
@@ -44,4 +47,35 @@ export function groupGamesByMonth(games: SimGameLine[]): MonthGroup[] {
         group.temp = group.winPct >= 0.575 ? 'hot' : group.winPct <= 0.425 ? 'cold' : null;
     }
     return groups;
+}
+
+export type CalendarDay = { key: string; date: Date; games: SimGameLine[]; isInRange: boolean };
+
+/** The Sunday-to-Saturday weeks a month's games cover. Days of the months next to it are out of range, since their
+ *  games are on another page and they'd read as days off. */
+export function calendarWeeks(games: SimGameLine[]): CalendarDay[][] {
+    if (games.length === 0) return [];
+    const byDay = new Map<string, SimGameLine[]>();
+    for (const game of games) {
+        const key = parseGameDate(game.date).toDateString();
+        byDay.set(key, [...(byDay.get(key) ?? []), game]);
+    }
+    const first = parseGameDate(games[0].date);
+    const last = parseGameDate(games[games.length - 1].date);
+    const from = new Date(first.getFullYear(), first.getMonth(), 1);
+    const until = new Date(last.getFullYear(), last.getMonth() + 1, 0);
+
+    const weeks: CalendarDay[][] = [];
+    const day = new Date(first);
+    day.setDate(day.getDate() - day.getDay());
+    while (day <= last) {
+        const week: CalendarDay[] = [];
+        for (let i = 0; i < 7; i++) {
+            const key = day.toDateString();
+            week.push({ key, date: new Date(day), games: byDay.get(key) ?? [], isInRange: day >= from && day <= until });
+            day.setDate(day.getDate() + 1);
+        }
+        weeks.push(week);
+    }
+    return weeks;
 }

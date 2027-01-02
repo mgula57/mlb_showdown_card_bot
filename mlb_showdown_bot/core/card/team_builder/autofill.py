@@ -85,11 +85,13 @@ def fetch_stratified_candidates(
     PostgresDB here). `sets_by_source`, if given, restricts each source to its allowed showdown
     sets unless `active_filters` already specifies `showdown_set`. `bands` overrides the default
     stratification (e.g. one narrow band around a guided-draft target), `columns=None` returns
-    full card rows, and `user_id` scopes the CUSTOM source to its owner."""
+    full card rows, and `user_id` scopes the CUSTOM source to its owner and lets RELEASE reach their private releases.
+    A release card's `card_id` comes back as its own id, which a roster slot holds, with the card behind it in `archive_card_id`."""
     merged_all: list[dict] = []
     seen_ids: set[str] = set()
 
-    for source in card_sources:
+    # RELEASES FIRST, SO A RELEASE'S COPY OF A BOT CARD IS THE ONE THAT'S KEPT
+    for source in sorted(card_sources, key=lambda source: source != CardSource.RELEASE.value):
         base = {**bucket_filters, **filters_for_source(active_filters, source), 'source': source}
         if 'showdown_set' not in base and sets_by_source:
             source_sets = sets_by_source.get(source)
@@ -97,12 +99,16 @@ def fetch_stratified_candidates(
                 base['showdown_set'] = source_sets
 
         source_bands = bands or _price_bands_for_player_types(base.get('player_type'))
-        cards = db.fetch_card_sample_by_price_band(filters=base, bands=source_bands, columns=columns, user_id=user_id) or []
+        is_release = source == CardSource.RELEASE.value
+        source_columns = [*columns, 'id'] if columns and is_release else columns
+        cards = db.fetch_card_sample_by_price_band(filters=base, bands=source_bands, columns=source_columns, user_id=user_id) or []
         for c in cards:
             if c['card_id'] not in seen_ids:
-                c['_card_source'] = source
-                merged_all.append(c)
                 seen_ids.add(c['card_id'])
+                c['_card_source'] = source
+                if is_release:
+                    c['archive_card_id'], c['card_id'] = c['card_id'], str(c['id'])
+                merged_all.append(c)
 
     return merged_all
 

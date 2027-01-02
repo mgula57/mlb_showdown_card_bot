@@ -66,13 +66,14 @@ export function leagueRulesProblems(
     const divisions = settings.divisions ?? [];
     const divisionKeys = divisions.map(name => name.trim().toLowerCase());
     const requiredSlots = LINEUP_SPOTS + settings.num_starters + settings.min_bench + settings.min_bullpen;
-    // A league anyone can view shows them its cards, so it can't draw on a private release
-    const privateEditions = isReleasePool && visibility !== 'invite'
+    // A league anyone can view shows them its cards, and managers who bring teams have to open the editions to build one
+    const isDraft = isDraftLeague(settings);
+    const privateEditions = isReleasePool && (visibility !== 'invite' || !isDraft)
         ? (editionOptions ?? []).filter(option => editionIds.includes(option.value) && !option.isShared)
         : [];
     return [
         !!minYear && !!maxYear && minYear > maxYear && "The first year can't be after the last year.",
-        privateEditions.length > 0 && `A league anyone can view can't use private or unpublished releases: ${privateEditions.map(option => `${option.group} · ${option.label}`).join(', ')}.`,
+        privateEditions.length > 0 && `${isDraft ? 'A league anyone can view' : 'A league where managers bring teams'} can't use private or unpublished releases: ${privateEditions.map(option => `${option.group} · ${option.label}`).join(', ')}.`,
         isMlbScheduleLeague(settings) && lockedTeams !== null && lockedTeams !== MLB_TEAMS && `An MLB season needs ${MLB_TEAMS} teams, and this league has ${lockedTeams}.`,
         divisions.length * 2 > settings.team_count && 'Every division needs at least 2 teams.',
         (divisionKeys.includes('') || new Set(divisionKeys).size < divisionKeys.length) && 'Give every division its own name.',

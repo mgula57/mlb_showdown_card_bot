@@ -93,7 +93,10 @@ export function LeagueTeamEntry({ league, slotId, title, allowedCardTeams, needs
     /** Start a Team Builder team already set to the league's rules. */
     const buildTeam = () => run('new', async () => {
         const { settings } = league;
-        const leagueFilters = cleanPlayerFilters(settings.player_filters);
+        const leagueFilters = cleanPlayerFilters({
+            ...settings.player_filters,
+            ...(leaguePoolSources(settings).includes('RELEASE') && { release_edition_id: league.edition_ids }),
+        });
         const playerFilters = allowedCardTeams
             ? { ...leagueFilters, team: leagueFilters.team?.filter(team => allowedCardTeams.includes(team)) ?? allowedCardTeams }
             : leagueFilters;

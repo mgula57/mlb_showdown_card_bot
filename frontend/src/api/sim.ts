@@ -130,6 +130,9 @@ export type SimGameLine = {
     /** Running record after this game — backs the streak chart. */
     wins: number;
     losses: number;
+    /** Keys into `SeasonSimSummary.starters`. Absent on summaries persisted before they were kept. */
+    starter_id?: string | null;
+    opponent_starter_id?: string | null;
 };
 
 /** The takeover club's running game-by-game record, streamed onto the job row while the season
@@ -154,6 +157,9 @@ export type SimSeasonGameLine = {
     away_team: string;
     home_score: number;
     away_score: number;
+    /** Keys into `SeasonSimSummary.starters`. Absent on summaries persisted before they were kept. */
+    home_starter_id?: string | null;
+    away_starter_id?: string | null;
 };
 
 /** A game's starting pitcher — enough to show a card chip (command + points) without a fetch,
@@ -269,6 +275,8 @@ export type SeasonSimSummary = {
     /** Every game of the season, once. Absent for summaries persisted before open sims existed,
      *  and empty for a takeover/challenge run — see `useClubSeason`. */
     season_games?: SimSeasonGameLine[];
+    /** Everyone who started a regular-season game, by the ids on the games. Absent on older summaries. */
+    starters?: Record<string, SimGameStarter>;
     /** Schedule key -> [wins, losses] each club started the sim with. Absent/empty outside a
      *  rest-of-season projection, where every club started 0-0. */
     seeded_records?: Record<string, [number, number]>;

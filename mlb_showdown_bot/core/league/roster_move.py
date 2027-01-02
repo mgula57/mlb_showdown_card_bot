@@ -12,7 +12,7 @@ from typing import Optional
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import ROTATION_ROLES
 from .card_pool import LeagueCardPool
-from .draft import DraftCard, DraftConflict, DraftError, DraftRoster
+from .draft import DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft
 from .rules import LeagueRules
 from .settings import LeagueSettings
 
@@ -96,6 +96,11 @@ class LeagueRosterMove:
         # A bench move changes points too, so under a cap even a swap is checked
         if Counter(positions_before) != Counter(positions_after) or self.settings.hard_cap:
             self._check_still_fillable(positions_before, positions_after, roster_cards)
+        if status == 'drafting' and Counter(positions_before) != Counter(positions_after):
+            draft = LeagueDraft(self.db, self.league, self.season)
+            shortage = draft.reserve.move_shortage(draft.board(), self.team['slot_id'], positions_after)
+            if shortage:
+                raise DraftError(f"That would open a spot the pool can't spare a card for: it has {shortage.available} {shortage.spots}, and teams would need {shortage.needed}.")
 
         if not self.db.move_league_roster_slots(self.season['season_id'], self.team['team_id'], positions_before, moves):
             raise DraftConflict("Your team changed while you were moving players. Refresh and try again.")

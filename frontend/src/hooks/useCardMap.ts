@@ -3,13 +3,14 @@ import type { CardDatabaseRecord } from '../api/card_db/cardDatabase';
 import { fetchCardData } from '../api/card_db/cardDatabase';
 import { CardSource } from '../types/cardSource';
 import { asRosterRecord } from '../domain/twoWay';
+import { rosterCardId } from '../domain/roster';
 import type { CardSource as CardSourceType } from '../types/cardSource';
 
 export type CardSlotRef = { card_id: string; card_source: CardSourceType };
 
 /**
  * Fetches cards for a list of roster slots, routing each fetch to the correct
- * source table (BOT / WOTC / WBC / CUSTOM). Missing card IDs are stored as null to
+ * source table (BOT / WOTC / WBC / CUSTOM / RELEASE). Missing card IDs are stored as null to
  * prevent repeated re-fetch attempts. A two-way card's side rows are priced at their own side's
  * points (`asRosterRecord`), so per-slot sums add up to the card's total.
  *
@@ -55,10 +56,7 @@ export function useCardMap(slots: CardSlotRef[], token?: string | null) {
                     }),
                 );
                 if (cancelled) return;
-                // A release card's roster slot holds its release card `id`; `card_id` is the archive card behind it
-                const found = Object.fromEntries(results.flatMap((cards, i) =>
-                    cards.map(c => [sources[i][0] === CardSource.RELEASE ? c.id : c.card_id, asRosterRecord(c)]),
-                ));
+                const found = Object.fromEntries(results.flat().map(card => [rosterCardId(card), asRosterRecord(card)]));
                 // Mark unfound IDs as null to prevent re-fetch on next render
                 const entries = Object.fromEntries(
                     [...toFetch.keys()].map(id => [id, found[id] ?? null]),
@@ -78,7 +76,7 @@ export function useCardMap(slots: CardSlotRef[], token?: string | null) {
     }, [slotKey]);
 
     const addCard = useCallback((card: CardDatabaseRecord) => {
-        setCardMap(prev => ({ ...prev, [card.card_id]: asRosterRecord(card) }));
+        setCardMap(prev => ({ ...prev, [rosterCardId(card)]: asRosterRecord(card) }));
     }, []);
 
     return { cardMap, loading, addCard };

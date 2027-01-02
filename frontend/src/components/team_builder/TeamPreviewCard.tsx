@@ -4,7 +4,7 @@ import { CardItemCompactFromCardDatabaseRecord } from '../cards/CardItemCompact'
 import { getContrastTextColor } from '../../functions/colors';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { useAuth } from '../auth/AuthContext';
-import { FaCircle, FaHatWizard, FaRobot, FaUsers, FaHeart, FaEye } from 'react-icons/fa6';
+import { FaCircle, FaHatWizard, FaLayerGroup, FaRobot, FaUsers, FaHeart, FaEye } from 'react-icons/fa6';
 import type { ReactNode } from 'react';
 import { Plate } from '../shared/Plate';
 import { TeamFieldBackdrop, TeamFieldName } from './TeamColorField';
@@ -165,6 +165,7 @@ export function TeamPreviewCard({ team, onClick, size = 'md', className = '' }: 
                         {team.roster_size ? outlineChip('roster', <><FaUsers className="w-2.5 h-2.5" />{team.roster_size}</>, `${team.roster_size}-player roster`) : null}
                         {team.allowed_card_sources?.map(src => outlineChip(src, <>
                             {src === 'WOTC' ? <FaHatWizard className="w-2.5 h-2.5" /> : undefined}
+                            {src === 'RELEASE' ? <FaLayerGroup className="w-2.5 h-2.5" /> : undefined}
                             {src === 'BOT' ? <FaRobot className="w-2.5 h-2.5" /> : undefined}
                             {src}
                         </>))}

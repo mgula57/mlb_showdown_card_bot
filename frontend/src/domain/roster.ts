@@ -7,6 +7,7 @@
  */
 import { BULLPEN_ROLES, ROTATION_ROLES, MAX_STARTERS, type PitcherAssignment, type RosterSlotRef, type Team, type TeamRosterSlot } from "../api/userTeams";
 import type { CardDatabaseRecord } from "../api/card_db/cardDatabase";
+import { CardSource } from "../types/cardSource";
 import type { TeamIdentity } from "./team";
 
 export type RosterView = Team;
@@ -80,7 +81,7 @@ export function twoWayPtsMultipliers(
     const cards = cardIds.map(id => cardMap[id]).filter((card): card is CardDatabaseRecord => !!card);
     const isPitcher = (card: CardDatabaseRecord) => card.player_type?.toUpperCase() === 'PITCHER';
     const hitterIds = new Set(cards.filter(card => !isPitcher(card) && card.bref_id).map(card => card.bref_id));
-    const discounted = new Set(cards.filter(card => isPitcher(card) && hitterIds.has(card.bref_id)).map(card => card.card_id));
+    const discounted = new Set(cards.filter(card => isPitcher(card) && hitterIds.has(card.bref_id)).map(rosterCardId));
     return cardId => (discounted.has(cardId) ? multiplier : 1);
 }
 
@@ -189,3 +190,8 @@ export function getEligiblePositions(card: CardDatabaseRecord, numStarters: numb
     }
     return [...new Set([...expandCardPositions(Object.keys(card.positions_and_defense)), '1B', 'DH', 'BE'])];
 }
+
+/** The id a roster slot holds for a card: a release card's own id, or the showdown card's `card_id` (falling back to `id`
+ *  for sources whose search rows don't carry one). A release card's `card_id` is the archive card behind it. */
+export const rosterCardId = (card: Pick<CardDatabaseRecord, 'id' | 'card_id' | 'source'>): string =>
+    card.source === CardSource.RELEASE ? card.id : card.card_id || card.id;

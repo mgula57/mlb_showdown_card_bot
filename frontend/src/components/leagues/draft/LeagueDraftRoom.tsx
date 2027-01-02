@@ -8,7 +8,7 @@ import { type PendingSlot, getSearchFiltersForSlot, pendingSlotHighlight, pendin
 import { PendingSlotChip } from '../../team_builder/PendingSlotChip';
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
 import { makeDraftPick, moveRosterPlayer, setSlotCpuControl, type League } from '../../../api/leagues';
-import type { RosterMove } from '../../../domain/roster';
+import { rosterCardId, type RosterMove } from '../../../domain/roster';
 import { useResumeStalledDraft } from '../../../hooks/useResumeStalledDraft';
 import { useLeagueDraft } from '../../../hooks/useLeagueDraft';
 import { useCardMap } from '../../../hooks/useCardMap';
@@ -25,7 +25,7 @@ import { DraftQueuePanel } from './DraftQueuePanel';
 import { DraftTeamBanner, DraftTeamBannerSkeleton } from './DraftTeamBanner';
 import { DraftTeamPanel } from './DraftTeamPanel';
 import { StepAwayButton } from './StepAwayButton';
-import { cardPoolFilters, draftView, legalDraftSlots, pickCardRef, poolCardId, rosterPoints } from './draftView';
+import { cardPoolFilters, draftView, legalDraftSlots, pickCardRef, rosterPoints } from './draftView';
 
 // The pool leads with the best cards, not a release's card-number order
 const POOL_DEFAULT_SORT = { sort_by: 'points', sort_direction: 'desc' };
@@ -55,7 +55,7 @@ type Props = {
     topBarActions?: ReactNode;
     onClose: () => void;
     onOpenBigBoard: () => void;
-    /** The draft just finished - the league page moves on to season setup. */
+    /** The draft just finished, or was cancelled - the league page catches up. */
     onComplete: () => void;
 };
 
@@ -78,6 +78,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     // The roster position being drafted into (or 'auto' / 'any' for an auto-pick / unslotted pick)
     const [picking, setPicking] = useState<string | null>(null);
     const [pickError, setPickError] = useState<string | null>(null);
+    const [stuckReason, setStuckReason] = useState<string | null>(null);
     const [isLive, setIsLive] = useState(true);
     const [savingCpu, setSavingCpu] = useState(false);
 
@@ -94,7 +95,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     );
     const { cardMap, loading: cardsLoading } = useCardMap(pickSlots, token);
     // Only members can restart it
-    useResumeStalledDraft(token, league.league_id, seasonNumber, isMember && view?.isCpuUp ? draft?.next_pick ?? null : null, setData);
+    useResumeStalledDraft(token, league.league_id, seasonNumber, isMember && view?.isCpuUp ? draft?.next_pick ?? null : null, setData, setStuckReason);
     // With one card per player, a pick takes the rest of that player's cards too
     const takenPlayerIds = useMemo(
         () => (league.settings.one_card_per_player ? (draft?.picks ?? []).flatMap(pick => pick.bref_id ?? []) : []),
@@ -118,6 +119,13 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
         onComplete();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isComplete]);
+
+    // A board that loaded before but can't now was probably cancelled - the league page knows
+    const isBoardGone = !!error && !!draft;
+    useEffect(() => {
+        if (isBoardGone) onComplete();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isBoardGone]);
 
     // A pool that mixes sources is searched one at a time
     const poolSources = leaguePoolSources(league.settings);
@@ -328,6 +336,14 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
             <div className={CONTENT_CLASS}>
                 {pickError && !confirmCard && <div className={`${GUTTER_CLASS} pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
 
+                {stuckReason && (
+                    <div className={`${GUTTER_CLASS} pt-3`}>
+                        <InlineError size="md">
+                            {`The draft is stuck. ${stuckReason} ${isCommissioner ? 'You can cancel the draft from the league page.' : 'The commissioner can cancel the draft from the league page.'}`}
+                        </InlineError>
+                    </div>
+                )}
+
                 {!view.isComplete && view.myCpuTeams.map(team => (
                     <div key={team.slot_id} className={`${GUTTER_CLASS} pt-3`}>
                         <SoftNotice>
@@ -400,7 +416,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                     <DraftPositionModal
                         card={confirmCard}
                         options={confirmOptions}
-                        onSelect={position => pick(poolCardId(confirmCard), position)}
+                        onSelect={position => pick(rosterCardId(confirmCard), position)}
                         onClose={() => { setConfirmCard(null); setPickError(null); }}
                         savingPosition={picking}
                         disabled={!view.isMyTurn}
@@ -411,7 +427,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                             // Nothing fits - the server only allows this when no card left in the pool fits either
                             <div className="flex flex-col items-start gap-2">
                                 <p className="text-[12px] text-(--text-secondary)">No open spot on your roster fits this card. If nothing left in the pool fits either, it can be drafted out of position.</p>
-                                <button type="button" onClick={() => pick(poolCardId(confirmCard))} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
+                                <button type="button" onClick={() => pick(rosterCardId(confirmCard))} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
                                     {picking === 'any' ? <FaSpinner className="animate-spin" /> : <FaHandPointer />}
                                     Draft anyway
                                 </button>

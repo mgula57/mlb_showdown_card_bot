@@ -4,6 +4,7 @@ import CardCommand from "./card_elements/CardCommand";
 import { cardSecondaryStyle, getContrastTextColor } from "../../functions/colors";
 import { formatYear } from "../../functions/formatters";
 import { FaCaretDown, FaCaretUp, FaHatWizard, FaMinus, FaWandMagicSparkles } from "react-icons/fa6";
+import { Plate } from '../shared/Plate';
 import { SetBadge } from '../shared/SetBadge';
 import { defenseAtPosition, fieldingAtPosition } from "../shared/DefenseUtils";
 import CardIcon from "./card_elements/CardIcon";
@@ -123,6 +124,8 @@ type CardItemCompactProps = {
     twoWaySide?: TwoWaySide;
     /** One side of a two-way card on its own, e.g. a team slot holding a search row's side: shows the TWP badge */
     isTwoWaySide?: boolean;
+    /** A release card that has left its release, and only stays on teams that already had it */
+    isRetired?: boolean;
 };
 
 export type CardItemStatBadge = {
@@ -203,6 +206,7 @@ export const CardItemCompact = ({
     statBadge,
     twoWaySide,
     isTwoWaySide = false,
+    isRetired = false,
 }: CardItemCompactProps) => {
 
     // Two-way: in a slot the card shows that side; otherwise both commands and the total points
@@ -352,6 +356,7 @@ export const CardItemCompact = ({
                             <span className="hidden @[120px]:block">S</span>
                         </div>
                         {(isTwoWay || isTwoWaySide) && <TwoWayBadge size="xs" iconOnly className="hidden @[90px]:flex" />}
+                        {isRetired && <Plate variant="outline" size="xs" title="No longer in its release" className="hidden @[90px]:flex">Retired</Plate>}
                         <ChartVersionBadge chartVersion={card?.chart_version} className="hidden @[110px]:flex text-[8px] px-0.5 rounded-plate" />
                     </div>
                 )}
@@ -608,6 +613,7 @@ export const CardItemCompactFromCardDatabaseRecord = ({ card, className, isSelec
             backgroundSettings={backgroundSettings}
             statBadge={statBadge}
             isTwoWaySide={!!card?.is_two_way_card}
+            isRetired={!!card?.release_is_retired}
         />
     );
 };

@@ -58,6 +58,8 @@ export function buildGames(summary: SeasonSimSummary, abbr: string): SimGameLine
             is_win: isWin,
             wins,
             losses,
+            starter_id: isHome ? game.home_starter_id : game.away_starter_id,
+            opponent_starter_id: isHome ? game.away_starter_id : game.home_starter_id,
         });
     }
     return lines;

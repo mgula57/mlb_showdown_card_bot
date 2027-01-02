@@ -7,6 +7,8 @@ import { useLeagueLookDraft } from '../../hooks/useLeagueLookDraft';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
 import { createLeague, DEFAULT_LEAGUE_SETTINGS, type LeagueAccess, type LeagueRulesSnapshot, type LeagueState } from '../../api/leagues';
 import { VISIBILITY_LABEL, errorMessage, leaguePoolSources } from './leagueUi';
+import { useCardPoolSize } from '../../hooks/useCardPoolSize';
+import { CardPoolSizeNote } from './CardPoolSizeNote';
 import { cardPoolPayload, leagueRulesProblems } from './ruleHelpers';
 import { CpuFillField } from './CpuFillField';
 import { LeagueAccessFields } from './LeagueAccessFields';
@@ -39,7 +41,9 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const isReleasePool = leaguePoolSources(settings).includes('RELEASE');
     // Shown by the Create button, since the section with the field may be closed
     const problems = leagueRulesProblems(rules, { visibility: access.visibility, editionOptions });
-    const canCreate = name.trim().length > 0 && (!isReleasePool || editionIds.length > 0) && problems.length === 0 && !creating;
+    const hasPool = (!isReleasePool || editionIds.length > 0) && problems.length === 0;
+    const poolSize = useCardPoolSize(token, hasPool ? cardPoolPayload(rules) : null);
+    const canCreate = name.trim().length > 0 && hasPool && !poolSize.problem && !creating;
 
     async function handleCreate() {
         if (!canCreate) return;
@@ -65,6 +69,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const footer = (
         <div className="flex flex-col gap-2 w-full">
             {problems.map(problem => <InlineError key={problem} icon>{problem}</InlineError>)}
+            {!created && <CardPoolSizeNote {...poolSize} />}
             {error && <InlineError size="md">{error}</InlineError>}
             <div className="flex justify-end gap-2">
                 {created ? (

@@ -233,6 +233,23 @@ check("every league team's roster is in the summary under its schedule key",
       {abbr: [slot.card_id for slot in roster.roster] for abbr, roster in club_rosters.items()} == {'AAA': ['AAA-card'], 'BBB': ['BBB-card']}, club_rosters)
 
 # ----------------------------------------------------------
+print("\nStarting pitchers")
+
+fresh = runner.played[0]
+saved = {**{key: value for key, value in runner.played[1].items() if key != 'result'},
+         **{key: runner.played[1]['result'][key] for key in ('home_starting_pitcher', 'away_starting_pitcher')}}
+undated = {key: value for key, value in saved.items() if not key.endswith('_starting_pitcher')}
+light = [runner._light_game_result({'year': 2023}, row, {}) for row in (fresh, saved, undated)]
+check("a game keeps its starters, just played or read back", all(game.home_starting_pitcher and game.away_starting_pitcher for game in light[:2]))
+check("a game without any is fine", light[2].home_starting_pitcher is None)
+for abbr in (None, light[0].home_team):
+    builder = SeasonSummaryBuilder(result=SimpleNamespace(config=season_config, games=light, seeded_records={}), team_abbr=abbr)
+    starters = builder._build_starters()
+    lines = builder._build_season_games() if abbr is None else builder._build_games()
+    ids = [(line.home_starter_id, line.away_starter_id) if abbr is None else (line.starter_id, line.opponent_starter_id) for line in lines]
+    check(f"games point at their starters ({abbr or 'whole league'})", all(i in starters and starters[i].card_source for pair in ids[:2] for i in pair) and ids[2] == (None, None), ids)
+
+# ----------------------------------------------------------
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")

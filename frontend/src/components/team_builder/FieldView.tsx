@@ -5,7 +5,8 @@ import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { CardItemCompactFromCardDatabaseRecord, type CardItemStatBadge } from '../cards/CardItemCompact';
 import { FaPlus, FaPencil, FaArrowsUpDownLeftRight } from 'react-icons/fa6';
 import { fieldingAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
-import { orderedBullpen, twoWayPtsMultipliers } from '../../domain/roster';
+import { useRosterCardDetail } from '../cards/useReleaseCardDetail';
+import { rosterCardId, orderedBullpen, twoWayPtsMultipliers } from '../../domain/roster';
 import { rosterSlotCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
 import { SectionHeader } from '../shared/SectionHeader';
@@ -161,6 +162,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
     // `onDraft` runs the same handler as the card's inline action button (opens the slot-fill
     // flow) — surfaced as a "Draft" button inside the CardDetail modal while editing.
     const [detailCard, setDetailCard] = useState<{ card: CardDatabaseRecord; onDraft?: () => void } | null>(null);
+    const detailProps = useRosterCardDetail(detailCard?.card);
     const openDetail = (card: CardDatabaseRecord, draft?: () => void) =>
         setDetailCard({ card, onDraft: readOnly || !draft ? undefined : draft });
 
@@ -348,7 +350,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                 const slot = slotByPosition[pos] ?? null;
                 const card = slot ? cardMap[slot.card_id] : null;
                 const isActive = activePosition === pos;
-                const isPeerHovered = !isActive && !!card && card.card_id === hoveredCardId;
+                const isPeerHovered = !isActive && !!card && rosterCardId(card) === hoveredCardId;
                 const moveState = moveStateFor(pos, slot?.card_id ?? null);
 
                 return (
@@ -364,7 +366,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                             minWidth: 70,
                         }}
                         onClick={e => e.stopPropagation()}
-                        onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
+                        onMouseEnter={card ? () => onCardHover?.(rosterCardId(card)) : undefined}
                         onMouseLeave={() => onCardHover?.(null)}
                     >
                         <div className={`relative isolate transition-opacity ${isActive ? 'rounded-control ring-2 ring-(--card-edge) animate-pulse' : moveSlotClass(moveState, 'field')}`}>
@@ -374,14 +376,14 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                                     card={card}
                                     className={`${isPeerHovered ? 'scale-[1.05]' : 'hover:scale-[1.05]'} active:scale-[0.975] transition-transform`}
                                     fieldPosition={pos}
-                                    ptsCost={slotCost(card.card_id, pos)}
+                                    ptsCost={slotCost(rosterCardId(card), pos)}
                                     detailStat1Category={detailStat1Category}
-                                    statBadge={statBadgeMap?.[card.card_id]}
+                                    statBadge={statBadgeMap?.[rosterCardId(card)]}
                                     onClick={move?.movingCardId
                                         ? moveState.onClick ?? (() => {})
                                         : () => openDetail(card, emptySlotsOnly ? undefined : () => onSlotClick(pos, slot))}
                                     isSelected={isActive || moveState.isMoving}
-                                    actionButton={cardAction(card.card_id, !readOnly && !emptySlotsOnly ? () => onSlotClick(pos, slot) : undefined)}
+                                    actionButton={cardAction(rosterCardId(card), !readOnly && !emptySlotsOnly ? () => onSlotClick(pos, slot) : undefined)}
                                 />
                             ) : slot && isLoadingCards ? (
                                 <PositionSlotLoadingPlaceholder position={pos} />
@@ -420,7 +422,7 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                 <div className={`grid ${isSide ? 'grid-cols-1 px-2' : 'grid-cols-2 px-3'} gap-1.5 pb-3`}>
                     {roles.map(role => {
                         const card = getCard(role);
-                        const isPeerHovered = !!card && card.card_id === hoveredCardId;
+                        const isPeerHovered = !!card && rosterCardId(card) === hoveredCardId;
                         const isPending = !card && hasAssignment(role) && isLoadingCards;
                         const isNotFound = !card && hasAssignment(role) && !isLoadingCards;
                         // Bench/bullpen key off a synthetic 'BE1'/'RP1' index, so only real
@@ -436,19 +438,19 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                             >
                                 {card ? (
                                     <div
-                                        onMouseEnter={() => onCardHover?.(card.card_id)}
+                                        onMouseEnter={() => onCardHover?.(rosterCardId(card))}
                                         onMouseLeave={() => onCardHover?.(null)}
                                     >
                                         <CardItemCompactFromCardDatabaseRecord
                                             card={card}
                                             className={`${isPeerHovered ? 'scale-[1.025]' : 'hover:scale-[1.025]'} active:scale-[0.975] transition-transform`}
-                                            ptsCost={slotCost(card.card_id, slotPosition(role))}
-                                            statBadge={statBadgeMap?.[card.card_id]}
+                                            ptsCost={slotCost(rosterCardId(card), slotPosition(role))}
+                                            statBadge={statBadgeMap?.[rosterCardId(card)]}
                                             isSelected={moveState.isMoving}
                                             onClick={move?.movingCardId
                                                 ? moveState.onClick ?? (() => {})
                                                 : () => openDetail(card, onReplace ? () => onReplace(role) : undefined)}
-                                            actionButton={cardAction(card.card_id, onReplace ? () => onReplace(role) : undefined)}
+                                            actionButton={cardAction(rosterCardId(card), onReplace ? () => onReplace(role) : undefined)}
                                         />
                                     </div>
                                 ) : isPending ? (
@@ -500,10 +502,10 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
             <div className={detailCard ? '' : 'hidden pointer-events-none'}>
                 <Modal onClose={() => setDetailCard(null)} isVisible={!!detailCard} size='xl'>
                     <CardDetail
-                        cardId={detailCard?.card.card_id}
+                        {...detailProps}
                         context="roster"
-                        simStats={detailCard ? simStatsMap?.[detailCard.card.card_id] : undefined}
-                        tooltip={detailCard && simStatsMap?.[detailCard.card.card_id] ? simStatsTooltip : undefined}
+                        simStats={detailCard ? simStatsMap?.[rosterCardId(detailCard.card)] : undefined}
+                        tooltip={detailCard && simStatsMap?.[rosterCardId(detailCard.card)] ? simStatsTooltip : undefined}
                     />
                 </Modal>
             </div>

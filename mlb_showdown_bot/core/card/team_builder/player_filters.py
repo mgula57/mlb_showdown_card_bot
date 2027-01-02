@@ -24,15 +24,21 @@ ROSTER_RULE_KEYS = {REQUIRED_PLAYERS_KEY, *TEAM_DEFENSE_KEYS, *TEAM_DEFENSE_MAX_
 _TEAM_DEFENSE_LABELS = {PositionSlotParent.INFIELD: 'infield', PositionSlotParent.OUTFIELD: 'outfield'}
 
 
-# FILTERS ONLY SOME CARD SOURCES CAN ANSWER: ONLY WOTC CARDS CAME OUT IN EXPANSIONS, AND THEY HAVE NO REAL STATS BEHIND THEM
-_WOTC_ONLY_KEYS = {'set_expansion', 'edition'}
+# FILTERS ONLY SOME CARD SOURCES CAN ANSWER: ONLY WOTC CARDS CAME OUT IN EXPANSIONS, AND THEY HAVE NO REAL STATS BEHIND THEM.
+# `release_edition_id` IS THE EDITIONS A TEAM MAY TAKE RELEASE CARDS FROM
+_ONE_SOURCE_KEYS = {'set_expansion': 'WOTC', 'edition': 'WOTC', 'release_edition_id': 'RELEASE'}
 _NOT_WOTC_KEYS = {'include_small_sample_size'}
 
 
 def filters_for_source(filters: dict, source: str) -> dict:
-    """`filters` without the ones that mean nothing for a card source, for pools that mix them."""
-    skipped = _NOT_WOTC_KEYS if source.upper() == 'WOTC' else _WOTC_ONLY_KEYS
-    return {key: value for key, value in filters.items() if key not in skipped}
+    """`filters` without the ones that mean nothing for a card source, for pools that mix them.
+    A release's two-way cards are left out, since a roster can't split one into its two slots."""
+    source = source.upper()
+    kept = {
+        key: value for key, value in filters.items()
+        if _ONE_SOURCE_KEYS.get(key, source) == source and not (source == 'WOTC' and key in _NOT_WOTC_KEYS)
+    }
+    return {**kept, 'is_two_way_card': ['false']} if source == 'RELEASE' else kept
 
 
 def _chart_slot_count(range_str: str | None) -> int:

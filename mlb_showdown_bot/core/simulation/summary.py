@@ -57,6 +57,8 @@ class SimGameLine(BaseModel):
     is_win: bool
     wins: int      # RUNNING RECORD AFTER THIS GAME - BACKS THE 162-0 STREAK CHART
     losses: int
+    starter_id: Optional[str] = None  # KEYS INTO `SeasonSimSummary.starters`
+    opponent_starter_id: Optional[str] = None
 
 
 class SimPostseasonGameLine(BaseModel):
@@ -98,6 +100,8 @@ class SimSeasonGameLine(BaseModel):
     away_team: str
     home_score: int = 0
     away_score: int = 0
+    home_starter_id: Optional[str] = None  # KEYS INTO `SeasonSimSummary.starters`
+    away_starter_id: Optional[str] = None
 
 
 class SimTransaction(BaseModel):
@@ -189,6 +193,10 @@ class SeasonSimSummary(BaseModel):
     # (`useClubSeason`) SO SWITCHING FOCUS CLUB NEVER NEEDS A REFETCH. EMPTY FOR A TAKEOVER RUN,
     # WHICH ALREADY HAS ITS OWN TEAM-SCOPED `games` LIST ABOVE.
     season_games: list[SimSeasonGameLine] = []
+
+    # EVERY PITCHER WHO STARTED ONE OF THE REGULAR-SEASON GAMES ABOVE, BY CARD ID. THE GAMES ONLY CARRY THE ID, SINCE
+    # REPEATING EACH STARTER ON EVERY GAME WOULD BLOAT A FULL SEASON. EMPTY ON SUMMARIES PERSISTED BEFORE THIS FIELD.
+    starters: dict[str, SimGameStarter] = {}
 
     # SCHEDULE KEY -> (WINS, LOSSES) EACH CLUB STARTED THE SIM WITH - POPULATED ONLY FOR A
     # REST-OF-SEASON PROJECTION. EMPTY (EVERY CLUB STARTED 0-0) FOR A FULL-SEASON SIM.
@@ -304,6 +312,7 @@ class SeasonSummaryBuilder:
             team=None if is_open_sim else self._build_team_season(record, division, rank, size, games, postseason),
             games=games,
             season_games=season_games,
+            starters=self._build_starters(),
             players=self._build_players(),
             standings=result.standings,
             postseason=postseason,
@@ -478,6 +487,8 @@ class SeasonSummaryBuilder:
                 is_win=is_win,
                 wins=wins,
                 losses=losses,
+                starter_id=self._starter_id(game.home_starting_pitcher if is_home else game.away_starting_pitcher),
+                opponent_starter_id=self._starter_id(game.away_starting_pitcher if is_home else game.home_starting_pitcher),
             ))
         return lines
 
@@ -492,9 +503,27 @@ class SeasonSummaryBuilder:
                 away_team=game.away_team,
                 home_score=game.home_score,
                 away_score=game.away_score,
+                home_starter_id=self._starter_id(game.home_starting_pitcher),
+                away_starter_id=self._starter_id(game.away_starting_pitcher),
             )
             for game in self.result.games
         ]
+
+    @staticmethod
+    def _starter_id(starter: Optional[SimGameStarter]) -> Optional[str]:
+        return starter.id if starter else None
+
+    def _build_starters(self) -> dict[str, SimGameStarter]:
+        """Everyone who started one of the games this summary lists: the whole league's in an open sim, else the
+        focus team's own games."""
+        starters: dict[str, SimGameStarter] = {}
+        for game in self.result.games:
+            if self.team_abbr is not None and self.team_abbr not in (game.home_team, game.away_team):
+                continue
+            for starter in (game.home_starting_pitcher, game.away_starting_pitcher):
+                if starter and starter.id not in starters:
+                    starters[starter.id] = self._starter_line(starter)
+        return starters
 
     # ------------------------------------------------------------------
     # STATS

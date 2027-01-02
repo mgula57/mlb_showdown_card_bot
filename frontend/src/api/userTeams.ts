@@ -1,6 +1,6 @@
 import type { CardSource } from '../types/cardSource';
 import type { CardDatabaseRecord } from './card_db/cardDatabase';
-import { activeSources, allowedSetsForSource } from '../domain/teamSets';
+import { activeSources, allowedSetsForSource, hasSetRestriction } from '../domain/teamSets';
 import { containsProfanity } from '../domain/profanity';
 import type { TwoWayDiscountMode } from '../domain/twoWay';
 
@@ -243,7 +243,7 @@ export function isTeamDrafting(team: Team): boolean {
 /**
  * Whether a team's settings are internally consistent enough to move on from the setup step
  * into drafting: it has an identity, the required roster buckets fit inside the roster size,
- * the points budget can cover a minimal roster, and every drafted-from source has ≥1 set.
+ * the points budget can cover a minimal roster, and every drafted-from source has ≥1 set (release cards go by edition instead).
  */
 export function isTeamSetupValid(team: Partial<Team>): boolean {
     const name = (team.name ?? '').trim();
@@ -256,7 +256,7 @@ export function isTeamSetupValid(team: Partial<Team>): boolean {
     const rosterUsed = 9 + numStarters + minBullpen + minBench;
     const rosterValid = rosterUsed <= rosterSize;
     const ptsValid = team.pts_limit == null || team.pts_limit >= rosterSize * 10;
-    const setsValid = activeSources(team).every(source => allowedSetsForSource(team, source).length > 0);
+    const setsValid = activeSources(team).filter(hasSetRestriction).every(source => allowedSetsForSource(team, source).length > 0);
     const languageValid = !containsProfanity(name) && !containsProfanity(abbreviation);
 
     return name.length > 0 && abbreviation.length > 0 && rosterValid && ptsValid && setsValid && languageValid;
@@ -422,8 +422,8 @@ export function buildForkPayload(source: Team): TeamCreatePayload {
         is_public: false,
         creation_source: 'fork',
         // `mlb`/`asg` teams are synthesized on-the-fly and never persisted (see TeamSource), so
-        // their team_id isn't a real user_teams row — only user/official sources have one to link.
-        forked_from_id: source.source === 'user' || source.source === 'official' ? source.team_id : null,
+        // their team_id isn't a real user_teams row — only user/official/league sources have one to link. The copy may keep the release cards that team has.
+        forked_from_id: source.source === 'user' || source.source === 'official' || source.source === 'league' ? source.team_id : null,
         pts_limit: source.pts_limit,
         roster_size: source.roster_size,
         min_bench: source.min_bench,

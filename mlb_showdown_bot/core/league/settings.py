@@ -146,9 +146,7 @@ class LeagueSettings(BaseModel):
         return self
 
     @model_validator(mode='after')
-    def _brought_teams_need_a_set(self) -> 'LeagueSettings':
-        if not self.is_draft and 'RELEASE' in self.pool_sources:
-            raise ValueError("Teams can't be built from release cards, so a league without a draft needs a Bot or WOTC card pool")
+    def _draft_rules_need_a_draft(self) -> 'LeagueSettings':
         if not self.is_draft and self.one_card_per_player:
             raise ValueError("One card per player only applies to a draft")
         if not self.is_draft and self.luxury_tax:

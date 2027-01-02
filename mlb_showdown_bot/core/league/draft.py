@@ -267,20 +267,22 @@ class DraftRoster:
     def fills_need(self, card: DraftCard) -> bool:
         return self._need_and_depth_slot(card)[0] is not None
 
-    def fallback_slot(self, card: DraftCard) -> Optional[str]:
+    def fallback_slot(self, card: DraftCard, is_other_kind_left: bool) -> Optional[str]:
         """Where `card` goes when nothing left in the pool fits this roster (e.g. no catchers
-        remain): the first open spot of its kind, played out of position. Keeps a thin pool
-        from deadlocking the draft."""
+        remain): the first open lineup or rotation spot of its kind, played out of position. Those
+        come before the bench and bullpen, since a season can't start with one empty. None when the spots still
+        open are for the other kind of card (hitter or pitcher) and the pool has some (`is_other_kind_left`).
+        Without any, this one covers them, so a thin pool never deadlocks the draft."""
         if self.picks_left <= 0:
             return None
+        own, other = self.open_field_positions, self.open_rotation_roles
         if card.is_pitcher:
-            open_roles = self.open_rotation_roles
-            if open_roles:
-                return open_roles[0]
-            # A pitcher can't cover an open lineup spot, so leave those to the hitters in the pool
-            return None if self.open_field_positions else 'RP'
-        open_field = self.open_field_positions
-        return open_field[0] if open_field else 'BE'
+            own, other = other, own
+        if own:
+            return own[0]
+        if other:
+            return None if is_other_kind_left else other[0]
+        return 'RP' if card.is_pitcher else 'BE'
 
     @staticmethod
     def can_fill(slot: str, card: DraftCard) -> bool:
@@ -377,8 +379,10 @@ class LeagueDraftBot:
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
 
-    def choose(self, roster: DraftRoster, pool: list[DraftCard], team_count: int, pts_cap: Optional[int] = None) -> Optional[tuple[DraftCard, str]]:
-        """The `(card, roster_position)` to draft, or None if the pool is empty."""
+    def choose(self, roster: DraftRoster, pool: list[DraftCard], team_count: int, pts_cap: Optional[int] = None,
+               leaves_enough: Callable[[DraftCard, str], bool] = lambda card, slot: True) -> Optional[tuple[DraftCard, str]]:
+        """The `(card, roster_position)` to draft, or None if the pool is empty. `leaves_enough` is whether a pick
+        leaves the other teams the cards they need (`PoolReserve`)."""
         # Lineup spots so few remaining cards can play that every team can't get one
         scarce = {pos for pos in roster.open_field_positions if pos != 'DH' and sum(1 for c in pool if c.can_play(pos)) <= team_count}
         reserve_cache: dict[str, tuple[float, set[str]]] = {}
@@ -407,13 +411,17 @@ class LeagueDraftBot:
                     return False
             return LeagueDraft.fits_points_cap(roster, card, slot, priced_pool, pts_cap, reserve_cache, competitors=team_count - 1)
 
-        top = list(islice((entry for entry in scored if fits_cap(entry[1], entry[2])), len(self.TOP_CHOICE_WEIGHTS)))
+        top = list(islice((entry for entry in scored if leaves_enough(entry[1], entry[2]) and fits_cap(entry[1], entry[2])), len(self.TOP_CHOICE_WEIGHTS)))
 
         if not top:
             # Nothing fits (a thin pool, or nothing affordable under the cap): take the best card, or the
             # cheapest when a cap is what's in the way.
             # Only out of position when no card at all fits a spot the roster still has to fill.
-            fallbacks = [(card, slot) for _, card, slot in scored] or [(card, roster.fallback_slot(card)) for card in pool]
+            fallbacks = [(card, slot) for _, card, slot in scored]
+            fallbacks = [entry for entry in fallbacks if leaves_enough(*entry)] or fallbacks
+            if not fallbacks:
+                kinds_left = {card.is_pitcher for card in pool}
+                fallbacks = [(card, roster.fallback_slot(card, is_other_kind_left=(not card.is_pitcher) in kinds_left)) for card in pool]
             fallbacks = [(card, slot) for card, slot in fallbacks if slot is not None]
             if not fallbacks:
                 return None
@@ -502,6 +510,12 @@ class LeagueDraft:
         self.season = season
         self.settings = LeagueSettings(**(self.league.get('settings') or {}))
         self.card_pool = LeagueCardPool.from_league(self.league)
+
+    @cached_property
+    def reserve(self) -> 'PoolReserve':
+        from .pool_supply import PoolReserve  # IMPORTS DraftCard FROM HERE
+
+        return PoolReserve(self.db, self.card_pool)
 
     @staticmethod
     def is_cpu_seat(team: dict) -> bool:
@@ -594,14 +608,12 @@ class LeagueDraft:
 
     @staticmethod
     def check_pool(db, card_pool: LeagueCardPool, settings: LeagueSettings, team_count: int) -> None:
-        """Raise DraftError unless the card pool can fill `team_count` rosters, under the cap if there is one."""
-        available, needed = db.count_league_card_pool(card_pool), settings.roster_size * team_count
-        if available < needed:
-            counted = 'players' if card_pool.one_card_per_player else 'cards'
-            raise DraftError(
-                f"This card pool has {available} {counted}, but {team_count} teams of {settings.roster_size} "
-                f"need {needed}. Widen the card pool or shrink the rosters."
-            )
+        """Raise DraftError unless the card pool can fill every spot on `team_count` rosters, under the cap if there is one."""
+        from .pool_supply import PoolSupply  # IMPORTS DraftCard FROM HERE
+
+        problem = PoolSupply.from_rows(db.count_league_card_pool(card_pool)).problem(settings, team_count, card_pool.one_card_per_player)
+        if problem:
+            raise DraftError(problem)
         if settings.hard_cap:
             pool = [DraftCard.from_row(row) for row in db.fetch_league_card_pool(None, card_pool)]
             minimum = LeagueDraft.minimum_points_per_team(pool, settings, team_count)
@@ -806,7 +818,7 @@ class LeagueDraft:
             pool = self._pool()
             if any(roster.slot_for(other) for other in pool):
                 raise DraftError(roster.rejection_reason(card))
-            slot = roster.fallback_slot(card)
+            slot = roster.fallback_slot(card, is_other_kind_left=any(other.is_pitcher != card.is_pitcher for other in pool))
             if slot is None:
                 raise DraftError(roster.rejection_reason(card))
         # UNDER A LUXURY TAX THE CAP IS SOFT - GOING OVER IS ALLOWED, IT JUST COSTS MORE
@@ -814,6 +826,9 @@ class LeagueDraft:
             pool = pool if pool is not None else self._pool()
             if not self.fits_points_cap(roster, card, slot, pool, self.settings.hard_cap):
                 raise DraftError(f"Drafting {card.name} would leave too few points under the {self.settings.hard_cap}-point cap to fill your roster.")
+        shortage = self.reserve.pick_check(board, team['slot_id'])(card, slot)
+        if shortage:
+            raise DraftError(f"Drafting {card.name} would leave {shortage.available} {shortage.spots} in the pool, and teams still need {shortage.needed}. Pick someone else, or auto-pick.")
         return self._record(board, team, card, slot, is_auto=False)
 
     def run_bot_picks(self, limit: Optional[int] = None) -> list[dict]:
@@ -840,9 +855,11 @@ class LeagueDraft:
 
     def _auto_pick(self, board: DraftBoard, team: dict, pool: list[DraftCard]) -> dict:
         roster = board.rosters[team['slot_id']]
+        shortage_after = self.reserve.pick_check(board, team['slot_id'])
         choice = LeagueDraftBot(self._pick_rng(board.next_pick)).choose(
             # BOTS PLAN UNDER THE CAP EVEN WHEN A LUXURY TAX MAKES IT SOFT
             roster, pool, team_count=len(board.teams), pts_cap=self.settings.pts_cap,
+            leaves_enough=lambda card, slot: shortage_after(card, slot) is None,
         )
         if choice is None:
             raise DraftError("No cards are left to draft.")

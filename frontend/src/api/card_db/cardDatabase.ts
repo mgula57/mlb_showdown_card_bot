@@ -106,6 +106,8 @@ export type CardDatabaseRecord = {
     release_image_path?: string | null;
     /** `card_images` storage path of that image's thumbnail (200px wide) */
     release_thumbnail_path?: string | null;
+    /** It has since left its release, so it only stays on teams that already had it */
+    release_is_retired?: boolean;
 
     // Points
     points: number;

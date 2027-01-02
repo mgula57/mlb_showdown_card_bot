@@ -76,8 +76,8 @@ class FakeEntryDB:
     def fetch_league_card_pool(self, season_id, card_pool):
         return [{**card, 'card_source': 'BOT'} for card in self.cards.values()]
 
-    def count_league_card_pool(self, card_pool):
-        return len(self.cards)
+    def count_league_card_pool(self, card_pool, max_age=None):
+        return [{'kinds': [f"{card['player_type']}:{','.join(card['positions_and_defense'])}"], 'card_count': 1} for card in self.cards.values()]
 
     def fetch_cards_for_roster_slots(self, slots):
         return {slot['card_id']: FakeCard(slot['card_id']) for slot in slots}
@@ -134,7 +134,6 @@ class FakeEntryDB:
 # ----------------------------------------------------------
 print("SETTINGS")
 check("leagues made before these settings keep drafting from releases", LeagueSettings().is_draft and LeagueSettings().pool_source == 'RELEASE')
-check("bringing teams needs a Bot or WOTC pool", bool(error(lambda: LeagueSettings(roster_mode='bring'), ValidationError)))
 check("one card per player needs a draft",
       bool(error(lambda: LeagueSettings(roster_mode='bring', pool_source='BOT', one_card_per_player=True), ValidationError)))
 check("years out of order are rejected", bool(error(lambda: LeagueSettings(player_filters={'min_year': 2005, 'max_year': 2000}), ValidationError)))
@@ -165,7 +164,7 @@ check("Bot and WOTC cards can mix, each with its own sets", (bot_part.showdown_s
 check("and only the limits it can answer", bot_part.filters == {**no_small, 'min_year': 2000} and wotc_part.filters == {'min_year': 2000, 'set_expansion': ['2003-BS']})
 check("a mix has to name its WOTC sets", bool(error(lambda: LeagueSettings(pool_sources=['BOT', 'WOTC']), ValidationError)))
 check("a draft can mix in releases", LeagueSettings(pool_sources=['RELEASE', 'BOT']).pool_sources == ['BOT', 'RELEASE'])
-check("brought teams can't", bool(error(lambda: LeagueSettings(roster_mode='bring', pool_sources=['BOT', 'RELEASE']), ValidationError)))
+check("and so can brought teams", LeagueSettings(roster_mode='bring', pool_sources=['BOT', 'RELEASE']).pool_sources == ['BOT', 'RELEASE'])
 check("one source reads the same either way", LeagueSettings(pool_source='WOTC') == LeagueSettings(pool_sources=['WOTC']))
 one_set = LeagueRules(LeagueSettings(pool_source='WOTC'), '2004')
 check("naming the same set again is no change", not one_set.differs(LeagueRules(LeagueSettings(pool_source='WOTC', wotc_sets=['2004']), '2004')))
@@ -233,6 +232,17 @@ check("a two-way player's two cards are one season", LeagueTeamCheck(db, make_le
 db.cards['two-p']['year'] = '1999'
 check("two seasons of a player are caught when limited", 'More than one season of' in '. '.join(LeagueTeamCheck(db, make_league(one_version_per_player=True)).check(team)[1]))
 check("and fine when not", LeagueTeamCheck(db, make_league()).check(team)[1] == [])
+
+db.cards['rel'] = {**card_row('rel', 'SS', 300, player='ss'), 'card_source': 'RELEASE'}
+with_release = {'pool_sources': ['BOT', 'RELEASE'], 'pool_source': 'BOT'}
+add_release = lambda r: r[4].update(card_id='rel', card_source='RELEASE')
+check("a release card fits a league with releases", problems(add_release, **with_release) == '', problems(add_release, **with_release))
+check("and not one without", "not from the league's" in problems(add_release))
+db.cards['rel']['source_card_id'] = db.cards['IF-0']['source_card_id'] = 'same'
+check("a card and a release's copy of it can't both be on a team", 'Has a card and a copy of it' in problems(add_release, **with_release), problems(add_release, **with_release))
+release_league = {**make_league(**with_release), 'edition_ids': ['e1']}
+check("a manager's copy is held to the league's editions", LeagueTeamEntries(db, release_league).inherited_fields()['player_filters']['release_edition_id'] == ['e1'])
+check("which a league without releases doesn't have", 'release_edition_id' not in LeagueTeamEntries(db, make_league()).inherited_fields()['player_filters'])
 
 # ----------------------------------------------------------
 print("\nSHARED BETWEEN TEAMS")
@@ -535,6 +545,18 @@ loose.start(seated, 1)
 check("without one, the CPU builds its roster under the same name", db.started['teams']['cpu1']['name'] == 'Team public' and len(db.started['teams']['cpu1']['roster']) == 14)
 clubs = LeagueAlignment(LeagueSettings(**{**mlb.model_dump(), 'card_team_limit': 'none'}))
 check("a team's club is the franchise all its cards are from", clubs.home_club({'MON', 'WSN'}) == 'WSN' and clubs.home_club({'MON', 'OAK'}) is None and clubs.home_club(set()) is None)
+
+# ----------------------------------------------------------
+print("\nPOOL SIZE")
+# THE USUAL POOL HAS 12 CATCHERS
+def pool_size_problem(**settings) -> str:
+    league = make_league(roster_mode='bring', pool_source='BOT', pool_sources=['BOT'], team_count=13, **settings)
+    rules = LeagueSettings(**league['settings'])
+    return error(lambda: leagues_api._check_pool_size(FakeEntryDB(build_pool(seed=4)), LeagueCardPool.from_league(league), rules, 13))
+
+
+check("teams that may share cards only need a pool for one", pool_size_problem() == '', pool_size_problem())
+check("teams that can't share need enough to go around", 'need' in pool_size_problem(team_overlap='player'), pool_size_problem(team_overlap='player'))
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")

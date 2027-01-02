@@ -15,7 +15,7 @@ import { PlayerRestrictionFields } from '../team_builder/PlayerRestrictionFields
 import { WotcReleaseFields } from '../team_builder/WotcReleaseFields';
 import { setOptionsForSource } from '../../domain/teamSets';
 import { keepWotcReleasesIn } from '../../domain/wotcReleases';
-import { playerFiltersFor } from '../../domain/playerFilters';
+import { withoutUnanswerable } from '../../domain/playerFilters';
 import { SimulationRulesSection } from './SimulationRulesSection';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
 import { DEFAULT_LEAGUE_AWARDS, DEFAULT_LEAGUE_SETTINGS, DEFAULT_LUXURY_TAX, LEAGUE_AWARDS, type LeagueCardTeamLimit, type LeaguePoolSource, type LeagueRosterMode, type LeagueRulesSnapshot, type LeagueScheduleSource, type LeagueSettings, type LeagueTeamOverlap, type LuxuryTax, type LuxuryTaxType } from '../../api/leagues';
@@ -44,13 +44,9 @@ const ROSTER_MODE_OPTIONS: ChoiceCardOption<LeagueRosterMode>[] = [
     { value: 'draft', label: 'Draft', detail: 'Take turns picking from one card pool' },
     { value: 'bring', label: 'Bring your own', detail: 'Everyone enters a Team Builder team that fits the rules' },
 ];
-const BRING_POOL_OPTIONS: ChoiceCardOption<LeaguePoolSource>[] = [
+const POOL_OPTIONS: ChoiceCardOption<LeaguePoolSource>[] = [
     { value: 'BOT', label: 'Bot', detail: 'Any season, in one Showdown set' },
     { value: 'WOTC', label: 'WOTC', detail: 'The original cards, from any mix of sets' },
-];
-// Team Builder teams can't use release cards, so those need a draft
-const DRAFT_POOL_OPTIONS: ChoiceCardOption<LeaguePoolSource>[] = [
-    ...BRING_POOL_OPTIONS,
     { value: 'RELEASE', label: 'Releases', detail: 'Release Builder editions you pick' },
 ];
 const TEAM_OVERLAP_OPTIONS = (Object.keys(TEAM_OVERLAP_LABEL) as LeagueTeamOverlap[]).map(id => ({ id, label: TEAM_OVERLAP_LABEL[id] }));
@@ -114,11 +110,11 @@ export function LeagueRulesForm({ rules, onChange, group, editionOptions, isSour
             pool_source: pool_sources[0],
             pool_sources,
             wotc_sets: leagueSetsBySource({ ...poolRules, settings: next }).WOTC ?? [],
-            player_filters: Object.assign({}, ...pool_sources.map(source => playerFiltersFor(source, settings.player_filters))),
+            player_filters: withoutUnanswerable(pool_sources, settings.player_filters),
         };
     };
 
-    // A brought team can't hold release cards, and the luxury tax and one card per player only apply to a draft
+    // The luxury tax and one card per player only apply to a draft
     const changeRosterMode = (roster_mode: LeagueRosterMode) => update(roster_mode === 'draft' ? {
         roster_mode,
         team_overlap: DEFAULT_LEAGUE_SETTINGS.team_overlap,
@@ -128,7 +124,6 @@ export function LeagueRulesForm({ rules, onChange, group, editionOptions, isSour
         two_way_pts_multiplier: DEFAULT_LEAGUE_SETTINGS.two_way_pts_multiplier,
     } : {
         roster_mode,
-        ...sourcesPatch(poolSources.filter(source => source !== 'RELEASE')),
         luxury_tax: null,
         one_card_per_player: false,
     });
@@ -182,7 +177,7 @@ export function LeagueRulesForm({ rules, onChange, group, editionOptions, isSour
                     <div className="col-span-full flex flex-col gap-3">
                         <ChoiceCards
                             label="Card sources"
-                            options={isDraft ? DRAFT_POOL_OPTIONS : BRING_POOL_OPTIONS}
+                            options={POOL_OPTIONS}
                             value={poolSources}
                             onChange={togglePoolSource}
                             disabled={isSourceLocked}
@@ -228,7 +223,9 @@ export function LeagueRulesForm({ rules, onChange, group, editionOptions, isSour
                                     />
                                 )}
                                 <span className="text-[11px] text-(--text-tertiary)">
-                                    Every card in these Release Builder editions is up for grabs, one copy each. All editions must use the same Showdown set.
+                                    {isDraft
+                                        ? 'Every card in these Release Builder editions is up for grabs, one copy each.'
+                                        : 'Teams can use any card in these Release Builder editions, which have to be published and not private so every manager can open them.'} All editions must use the same Showdown set.
                                 </span>
                             </div>
                         )}

@@ -23,7 +23,7 @@ from .settings import LeagueSettings
 class LeagueTeamCheck:
     """Whether a Team Builder team fits a league's rules, and what's wrong with it if not."""
 
-    SOURCE_LABELS = {'BOT': 'Showdown Bot', 'WOTC': 'WOTC'}
+    SOURCE_LABELS = {'BOT': 'Showdown Bot', 'WOTC': 'WOTC', 'RELEASE': 'release'}
     MAX_NAMED_CARDS = 5
 
     def __init__(self, db, league: dict) -> None:
@@ -56,7 +56,7 @@ class LeagueTeamCheck:
         be read from the league's card source."""
         slots = team.get('roster') or []
         problems = [problem for problem in [self.roster_size_problem(len(slots))] if problem]
-        problems += self._shape_problems([str(slot['roster_position']).upper() for slot in slots])
+        problems += self.shape_problems([str(slot['roster_position']).upper() for slot in slots])
 
         sources = self.card_pool.sources
         other_sources = sum(1 for slot in slots if slot['card_source'] not in sources)
@@ -70,6 +70,7 @@ class LeagueTeamCheck:
             wrong_team = [f"{self._card_name(row)} ({row.get('team')})" for row in rows.values() if row['is_in_pool'] and row.get('team') not in allowed_teams]
             if wrong_team:
                 problems.append(f"This team can only use {'/'.join(allowed_teams)} cards: {self.name_list(wrong_team)}")
+        problems += self._copied_card_problems(list(rows.values()))
         if self.settings.one_version_per_player:
             problems += self._repeated_player_problems(list(rows.values()))
         if len(rows) < len(slots) - other_sources:
@@ -94,6 +95,16 @@ class LeagueTeamCheck:
     def name_list(cls, names: list[str]) -> str:
         more = f" and {len(names) - cls.MAX_NAMED_CARDS} more" if len(names) > cls.MAX_NAMED_CARDS else ''
         return f"{', '.join(names[:cls.MAX_NAMED_CARDS])}{more}"
+
+    @classmethod
+    def _copied_card_problems(cls, rows: list[dict]) -> list[str]:
+        """The same card twice: a Bot card and a release's copy of it, or copies from two editions."""
+        by_card: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            by_card[row.get('source_card_id') or row['release_card_id']].append(row)
+        # A BOT TWO-WAY CARD'S SIDES SHARE THEIR SOURCE, BUT AREN'T COPIES
+        copied = [cls._card_name(cards[0]) for cards in by_card.values() if len(cards) > 1 and any(card.get('card_source') == 'RELEASE' for card in cards)]
+        return [f"Has a card and a copy of it: {cls.name_list(copied)}"] if copied else []
 
     @classmethod
     def _repeated_player_problems(cls, rows: list[dict]) -> list[str]:
@@ -122,7 +133,7 @@ class LeagueTeamCheck:
             claims[(player,) if by_player else (player, str(row.get('year')))] = row['name'] if by_player else self._card_name(row)
         return claims
 
-    def _shape_problems(self, positions: list[str]) -> list[str]:
+    def shape_problems(self, positions: list[str]) -> list[str]:
         counts = Counter(positions)
         problems = []
         empty = [pos for pos in OFFENSE_POSITIONS if not counts[pos]]
@@ -201,7 +212,10 @@ class LeagueTeamEntries:
             'allowed_card_sources': list(sets_by_source),
             'allowed_sets': sorted({showdown_set for sets in sets_by_source.values() for showdown_set in sets}),
             'allowed_sets_by_source': sets_by_source,
-            'player_filters': self.team_check.card_pool.filters or {},
+            'player_filters': {
+                **self.team_check.card_pool.filters,
+                **({'release_edition_id': self.team_check.card_pool.edition_ids} if 'RELEASE' in sets_by_source else {}),
+            },
         }
 
     def _check(self, team: dict, league_slot: dict) -> tuple[Optional[float], list[str]]:
@@ -510,7 +524,8 @@ class LeagueTeamEntries:
         keys = [tuple(limit) if limit is not None else None for limit in limits]
         sharing = Counter(keys)
         if None in sharing:
-            LeagueDraft.check_pool(self.db, card_pool, self.settings, sharing[None])
+            # NO PLAYER GOES ON TWO OF THEM
+            LeagueDraft.check_pool(self.db, replace(card_pool, one_card_per_player=True), self.settings, sharing[None])
         pools = {
             key: [card for card in map(DraftCard.from_row, self.db.fetch_league_card_pool(None, self._limited_pool(key)))
                   if (card.player_id or card.release_card_id) not in claimed_players]
@@ -541,6 +556,11 @@ class LeagueTeamEntries:
                 if card is None:
                     raise DraftError("The CPU couldn't build a team under the points cap. Raise the cap or widen the card pool.")
                 pools = without(card)
+        for roster, key in zip(rosters, keys):
+            problems = self.team_check.shape_problems(roster.positions)
+            if problems:
+                limit_note = f" limited to {'/'.join(key)}" if key else ''
+                raise DraftError(f"The card pool can't fill a CPU team{limit_note}. {'. '.join(problems)}. Widen it or change the rosters.")
         return [
             [{'card_id': card.release_card_id, 'card_source': card.card_source, 'roster_position': position}
              for card, position in zip(roster.cards, roster.positions)]

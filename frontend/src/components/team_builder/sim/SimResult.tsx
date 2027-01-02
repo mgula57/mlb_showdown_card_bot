@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
     FaTrophy, FaChartLine, FaCalendarDays, FaBaseballBatBall,
-    FaTableList, FaRankingStar, FaSitemap, FaRightLeft, FaFire, FaSnowflake,
+    FaTableList, FaRankingStar, FaSitemap, FaRightLeft,
     FaDiceD20, FaFileSignature, FaPlay,
 } from 'react-icons/fa6';
 import type { SeasonSimSummary } from '../../../api/sim';
@@ -15,7 +15,7 @@ import { SimResultHeader } from './SimResultHeader';
 import { MlbSeasonSummary } from './summary/MlbSeasonSummary';
 import { TeamSimSummary } from './summary/TeamSimSummary';
 import type { SummaryContext } from './summary/tileContext';
-import { groupGamesByMonth } from './simMonths';
+import { SimScheduleTab } from './SimScheduleTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
 import { SimStatsTable } from './SimStatsTable';
@@ -26,7 +26,7 @@ import { SimOutliers } from './SimOutliers';
 import { SimTeamPerformanceTab } from './SimTeamPerformanceTab';
 import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
-import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
+import { useStandingsEntries, hashId, type SimManagers } from './simStandings';
 import { isTakeoverSeason, useClubSeason } from './simClubSeason';
 import { radixSubTabTriggerClass, radixTabTriggerClass } from '../../shared/tabStyles';
 import { buttonClass } from '../../shared/buttonStyles';
@@ -75,7 +75,6 @@ type Props = {
 };
 
 export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, isNested = false, tabsStart, managers, hasRealClubs = true }: Props) {
-    const identityFor = useIdentity(summary);
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
     const { team, games } = useClubSeason(summary, clubAbbr);
     const teamKey = team?.replaced_abbr ?? clubAbbr;
@@ -98,8 +97,6 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
         tabList?.scrollIntoView({ block: 'nearest' });
     }, [tabList]);
     const openReplay = useCallback(() => setIsReplayOpen(true), []);
-
-    const gamesByMonth = useMemo(() => groupGamesByMonth(games), [games]);
 
     const hasAwards = useMemo(() => {
         const awards = summary.awards;
@@ -173,58 +170,7 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
                 {/* Schedule */}
                 <Tabs.Content value="schedule" className="focus:outline-none px-4 pt-3">
                     {teamLine}
-                    <div className="flex flex-wrap gap-1 mb-4">
-                        {games.map((game, i) => (
-                            <div
-                                key={i}
-                                title={`${game.date} ${game.is_home ? 'vs' : '@'} ${label(identityFor(game.opponent), game.opponent)} — ${game.runs_scored}-${game.runs_allowed}`}
-                                className={`h-4 w-4 rounded-control ${game.is_win ? 'bg-(--showdown-blue-fill)' : 'bg-(--background-quaternary)'}`}
-                            />
-                        ))}
-                    </div>
-                    <div className="overflow-x-auto scrollbar-hide border border-(--divider) rounded-card">
-                        <table className="w-full text-[12px] whitespace-nowrap">
-                            <thead>
-                                <tr className="text-(--text-tertiary) border-b border-(--divider)">
-                                    <th className="text-left font-semibold py-2 px-3">Date</th>
-                                    <th className="text-left font-semibold py-2 pr-3">Opponent</th>
-                                    <th className="text-right font-semibold py-2 px-2">Score</th>
-                                    <th className="text-right font-semibold py-2 px-2">Result</th>
-                                    <th className="text-right font-semibold py-2 px-2">Record</th>
-                                </tr>
-                            </thead>
-                            {gamesByMonth.map(month => (
-                                <tbody key={month.key}>
-                                    <tr className="bg-(--background-tertiary) border-y border-(--divider)">
-                                        <td colSpan={5} className="py-1.5 px-2 font-bold text-(--text-primary)">
-                                            {month.label} 
-                                            <span className="ml-2 font-semibold tabular-nums text-(--text-tertiary)">{month.wins}-{month.losses}</span>
-                                            {month.temp === 'hot' && <FaFire className="inline ml-2 -mt-0.5 text-(--error)" title="Hot month" />}
-                                            {month.temp === 'cold' && <FaSnowflake className="inline ml-2 -mt-0.5 text-(--showdown-blue)" title="Cold month" />}
-                                        </td>
-                                    </tr>
-                                    {month.games.map((game, i) => (
-                                        <tr key={`${month.key}-${i}`} className="border-b border-(--divider)/50">
-                                            <td className="py-1.5 pl-4 pr-3 text-(--text-tertiary)">{game.date}</td>
-                                            <td className="py-1.5 pr-3 text-(--text-primary)">
-                                                {game.is_home ? 'vs ' : '@ '}
-                                                {label(identityFor(game.opponent), game.opponent)}
-                                            </td>
-                                            <td className="text-right py-1.5 px-2 tabular-nums text-(--text-secondary)">
-                                                {game.runs_scored}–{game.runs_allowed}
-                                            </td>
-                                            <td className={`text-right py-1.5 px-2 font-bold ${game.is_win ? 'text-(--showdown-blue)' : 'text-(--text-tertiary)'}`}>
-                                                {game.is_win ? 'W' : 'L'}
-                                            </td>
-                                            <td className="text-right py-1.5 px-2 tabular-nums text-(--text-tertiary)">
-                                                {game.wins}–{game.losses}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            ))}
-                        </table>
-                    </div>
+                    <SimScheduleTab key={teamKey} summary={summary} teamKey={teamKey} games={games} />
                 </Tabs.Content>
 
                 {/* Team Performance */}

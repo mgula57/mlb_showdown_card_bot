@@ -819,6 +819,27 @@ export const fetchPublicLeagues = (token: string) =>
 export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string; primary_color?: string; secondary_color?: string } & LeagueAccess) =>
     request<LeagueState>('/leagues', token, { method: 'POST', body: payload });
 
+/** What a league's cards come from, and the rules on them, as creating or updating one sends it. */
+export type CardPoolPayload = { settings: Partial<LeagueSettings>; showdown_set?: string; edition_ids?: string[] };
+
+/** How many cards a league's rules have to draw on, against how many its teams need. */
+export type CardPoolSize = {
+    available: number;
+    needed: number;
+    /** The teams `needed` covers: 1 when teams may share cards. */
+    team_count: number;
+    /** Counts players rather than cards, since each can only go once. */
+    counts_players: boolean;
+    /** The kind of roster spot with the least to spare. */
+    thinnest: { spots: string; needed: number; available: number; is_thin: boolean } | null;
+    /** Why the pool can't fill the rosters. */
+    problem: string | null;
+};
+
+/** `leagueId` when changing a league's rules, as its commissioner. */
+export const fetchCardPoolSize = (token: string, payload: CardPoolPayload, leagueId?: string) =>
+    request<CardPoolSize>('/leagues/card_pool/size', token, { method: 'POST', body: { ...payload, league_id: leagueId } });
+
 export const fetchLeague = (token: string, leagueId: string) =>
     request<LeagueState>(leaguePath(leagueId), token);
 
@@ -948,6 +969,10 @@ export const startDraft = (token: string, leagueId: string, seasonNumber: number
 
 export const fetchDraft = (token: string, leagueId: string, seasonNumber: number) =>
     request<DraftPayload>(`${seasonPath(leagueId, seasonNumber)}/draft`, token);
+
+/** Call off a draft that isn't finished, throwing away its picks. Commissioner only. */
+export const cancelDraft = (token: string, leagueId: string, seasonNumber: number) =>
+    request<LeagueState>(`${seasonPath(leagueId, seasonNumber)}/draft`, token, { method: 'DELETE' });
 
 /** Realtime channel pinged on every change to a season's draft. Matches `RealtimeBroadcaster.league_draft_topic`. */
 export const leagueDraftTopic = (leagueId: string, seasonNumber: number) => `league-draft:${leagueId}:${seasonNumber}`;

@@ -78,7 +78,7 @@ def _get_pool(env_var_name: str) -> 'psycopg2_pool.ThreadedConnectionPool | None
                 print(f"Error creating connection pool for {env_var_name}: {e}")
                 return None
         return _pools.get(env_var_name)
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel, Field
 from typing import TYPE_CHECKING, Optional, Any, Callable, Dict, Iterator, List
 from enum import Enum
@@ -1216,7 +1216,8 @@ class PostgresDB:
                 r.id::text AS release_id,
                 r.name AS release_name,
                 i.storage_path AS release_image_path,
-                i.thumbnail_path AS release_thumbnail_path
+                i.thumbnail_path AS release_thumbnail_path,
+                rc.retired_at IS NOT NULL AS release_is_retired
             FROM internal.release_cards rc
             JOIN internal.release_editions e ON e.id = rc.edition_id
             JOIN internal.releases r ON r.id = e.release_id
@@ -6504,10 +6505,11 @@ class PostgresDB:
             ) AS refs
             FROM (
                 SELECT rr.card_id, rr.card_source,
-                       COALESCE(cbx.points, cwx.points, 0) AS pts
+                       COALESCE(cbx.points, cwx.points, crx.points, 0) AS pts
                 FROM internal.user_team_roster rr
                 LEFT JOIN LATERAL (SELECT points, two_way_side FROM card_bot  WHERE card_id = rr.card_id LIMIT 1) cbx ON rr.card_source = 'BOT'
                 LEFT JOIN LATERAL (SELECT points FROM card_wotc WHERE card_id = rr.card_id LIMIT 1) cwx ON rr.card_source = 'WOTC'
+                LEFT JOIN LATERAL (SELECT (rc.card_snapshot->>'points')::numeric AS points FROM internal.release_cards rc WHERE rc.id::text = rr.card_id) crx ON rr.card_source = 'RELEASE'
                 -- A two-way card fills two slots: its hitting side (shown as the whole card, at the total) stands for it
                 WHERE rr.team_id = t.team_id AND cbx.two_way_side IS DISTINCT FROM 'PITCHER'
                 ORDER BY pts DESC
@@ -7041,6 +7043,33 @@ class PostgresDB:
             rows = [self._serialize_team_row(dict(row)) for row in cur.fetchall()]
         return {row['team_id']: row for row in rows}
 
+    def is_team_public(self, team_id: str) -> bool:
+        if not self.connection or not _is_uuid(team_id):
+            return False
+        rows = self.execute_query("SELECT is_public FROM internal.user_teams WHERE team_id = %s::uuid", (team_id,))
+        return bool(rows and rows[0]['is_public'])
+
+    def get_release_card_access(self, release_card_ids: list[str], user_id: str) -> list[dict]:
+        """What decides whether `user_id` may put each release card on a team (`TeamReleaseCards`): whether it's retired, `is_usable`
+        (published, in a release they can open), `is_shared` (in one that anyone can) and whether it's two-way."""
+        ids = [card_id for card_id in release_card_ids if _is_uuid(card_id)]
+        if not self.connection or not ids:
+            return []
+        rows = self.execute_query(
+            """
+            SELECT rc.id::text AS release_card_id, rc.card_snapshot->>'name' AS name, rc.retired_at IS NOT NULL AS is_retired,
+                   e.is_published AND (r.visibility <> 'private' OR r.created_by = %s) AS is_usable,
+                   r.visibility <> 'private' AND (e.is_published OR rc.retired_at IS NOT NULL) AS is_shared,
+                   COALESCE((rc.card_snapshot->>'is_two_way_card')::boolean, FALSE) AS is_two_way_card
+              FROM internal.release_cards rc
+              JOIN internal.release_editions e ON e.id = rc.edition_id
+              JOIN internal.releases r ON r.id = e.release_id
+             WHERE rc.id = ANY(%s::uuid[])
+            """,
+            (user_id, ids),
+        )
+        return [dict(row) for row in rows]
+
     def record_team_view(self, team_id: str) -> None:
         """Increment a team's view counter. Fire-and-forget — the caller (route) has already
         decided this view should count (e.g. skipping the team's own owner)."""
@@ -7433,9 +7462,11 @@ class PostgresDB:
         cards_by_key: dict[tuple, dict] = {}
         for source, ids in ids_by_source.items():
             id_list = list(ids)
-            records = self.fetch_card_list({'source': source, 'card_id': id_list, 'limit': len(id_list)}) or []
+            # A release card's slot holds its own id; its `card_id` is the card behind it
+            id_column = 'id' if source == 'RELEASE' else 'card_id'
+            records = self.fetch_card_list({'source': source, id_column: id_list, 'limit': len(id_list)}) or []
             for rec in records:
-                cards_by_key[(source, rec.get('card_id'))] = rec
+                cards_by_key[(source, rec.get(id_column))] = rec
         liked_team_ids: set = set()
         if user_id and rows:
             team_ids = [str(row['team_id']) for row in rows]
@@ -15425,6 +15456,47 @@ class PostgresDB:
             return None
         return season_id
 
+    def cancel_league_draft(self, league_id: str, season_id: str) -> bool:
+        """Delete a season that's still drafting, with its picks and its copies of the teams. If it was the league's first,
+        the league opens again, without the CPU teams its start added. False when the season isn't drafting (or is gone)."""
+        if not self.connection:
+            raise RuntimeError("No database connection")
+        try:
+            with self._transaction() as cur:
+                # SAME LOCK ORDER AS STARTING A SEASON. A PICK TAKES THE SEASON ROW, SO NONE CAN LAND HALFWAY THROUGH
+                cur.execute("SELECT 1 FROM internal.league WHERE league_id = %s::uuid FOR UPDATE", (league_id,))
+                cur.execute(
+                    "SELECT season_number FROM internal.league_season WHERE season_id = %s::uuid AND league_id = %s::uuid AND status = 'drafting' FOR UPDATE",
+                    (season_id, league_id),
+                )
+                season = cur.fetchone()
+                if season is None:
+                    raise _LeagueWriteRejected()
+                cur.execute(
+                    """
+                    DELETE FROM internal.user_teams
+                     WHERE source = 'league' AND team_id IN (SELECT team_id FROM internal.league_team WHERE season_id = %s::uuid)
+                    """,
+                    (season_id,),
+                )
+                cur.execute("DELETE FROM internal.league_season WHERE season_id = %s::uuid", (season_id,))
+                if season['season_number'] == 1:
+                    # A SEAT SOMEONE HAS EVER MANAGED STAYS, EVEN WITH NOBODY IN IT NOW
+                    cur.execute(
+                        """
+                        DELETE FROM internal.league_slot ls
+                         WHERE ls.league_id = %s::uuid AND ls.user_id IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM internal.league_slot_manager sm WHERE sm.slot_id = ls.slot_id AND sm.user_id IS NOT NULL)
+                        """,
+                        (league_id,),
+                    )
+                    cur.execute("UPDATE internal.league_slot SET draft_slot = NULL WHERE league_id = %s::uuid", (league_id,))
+                    cur.execute("UPDATE internal.league SET status = 'open' WHERE league_id = %s::uuid", (league_id,))
+                cur.execute("UPDATE internal.league SET updated_at = NOW() WHERE league_id = %s::uuid", (league_id,))
+        except _LeagueWriteRejected:
+            return False
+        return True
+
     def get_league_carryovers(self, league_id: str, season_number: int) -> list[dict]:
         """Each slot's team from season `season_number`, for the season after it: `own_look` (its look, when the league
         showed its club's), whether its roster came from a team that was entered (`was_entered`), whether the slot has one
@@ -15937,13 +16009,15 @@ class PostgresDB:
     _LEAGUE_GAME_LIST_COLUMNS = "game_index, day, round, series_id, home_key, away_key, home_score, away_score, status"
 
     def get_league_games(self, season_id: str, status: str | None = None, day: int | None = None,
-                         team_key: str | None = None, include_result: bool = False) -> list[dict]:
-        """A season's games in play order, optionally narrowed to a status, a day, or one team."""
+                         team_key: str | None = None, include_result: bool = False, include_starters: bool = False) -> list[dict]:
+        """A season's games in play order, optionally narrowed to a status, a day, or one team. `include_starters`
+        adds just the two starting pitchers from each result."""
         if not self.connection:
             return []
+        starters = ", result->'home_starting_pitcher' AS home_starting_pitcher, result->'away_starting_pitcher' AS away_starting_pitcher"
         rows = self.execute_query(
             f"""
-            SELECT {self._LEAGUE_GAME_LIST_COLUMNS}{', result' if include_result else ''}
+            SELECT {self._LEAGUE_GAME_LIST_COLUMNS}{', result' if include_result else ''}{starters if include_starters else ''}
               FROM internal.league_game
              WHERE season_id = %s::uuid
                AND (%s::text IS NULL OR status = %s::text)
@@ -16282,7 +16356,7 @@ class PostgresDB:
                    ARRAY_REMOVE(ARRAY_AGG(DISTINCT rc.card_snapshot->>'showdown_set'), NULL) AS showdown_sets
               FROM internal.release_editions e
               JOIN internal.releases r ON r.id = e.release_id
-              LEFT JOIN internal.release_cards rc ON rc.edition_id = e.id
+              LEFT JOIN internal.release_cards rc ON rc.edition_id = e.id AND rc.retired_at IS NULL
              WHERE e.id = ANY(%s::uuid[]) AND (%s OR {self._EDITION_IS_SHARED} OR r.created_by = %s)
              GROUP BY e.id, r.name, r.visibility
             """,
@@ -16329,8 +16403,8 @@ class PostgresDB:
         return self._stringify_uuid_fields(dict(rows[0]), ('league_id', 'season_id', 'slot_id')) if rows else None
 
     def get_team_roster_cards(self, team_id: str) -> list[tuple[str, str]]:
-        """`(card_source, card_id)` for every slot on a team's roster."""
-        if not self.connection:
+        """`(card_source, card_id)` for every slot on a team's roster. Empty for a team that isn't saved, like a real club's."""
+        if not self.connection or not _is_uuid(team_id):
             return []
         rows = self.execute_query(
             "SELECT card_source, card_id FROM internal.user_team_roster WHERE team_id = %s::uuid", (team_id,)
@@ -16389,22 +16463,52 @@ class PostgresDB:
         clauses, values = self._card_list_filter_clauses(part.source.lower(), dict(part.filters))
         return sql.SQL(" AND ").join([sql.SQL("TRUE"), *clauses]), values
 
-    def count_league_card_pool(self, pool: 'LeagueCardPool') -> int:
-        """How many cards a league could draft from `pool`, or players when each can only go once."""
-        if not self.connection:
-            return 0
+    # Recent `count_league_card_pool` results: (database, pool) -> (rows, when)
+    _league_pool_counts: dict[tuple[str, str], tuple[list[dict], datetime]] = {}
+    _LEAGUE_POOL_COUNT_LIFETIME = timedelta(minutes=10)
+
+    def _league_pool_claims(self, pool: 'LeagueCardPool') -> tuple[sql.Composable, list]:
+        """Query for what there is to draft from `pool`: a `claim` for each card (the archived card behind it), or for each
+        player when each can only go once, with the `kinds` of card it covers, like "HITTER:2B,SS". A player has one for each of his cards."""
         column = "COALESCE(c.bref_id, c.pool_card_id)" if pool.one_card_per_player else "c.pool_source_id"
         selects, values = [], []
         for part in pool.parts:
             source, source_values = self._league_pool_source(part)
             filters, filter_values = self._league_pool_filters(part)
-            selects.append(sql.SQL("SELECT DISTINCT {column}::text FROM {source} WHERE {filters}").format(
-                column=sql.SQL(column), source=source, filters=filters))
+            selects.append(sql.SQL("""
+                SELECT DISTINCT {column}::text AS claim, UPPER(c.player_type) || ':' || COALESCE(ARRAY_TO_STRING(c.positions_list, ','), '') AS kind
+                  FROM {source} WHERE {filters}
+            """).format(column=sql.SQL(column), source=source, filters=filters))
             values += source_values + filter_values
-        # UNION DROPS WHAT TWO SOURCES SHARE: A PLAYER, OR A RELEASE'S COPY OF A BOT CARD
-        rows = self.execute_query(
-            sql.SQL("SELECT COUNT(*) AS card_count FROM ({cards}) cards").format(cards=sql.SQL(" UNION ").join(selects)), tuple(values))
-        return rows[0]['card_count'] if rows else 0
+        # ONE CLAIM FOR WHAT TWO SOURCES SHARE: A PLAYER, OR A RELEASE'S COPY OF A BOT CARD
+        return sql.SQL("SELECT claim, ARRAY_AGG(DISTINCT kind ORDER BY kind) AS kinds FROM ({cards}) cards GROUP BY claim").format(
+            cards=sql.SQL(" UNION ").join(selects)), values
+
+    def fetch_league_card_pool_claims(self, pool: 'LeagueCardPool') -> list[dict]:
+        """Each card (or player) in `pool` with what it can play: `{claim, kinds}`. Tens of thousands for a whole Bot set."""
+        if not self.connection:
+            return []
+        claims, values = self._league_pool_claims(pool)
+        return [dict(row) for row in self.execute_query(claims, tuple(values))]
+
+    def count_league_card_pool(self, pool: 'LeagueCardPool', max_age: timedelta | None = None) -> list[dict]:
+        """How many cards a league could draft from `pool`, or players when each can only go once, by what they
+        play (`PoolSupply.from_rows`): `card_count` of them for each list of `kinds`. `max_age` takes a count
+        made that recently (up to `_LEAGUE_POOL_COUNT_LIFETIME`), instead of always counting."""
+        if not self.connection:
+            return []
+        key, now = (self.env_var_name, repr(pool)), datetime.now()
+        counted = self._league_pool_counts.get(key)
+        if max_age and counted and now - counted[1] < max_age:
+            return counted[0]
+        claims, values = self._league_pool_claims(pool)
+        rows = [dict(row) for row in self.execute_query(
+            sql.SQL("SELECT kinds, COUNT(*) AS card_count FROM ({claims}) claims GROUP BY kinds").format(claims=claims), tuple(values))]
+        for old_key, (_, counted_at) in list(self._league_pool_counts.items()):
+            if now - counted_at > self._LEAGUE_POOL_COUNT_LIFETIME:
+                self._league_pool_counts.pop(old_key, None)
+        self._league_pool_counts[key] = (rows, now)
+        return rows
 
     def fetch_league_draft_card(self, card_id: str, pool: 'LeagueCardPool') -> dict | None:
         """One card's draft fields, only if it's in `pool`. None when it isn't, or no longer exists."""

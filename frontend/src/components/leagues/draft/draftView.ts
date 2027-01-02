@@ -43,10 +43,6 @@ export function luxuryTaxCost(points: number, cap: number, tax: LuxuryTax): { to
 /** A pick's card as a roster slot points at it. */
 export const pickCardRef = (pick: DraftPick, settings: LeagueSettings) => ({ card_id: pick.release_card_id, card_source: pick.card_source ?? leaguePoolSources(settings)[0] });
 
-/** The id a card from the league's pool is drafted by: a release's own card id, or the shared `card_id`. */
-export const poolCardId = (card: Pick<CardDatabaseRecord, 'id' | 'card_id' | 'source'>): string =>
-    card.source === CardSource.RELEASE ? card.id : card.card_id;
-
 /** One source's cards in the league's pool as card search filters. All of them are fixed for the league. */
 export function cardPoolFilters(league: Pick<League, 'settings' | 'edition_ids' | 'showdown_set'>, source: LeaguePoolSource): Partial<FilterSelections> {
     const { settings, edition_ids } = league;

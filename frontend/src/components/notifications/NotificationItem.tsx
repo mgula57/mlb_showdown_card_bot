@@ -23,6 +23,7 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'league_request_approved': return { actor: true, lead: 'let you into' };
         case 'league_request_declined': return { actor: true, lead: 'declined your request to join' };
         case 'league_draft_start': return { actor: true, lead: 'started the draft in' };
+        case 'league_draft_cancelled': return { actor: true, lead: 'cancelled the draft in' };
         case 'league_rules_changed': return { actor: true, lead: 'changed the rules in' };
         case 'league_season_start': return { actor: true, lead: 'started the season in' };
         case 'league_lineups_due': return { actor: true, lead: 'set a roster deadline in' };

@@ -185,6 +185,10 @@ Every other tile is a `SectionCard`, and one that sums up another tab links ther
 
 Viewers can move, resize, hide and add tiles ("Edit tiles" under the grid). Layouts are saved on the device per kind of season (`useTileLayout`), by tile `id`, so never rename one. A tile that's useful but not for everyone sets `startsHidden`. Dragging always has a button that does the same.
 
+### Season schedule
+
+A season's Schedule tab (`SimScheduleTab`, `team_builder/sim/`) shows one month at a time, picked with `choiceClass` chips that carry the month's record. Where the container is wide enough it's a calendar with a strip above it for the picked game (starters, record after); narrower, it's a newest-first list that opens the picked game in place. Wins on the calendar are filled navy and always carry a W, so color is never the only sign.
+
 ### On-screen keyboard
 
 A phone's keyboard covers the page without resizing it, so `dvh` and `bottom-0` reach behind it. `--keyboard-top` and `--keyboard-bottom` (kept by `functions/keyboardInsets.ts`, 0px without a keyboard) are what it takes from each end of the screen. `Modal`, `SlideOver`, `BottomSheet`, `SideDrawer` and `FullScreenPage` already inset themselves, so build on those. Only a new fixed overlay, or a `dvh` height with a field pinned at its bottom, needs them directly. Ordinary pages don't: the browser scrolls the field into view. Fields keep their small type on phones, since `index.html` turns off iOS's zoom on focus.

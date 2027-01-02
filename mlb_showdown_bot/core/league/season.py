@@ -547,7 +547,7 @@ class LeagueSeasonRunner:
     def _final_games(self, played: list[dict]) -> dict[int, dict]:
         """Every game of the season so far by index, `played` being the ones not saved yet."""
         if self._saved_games is None:
-            self._saved_games = self.db.get_league_games(self.season_id, status='final')
+            self._saved_games = self.db.get_league_games(self.season_id, status='final', include_starters=True)
         return {row['game_index']: row for row in [*self._saved_games, *played]}
 
     def _season_totals(self, state: dict, teams: dict[str, SimTeam], games: list[dict], status: str, champion_key: Optional[str]) -> LeagueSeasonTotals:
@@ -568,6 +568,8 @@ class LeagueSeasonRunner:
         self.db.save_league_season_totals(self.season_id, self.season['last_day'], totals.team_records(), totals.player_records())
 
     def _light_game_result(self, state: dict, row: dict, teams: dict[str, SimTeam]) -> GameResult:
+        # A GAME JUST PLAYED STILL HAS ITS FULL RESULT. A SAVED ONE IS READ BACK WITH ONLY THE STARTERS FROM IT.
+        starters = row.get('result') or row
         winner = row['home_key'] if (row['home_score'] or 0) > (row['away_score'] or 0) else row['away_key']
         return GameResult(
             index=row['game_index'], date=self._date(state, row['day']),
@@ -575,6 +577,8 @@ class LeagueSeasonRunner:
             home_score=row['home_score'] or 0, away_score=row['away_score'] or 0, winner=winner,
             home_team_identity=teams[row['home_key']].identity if row['home_key'] in teams else None,
             away_team_identity=teams[row['away_key']].identity if row['away_key'] in teams else None,
+            home_starting_pitcher=starters.get('home_starting_pitcher'),
+            away_starting_pitcher=starters.get('away_starting_pitcher'),
         )
 
     @staticmethod

@@ -95,7 +95,8 @@ class GuidedRound:
             },
             'target_points': self.target_points,
             'window': self.window,
-            'options': self.options,
+            # A RELEASE CARD GOES OUT AS THE CARD SEARCH RETURNS IT, WITH `card_id` THE CARD BEHIND IT
+            'options': [{**option, 'card': {**option['card'], 'card_id': option['card'].get('archive_card_id') or option['card']['card_id']}} for option in self.options],
             'cornerstones': self.cornerstones,
         }
 

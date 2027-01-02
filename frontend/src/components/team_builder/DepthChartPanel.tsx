@@ -5,7 +5,8 @@ import type { CardDatabaseRecord } from '../../api/card_db/cardDatabase';
 import { CardItemFromCardDatabaseRecord, CardItemSkeleton } from '../cards/CardItem';
 import { FaPlus, FaPencil, FaChevronUp, FaChevronDown, FaArrowsUpDownLeftRight } from 'react-icons/fa6';
 import { fieldingAtPosition, OF_POSITIONS, IF_POSITIONS } from '../shared/DefenseUtils';
-import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, twoWayPtsMultipliers, orderedBullpen, withBullpenOrder, withToggledCloser } from '../../domain/roster';
+import { useRosterCardDetail } from '../cards/useReleaseCardDetail';
+import { rosterCardId, effectiveBenchBullpenMinimums, benchBullpenSlotCounts, twoWayPtsMultipliers, orderedBullpen, withBullpenOrder, withToggledCloser } from '../../domain/roster';
 import { buildLineupKpis, buildBenchKpis, buildPitcherKpis } from './TeamKpiUtils';
 import { rosterSlotCost, sidePoints, twoWayCardCost, type TwoWayDiscountSetting } from '../../domain/twoWay';
 import { Modal } from '../shared/Modal';
@@ -223,6 +224,7 @@ export function DepthChartPanel({
     // `onDraft` runs the same handler as the row's inline action button (opens the slot-fill
     // flow) — surfaced as a "Draft" button inside the CardDetail modal while editing.
     const [detailCard, setDetailCard] = useState<{ card: CardDatabaseRecord; onDraft?: () => void } | null>(null);
+    const detailProps = useRosterCardDetail(detailCard?.card);
     const pickDisabled = readOnly || slotPickingDisabled;
     const openDetail = (card: CardDatabaseRecord, draft: () => void) =>
         setDetailCard({ card, onDraft: pickDisabled || emptySlotsOnly ? undefined : draft });
@@ -246,7 +248,7 @@ export function DepthChartPanel({
     // A row's tile headlines a two-way card's total (both its slots), so it shows the whole card's cost
     const tileCost = (card: CardDatabaseRecord, rosterPosition: string) => card.is_two_way_card
         ? Math.round(twoWayCardCost(team, sidePoints(card) + (card.two_way?.points ?? 0)))
-        : slotCost(card.card_id, rosterPosition);
+        : slotCost(rosterCardId(card), rosterPosition);
     const byPointsDesc = <T extends { card_id: string }>(a: T, b: T) => pts(b.card_id) - pts(a.card_id);
     const { bench: benchTarget, bullpen: bullpenTarget } = effectiveBenchBullpenMinimums(team);
     const benchSlots   = team.roster.filter(s => s.roster_position.toUpperCase() === 'BE').slice().sort(byPointsDesc);
@@ -354,8 +356,8 @@ export function DepthChartPanel({
                                 replaceDisabled={emptySlotsOnly}
                                 isActive={activePosition === pos}
                                 {...moveProps(pos, slot?.card_id ?? null)}
-                                isPeerHovered={!!card && card.card_id === hoveredCardId}
-                                onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
+                                isPeerHovered={!!card && rosterCardId(card) === hoveredCardId}
+                                onMouseEnter={card ? () => onCardHover?.(rosterCardId(card)) : undefined}
                                 onMouseLeave={() => onCardHover?.(null)}
                             />
                         );
@@ -379,8 +381,8 @@ export function DepthChartPanel({
                                 // Bench rows are interchangeable — highlight just the next open one.
                                 isActive={activeRole === 'BE' && i === benchSlots.length}
                                 {...moveProps('BE', slot?.card_id ?? null)}
-                                isPeerHovered={!!card && card.card_id === hoveredCardId}
-                                onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
+                                isPeerHovered={!!card && rosterCardId(card) === hoveredCardId}
+                                onMouseEnter={card ? () => onCardHover?.(rosterCardId(card)) : undefined}
                                 onMouseLeave={() => onCardHover?.(null)}
                                 ptsCost={card ? tileCost(card, 'BE') : undefined}
                             />
@@ -411,8 +413,8 @@ export function DepthChartPanel({
                                 replaceDisabled={emptySlotsOnly}
                                 isActive={activeRole === role}
                                 {...moveProps(role, assignment?.card_id ?? null)}
-                                isPeerHovered={!!card && card.card_id === hoveredCardId}
-                                onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
+                                isPeerHovered={!!card && rosterCardId(card) === hoveredCardId}
+                                onMouseEnter={card ? () => onCardHover?.(rosterCardId(card)) : undefined}
                                 onMouseLeave={() => onCardHover?.(null)}
                                 onMoveUp={onReorder && prevRole ? () => swapRotation(role, prevRole) : undefined}
                                 onMoveDown={onReorder && nextRole ? () => swapRotation(role, nextRole) : undefined}
@@ -440,8 +442,8 @@ export function DepthChartPanel({
                                 replaceDisabled={emptySlotsOnly}
                                 isActive={activeRole === 'RP' && i === bullpenSlots.length}
                                 {...moveProps('RP', assignment?.card_id ?? null)}
-                                isPeerHovered={!!card && card.card_id === hoveredCardId}
-                                onMouseEnter={card ? () => onCardHover?.(card.card_id) : undefined}
+                                isPeerHovered={!!card && rosterCardId(card) === hoveredCardId}
+                                onMouseEnter={card ? () => onCardHover?.(rosterCardId(card)) : undefined}
                                 onMouseLeave={() => onCardHover?.(null)}
                                 onMoveUp={canMove && i > firstMovableBullpenRow ? () => swapBullpen(i, i - 1) : undefined}
                                 onMoveDown={canMove && i < bullpenSlots.length - 1 ? () => swapBullpen(i, i + 1) : undefined}
@@ -462,7 +464,7 @@ export function DepthChartPanel({
             <div className={detailCard ? '' : 'hidden pointer-events-none'}>
                 <Modal onClose={() => setDetailCard(null)} isVisible={!!detailCard}>
                     <CardDetail
-                        cardId={detailCard?.card.card_id}
+                        {...detailProps}
                         context="roster"
                     />
                 </Modal>

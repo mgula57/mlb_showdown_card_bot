@@ -1,3 +1,4 @@
+import { useReleaseCardDetail } from '../cards/useReleaseCardDetail';
 import { useEffect, useRef, useState } from 'react';
 import {
     FaCircleCheck, FaCompass, FaBullseye, FaGaugeHigh, FaPlus, FaRotateRight, FaFlagCheckered,
@@ -168,6 +169,7 @@ function GuidedOptions({ state, docked, currentPts, budget, benchPtsMultiplier, 
     const { round, loading, complete, error, retry } = state;
     // Option whose full card detail is open in the modal.
     const [detailOption, setDetailOption] = useState<GuidedOption | null>(null);
+    const releaseDetail = useReleaseCardDetail(detailOption?.card);
     // Docked: one horizontally-scrolling row that snaps card-by-card. Full: a wrapping grid.
     const listClass = docked
         ? 'flex gap-2.5 h-full snap-x snap-mandatory'
@@ -225,7 +227,7 @@ function GuidedOptions({ state, docked, currentPts, budget, benchPtsMultiplier, 
                     ))
                     : round.options.map(option => (
                         <GuidedOptionCard
-                            key={option.card.card_id || option.card.id}
+                            key={option.card.id}
                             className={itemClass}
                             option={option}
                             currentPts={currentPts}
@@ -246,6 +248,7 @@ function GuidedOptions({ state, docked, currentPts, budget, benchPtsMultiplier, 
                     <CardDetail
                         showdownBotCardData={detailOption?.card.card_data ? { card: detailOption.card.card_data } as ShowdownBotCardAPIResponse : undefined}
                         cardId={detailOption?.card.card_id}
+                        {...releaseDetail}
                         hideTrendGraphs={true}
                         context="explore"
                         parent="modal"

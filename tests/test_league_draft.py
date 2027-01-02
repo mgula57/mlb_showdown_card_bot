@@ -21,6 +21,7 @@ Under test:
 
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 from random import Random
 
@@ -30,6 +31,7 @@ from pydantic import ValidationError
 
 from mlb_showdown_bot.core.card.team_builder.autofill import OFFENSE_POSITIONS
 from mlb_showdown_bot.core.league import (
+    LeagueCardPool, PoolSupply, SpotDemand,
     CpuClubs, DraftCard, DraftConflict, DraftError, DraftRoster, LeagueDraft, LeagueRosterMove, LeagueSettings, SnakeOrder,
 )
 
@@ -113,9 +115,18 @@ class FakeLeagueDB:
                 pool.append(dict(card))
         return pool
 
-    def count_league_card_pool(self, card_pool):
-        pool = self.fetch_league_card_pool(None, card_pool)
-        return len({c['bref_id'] for c in pool} if card_pool.one_card_per_player else pool)
+    def fetch_league_card_pool_claims(self, card_pool):
+        # THE WHOLE POOL, DRAFTED OR NOT
+        picks, self.picks = self.picks, []
+        kinds: dict[str, set[str]] = {}
+        for card in self.fetch_league_card_pool(None, card_pool):
+            claim = card['bref_id'] if card_pool.one_card_per_player else card['source_card_id']
+            kinds.setdefault(claim, set()).add(f"{card['player_type']}:{','.join(card['positions_and_defense'])}")
+        self.picks = picks
+        return [{'claim': claim, 'kinds': sorted(claimed)} for claim, claimed in kinds.items()]
+
+    def count_league_card_pool(self, card_pool, max_age=None):
+        return [{'kinds': claim['kinds'], 'card_count': 1} for claim in self.fetch_league_card_pool_claims(card_pool)]
 
     def fetch_league_draft_card(self, release_card_id, card_pool):
         card = self.cards.get(release_card_id)
@@ -558,6 +569,105 @@ check("the cheapest roster counts each player once", len(used) == one_each.roste
 check("the pool is sized by players, not cards",
       raises(lambda: start(FakeStartDB(several_each), solo, cpu_fill=True, one_card_per_player=True, team_count=9), DraftError)
       and bool(start(FakeStartDB(several_each), solo, cpu_fill=True, team_count=9)))
+
+# ----------------------------------------------------------
+print("\nPOOLS SHORT AT A POSITION")
+SHORT_RULES = {'team_count': 4, 'roster_size': 20, 'num_starters': 4, 'min_bench': 3, 'min_bullpen': 3}
+
+
+def pool_of(**limits: int) -> list[dict]:
+    """The usual pool with only so many starters (SP), relievers (RP), catchers (C) or other hitters (HIT)."""
+    kept, counts = [], Counter()
+    for row in build_pool():
+        position = next(iter(row['positions_and_defense']))
+        kind = {'STARTER': 'SP', 'RELIEVER': 'RP', 'CLOSER': 'RP', 'C': 'C'}.get(position, 'HIT')
+        if counts[kind] < limits.get(kind, 999):
+            counts[kind] += 1
+            kept.append(row)
+    return kept
+
+
+def pool_problem(rows: list[dict], **settings) -> str:
+    rules = LeagueSettings(**{**SHORT_RULES, **settings})
+    try:
+        LeagueDraft.check_pool(FakeLeagueDB(rows, member_count=4), LeagueCardPool.from_settings(rules, '2001', [EDITION_A]), rules, 4)
+    except DraftError as exc:
+        return str(exc)
+    return ''
+
+
+check("a balanced pool is fine", pool_problem(build_pool()) == '', pool_problem(build_pool()))
+check("exactly enough starters is fine", pool_problem(pool_of(SP=16)) == '', pool_problem(pool_of(SP=16)))
+for label, limits, expected in (
+    ('starters', {'SP': 15}, '15 starting pitchers, but 4 teams of 20 need 16'),
+    ('relievers', {'RP': 3}, '3 relievers, but 4 teams of 20 need 12'),
+    ('catchers', {'C': 3}, '3 players at C, but 4 teams of 20 need 4'),
+    ('hitters', {'HIT': 20, 'C': 4}, 'players at'),
+):
+    message = pool_problem(pool_of(**limits))
+    check(f"too few {label} is named", expected in message, message)
+shared = [row for row in build_pool() if not {'SS', '2B', 'IF'} & set(row['positions_and_defense'])]
+shared += [{**card_row(f'mid-{i}', 'SS', 100), 'positions_and_defense': {'SS': 1, '2B': 1}} for i in range(7)]
+check("a card that plays two spots only counts once", '7 players at 2B and SS, but 4 teams of 20 need 8' in pool_problem(shared), pool_problem(shared))
+first_base = [row for row in build_pool() if not {'1B', 'IF'} & set(row['positions_and_defense'])]
+check("any hitter covers first base", pool_problem(first_base) == '', pool_problem(first_base))
+two_way = pool_of(SP=14) + [card_row(f'tw-{i}-{kind}', kind, 100, player=f'tw-{i}') for i in range(2) for kind in ('STARTER', 'DH')]
+check("a two-way player counts as a starter", pool_problem(two_way, one_card_per_player=True) == '', pool_problem(two_way, one_card_per_player=True))
+
+print("\nDRAFTS THAT RUN SHORT")
+# WHAT HOARDING (OR A POOL THAT SHRANK) LEAVES: THE START CHECK WOULD STOP THESE
+for label, limits in (('starters', {'SP': 6}), ('hitters', {'HIT': 20, 'C': 4}), ('relievers', {'RP': 3}), ('catchers', {'C': 1})):
+    db = FakeLeagueDB(pool_of(**limits), member_count=4)
+    make_draft(db, SHORT_RULES).run_bot_picks()
+    empty = [problem for problem in roster_problems(db, LeagueSettings(**SHORT_RULES)) if 'bullpen' not in problem and 'bench' not in problem]
+    check(f"a draft short of {label} still finishes with every lineup and rotation spot filled", db.status == 'setup' and not empty, str(empty))
+
+print("\nPICKS THAT WOULD LEAVE ANOTHER TEAM SHORT")
+
+
+def attempt(fn) -> str:
+    try:
+        fn()
+    except DraftError as exc:
+        return str(exc)
+    return ''
+
+
+def tight_draft(catchers: int, settings: dict = SHORT_RULES, **limits) -> tuple[FakeLeagueDB, LeagueDraft]:
+    db = FakeLeagueDB(pool_of(C=catchers, **limits), member_count=4, human_slots=(0, 1, 2, 3))
+    return db, make_draft(db, settings)
+
+
+db, draft = tight_draft(4)
+message = attempt(lambda: draft.make_pick(['m0'], False, 'C-0', 'BE'))
+check("the last spare catcher can't go to a bench", '3 players at C in the pool, and teams still need 4' in message and not db.picks, message)
+check("or to DH", bool(attempt(lambda: draft.make_pick(['m0'], False, 'C-0', 'DH'))))
+check("but can go behind the plate", attempt(lambda: draft.make_pick(['m0'], False, 'C-0', 'C')) == '')
+catcher_slot = lambda: next(slot['roster_position'] for slot in db.roster if slot['card_id'] == 'C-0')
+move = lambda to: LeagueRosterMove(db, {'league_id': 'L1', 'showdown_set': '2005', 'edition_ids': [EDITION_A, EDITION_B], 'settings': SHORT_RULES},
+                                   {'season_id': 'S1', 'status': 'drafting'}, db.teams[0]).move('C-0', to)
+message = attempt(lambda: move('BE'))
+check("and can't be moved to the bench to make room for another", "can't spare a card" in message and catcher_slot() == 'C', message)
+db, draft = tight_draft(5)
+check("with one to spare, hoarding is fine", attempt(lambda: draft.make_pick(['m0'], False, 'C-0', 'BE')) == '')
+check("until it's gone", bool(attempt(lambda: draft.make_pick(['m1'], False, 'C-1', 'BE'))))
+db, draft = tight_draft(3)
+check("a pool that's already short stops nobody", attempt(lambda: draft.make_pick(['m0'], False, 'C-0', 'BE')) == '')
+
+exact = {'SP': 16, 'RP': 12, 'C': 4}
+for extra in ({}, {'one_card_per_player': True}, {'pts_cap': 6000}):
+    rules, stuck = {**SHORT_RULES, **extra}, []
+    for seed in range(4):
+        db = FakeLeagueDB(pool_of(**exact), member_count=4)
+        draft = make_draft(db, rules)
+        draft.season['seed'] = seed
+        draft.run_bot_picks()
+        stuck += roster_problems(db, LeagueSettings(**rules)) + misplaced(db)
+    check(f"an all-CPU draft with just enough leaves nobody short or out of position ({extra or 'usual rules'})", not stuck, str(stuck[:4]))
+
+supply = PoolSupply.from_rows(FakeLeagueDB(pool_of(**exact), member_count=4).count_league_card_pool(LeagueCardPool.from_settings(default_settings, '2001', [EDITION_A])))
+thinnest = supply.thinnest(SpotDemand.of_league(LeagueSettings(**SHORT_RULES), 4))
+check("the thinnest spot is the one with the least to spare", thinnest.available == thinnest.needed, str(thinnest))
 
 if failures:
     print(f"\n{len(failures)} CHECK(S) FAILED:")

@@ -4,10 +4,11 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, g, jsonify, request
 
 from ..core.database.postgres_db import PostgresDB
-from ..core.card.team_builder.team import Team, TeamRosterSlot, DEFAULT_LINEUP_NAME
+from ..core.card.team_builder.team import CardSource, Team, TeamRosterSlot, DEFAULT_LINEUP_NAME
 from ..core.card.team_builder.autofill import BUCKET_QUERY_FILTERS, autofill_team, fetch_stratified_candidates
 from ..core.card.team_builder.guided import GuidedDraftPlanner
 from ..core.card.team_builder.player_filters import PlayerFilterSet
+from ..core.card.team_builder.release_cards import TeamReleaseCards
 from ..core.league.team_guard import LeagueTeamGuard
 from .user_settings import require_auth, optional_user_id
 from .utils.logo_storage import LogoError, LogoStorage
@@ -86,6 +87,15 @@ def check_two_way_rules(payload: dict) -> str | None:
     return errors[0] if errors else None
 
 
+def _needs_editions(team: Team, active_filters: dict) -> bool:
+    """Whether the server has no cards to draft `team` from: just releases, without saying which editions."""
+    sources = {source.upper() for source in team.allowed_card_sources}
+    return sources == {CardSource.RELEASE.value} and not active_filters.get('release_edition_id')
+
+
+_NEEDS_EDITIONS_ERROR = "Pick which release editions this team can use in its settings first"
+
+
 def check_profanity(payload: dict) -> str | None:
     """Reject a name/abbreviation containing filtered language. Returns an error message, or None.
 
@@ -130,6 +140,9 @@ def create_team():
         if error:
             return jsonify({'error': error}), 400
         with PostgresDB() as db:
+            error = TeamReleaseCards(db, g.user_id).problem(payload)
+            if error:
+                return jsonify({'error': error}), 400
             team_id = db.create_team(g.user_id, payload)
             team = db.get_team(team_id, g.user_id)
         return jsonify(team), 201
@@ -177,6 +190,9 @@ def update_team(team_id: str):
                 error = league_guard.update_error(team_id, payload)
                 if error:
                     return jsonify({'error': error}), 409
+            error = TeamReleaseCards(db, g.user_id).problem(payload, team_id)
+            if error:
+                return jsonify({'error': error}), 400
             updated = db.update_team(team_id, g.user_id, payload)
             if not updated:
                 return jsonify({'error': 'Team not found or not owned by user'}), 404
@@ -391,6 +407,8 @@ def autofill_team_route(team_id: str):
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use autofill'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, active_filters)
+            if _needs_editions(team, active_filters):
+                return jsonify({'error': 'autofill_failed', 'message': f'{_NEEDS_EDITIONS_ERROR}.'}), 422
             try:
                 defense_minimums, defense_maximums = _draft_defense_bounds(db, team, active_filters, payload.get('team_defense'))
             except ValueError as exc:
@@ -402,7 +420,7 @@ def autofill_team_route(team_id: str):
             # autofill variety. No sort needed — autofill's _sort_candidates() handles
             # shuffling per strategy.
             candidates_by_bucket: dict[str, list[dict]] = {
-                bucket: fetch_stratified_candidates(db, bucket_filters, active_filters, card_sources, sets_by_source)
+                bucket: fetch_stratified_candidates(db, bucket_filters, active_filters, card_sources, sets_by_source, user_id=g.user_id)
                 for bucket, bucket_filters in BUCKET_QUERY_FILTERS.items()
             }
 
@@ -462,6 +480,8 @@ def guided_round_route(team_id: str):
                 return jsonify({'error': 'Team must have a points limit set, or a target must be provided, to use Guided Draft'}), 400
 
             active_filters, card_sources, sets_by_source = _team_draft_scope(team, payload.get('active_filters') or {})
+            if _needs_editions(team, active_filters):
+                return jsonify({'error': f'{_NEEDS_EDITIONS_ERROR}.'}), 400
             planner = GuidedDraftPlanner(
                 team=team,
                 existing_card_points=existing_card_points,

@@ -3,42 +3,51 @@
  * (source RELEASE) with an edition picker in its search bar; the picked editions are fed in as a locked
  * `release_edition_id` filter so the rest of the filter/sort UI works unchanged. Only the signed-in
  * user's own releases and the ones they saved in the Release Builder are offered. Nothing is searched
- * until the user picks at least one edition; the picks are remembered in localStorage.
+ * until the user picks at least one edition; the picks are remembered in localStorage. The Team Builder searches
+ * every public release instead, and narrows the editions with `canPickEdition`.
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import ShowdownCardSearch, { type FilterSelections } from './ShowdownCardSearch';
 import SetMultiSelect from './SetMultiSelect';
 import { CardSource } from '../../types/cardSource';
-import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
+import { useReleaseEditionOptions, type ReleaseEditionOption, type ReleaseEditionScope } from '../../hooks/useReleaseEditionOptions';
 import { useAuth } from '../auth/AuthContext';
 
-const SELECTED_EDITIONS_STORAGE_KEY = 'release-card-search-editions';
+// The Team Builder's picks are kept apart from the Card Explorer's, since each offers different releases
+const STORAGE_KEYS: Record<ReleaseEditionScope, string> = { saved: 'release-card-search-editions', public: 'team-release-search-editions' };
 const LOCKED_FILTERS = ['release_edition_id'];
 
-const loadSelectedEditions = (): string[] => {
+const loadSelectedEditions = (scope: ReleaseEditionScope): string[] => {
     try {
-        const parsed = JSON.parse(localStorage.getItem(SELECTED_EDITIONS_STORAGE_KEY) ?? 'null');
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS[scope]) ?? 'null');
         return Array.isArray(parsed) ? parsed : [];
     } catch {
         return [];
     }
 };
 
-const saveSelectedEditions = (editionIds: string[]) => {
+const saveSelectedEditions = (scope: ReleaseEditionScope, editionIds: string[]) => {
     try {
-        localStorage.setItem(SELECTED_EDITIONS_STORAGE_KEY, JSON.stringify(editionIds));
+        localStorage.setItem(STORAGE_KEYS[scope], JSON.stringify(editionIds));
     } catch {
         // Storage unavailable — the selection just won't persist
     }
 };
 
-export default function ReleaseCardSearch() {
+type ReleaseCardSearchProps = Omit<ComponentProps<typeof ShowdownCardSearch>, 'source' | 'toolbarSlot'> & {
+    scope?: ReleaseEditionScope;
+    /** Leaves an edition out of the picker. Keep it stable between renders. */
+    canPickEdition?: (option: ReleaseEditionOption) => boolean;
+};
+
+export default function ReleaseCardSearch({ scope = 'saved', canPickEdition, defaultFilters, lockedFilters, ...searchProps }: ReleaseCardSearchProps) {
     const { session } = useAuth();
     const token = session?.access_token;
 
-    const options = useReleaseEditionOptions(token, 'saved');
-    const [savedEditionIds, setSavedEditionIds] = useState<string[]>(loadSelectedEditions);
+    const allOptions = useReleaseEditionOptions(token, scope);
+    const options = useMemo(() => (canPickEdition && allOptions ? allOptions.filter(canPickEdition) : allOptions), [allOptions, canPickEdition]);
+    const [savedEditionIds, setSavedEditionIds] = useState<string[]>(() => loadSelectedEditions(scope));
 
     // Saved picks that are no longer searchable (deleted, unpublished, unsaved, signed out) are left out
     const selectedEditionIds = useMemo(() => {
@@ -49,13 +58,14 @@ export default function ReleaseCardSearch() {
 
     const handleSelectionChange = (editionIds: string[]) => {
         setSavedEditionIds(editionIds);
-        saveSelectedEditions(editionIds);
+        saveSelectedEditions(scope, editionIds);
     };
 
-    const defaultFilters = useMemo<Partial<FilterSelections>>(
-        () => ({ release_edition_id: selectedEditionIds }),
-        [selectedEditionIds]
+    const filters = useMemo<Partial<FilterSelections>>(
+        () => ({ ...defaultFilters, release_edition_id: selectedEditionIds }),
+        [defaultFilters, selectedEditionIds]
     );
+    const locked = useMemo(() => [...(lockedFilters ?? []), ...LOCKED_FILTERS], [lockedFilters]);
 
     const editionPicker = options === null ? (
         <div className="h-11 w-28 md:w-48 shrink-0 rounded-card bg-(--background-secondary) animate-pulse" />
@@ -73,11 +83,10 @@ export default function ReleaseCardSearch() {
     return (
         <ShowdownCardSearch
             source={CardSource.RELEASE}
-            defaultFilters={defaultFilters}
-            lockedFilters={LOCKED_FILTERS}
+            {...searchProps}
+            defaultFilters={filters}
+            lockedFilters={locked}
             toolbarSlot={editionPicker}
-            enableSetSwitcher
-            enableThumbnailView
         />
     );
 }
