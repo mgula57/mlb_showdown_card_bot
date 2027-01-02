@@ -9496,12 +9496,14 @@ class PostgresDB:
 # ------------------------------------------------------------------------
 
     # What can be commented on. Who may read and post is decided per subject in `api/comments.py`
-    COMMENT_SUBJECT_TYPES = ('release', 'team')
+    COMMENT_SUBJECT_TYPES = ('release', 'team', 'league')
 
     def build_comments_table(self) -> None:
         """Comments on anything in `COMMENT_SUBJECT_TYPES`, one level deep: a reply's `parent_id` is always a
         top-level comment, and `reply_to_user_id` names whose reply it answered. Deleting soft-deletes, so a
-        deleted comment with replies can stay as a placeholder. Also adds the releases' owner toggle."""
+        deleted comment with replies can stay as a placeholder. A league's chat is its comments, none of them
+        replies, with how far each manager has read in `league_chat_read`. Also adds the releases' owner toggle.
+        Needs the release, team and league tables."""
         if not self.connection:
             return
         with self.connection.cursor() as cur:
@@ -9521,13 +9523,20 @@ class PostgresDB:
                     deleted_by       TEXT
                 );
             """)
+            # Apart from the table, so one from before a subject was added takes it too
+            subject_types = ', '.join(f"'{subject_type}'" for subject_type in self.COMMENT_SUBJECT_TYPES)
+            cur.execute(f"""
+                ALTER TABLE internal.comments
+                    DROP CONSTRAINT IF EXISTS comments_subject_type_check,
+                    ADD CONSTRAINT comments_subject_type_check CHECK (subject_type IN ({subject_types}));
+            """)
             cur.execute("""
-                DO $$ BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'comments_subject_type_check') THEN
-                        ALTER TABLE internal.comments ADD CONSTRAINT comments_subject_type_check
-                            CHECK (subject_type IN ('release', 'team'));
-                    END IF;
-                END $$;
+                CREATE TABLE IF NOT EXISTS internal.league_chat_read (
+                    league_id     UUID NOT NULL REFERENCES internal.league(league_id) ON DELETE CASCADE,
+                    user_id       TEXT NOT NULL,
+                    last_read_at  TIMESTAMP WITH TIME ZONE NOT NULL,  -- WHEN THE NEWEST MESSAGE THEY'VE SEEN WAS POSTED
+                    PRIMARY KEY (league_id, user_id)
+                );
             """)
             # A subject's top-level comments, newest first (and its `comment_count`)
             cur.execute("""
@@ -9558,6 +9567,7 @@ class PostgresDB:
             for table, subject_type, id_column in (
                 ('internal.user_teams', 'team', 'team_id'),
                 ('internal.releases', 'release', 'id'),
+                ('internal.league', 'league', 'league_id'),
             ):
                 trigger = f"trg_{subject_type}_delete_comments"
                 cur.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table};")
@@ -9769,6 +9779,33 @@ class PostgresDB:
             row = cur.fetchone()
             return row[0] if row else None
 
+    def count_unread_league_chat(self, league_id: str, user_id: str) -> int:
+        """Other people's messages in a league's chat since `user_id` last read it: all of them if they never have."""
+        if not self.connection:
+            return 0
+        with self.connection.cursor() as cur:
+            cur.execute("""
+                SELECT COUNT(*) FROM internal.comments c
+                 WHERE c.subject_type = 'league' AND c.subject_id = %(league_id)s::uuid AND c.deleted_at IS NULL
+                   AND c.user_id <> %(user_id)s
+                   AND c.created_at > COALESCE((SELECT last_read_at FROM internal.league_chat_read
+                                                 WHERE league_id = %(league_id)s::uuid AND user_id = %(user_id)s), '-infinity')
+            """, {'league_id': league_id, 'user_id': user_id})
+            return cur.fetchone()[0]
+
+    def mark_league_chat_read(self, league_id: str, user_id: str, message_id: str) -> None:
+        """`user_id` has read a league's chat up to `message_id`, even if it has been deleted since. Never moves backwards."""
+        if not self.connection:
+            return
+        with self.connection.cursor() as cur:
+            cur.execute("""
+                INSERT INTO internal.league_chat_read (league_id, user_id, last_read_at)
+                SELECT subject_id, %s, created_at FROM internal.comments
+                 WHERE id = %s::uuid AND subject_type = 'league' AND subject_id = %s::uuid
+                ON CONFLICT (league_id, user_id) DO UPDATE
+                    SET last_read_at = GREATEST(league_chat_read.last_read_at, EXCLUDED.last_read_at)
+            """, (user_id, message_id, league_id))
+
 # ------------------------------------------------------------------------
 # NOTIFICATIONS
 # ------------------------------------------------------------------------
@@ -9960,6 +9997,19 @@ class PostgresDB:
                  WHERE kind = %(kind)s AND subject_type = %(subject_type)s AND subject_id = %(subject_id)s::uuid
                    AND read_at IS NULL AND user_id IS DISTINCT FROM %(current_user_id)s
             """, {'kind': kind, 'subject_type': subject_type, 'subject_id': subject_id, 'current_user_id': current_user_id})
+
+    def delete_unread_notifications(self, user_id: str, kind: str, subject_type: str, subject_id: str) -> bool:
+        """Delete a user's unread notifications of one kind about one subject, for news they turned out not
+        to need. Returns whether there were any."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute("""
+                DELETE FROM internal.notifications
+                 WHERE user_id = %(user_id)s AND kind = %(kind)s AND subject_type = %(subject_type)s
+                   AND subject_id = %(subject_id)s::uuid AND read_at IS NULL
+            """, {'user_id': user_id, 'kind': kind, 'subject_type': subject_type, 'subject_id': subject_id})
+            return cur.rowcount > 0
 
 # -----------------------------------------------------------------------
 # LOGGING TABLES
@@ -14264,6 +14314,8 @@ class PostgresDB:
             # past season, is still theirs.
             cur.execute("ALTER TABLE internal.league_slot ADD COLUMN IF NOT EXISTS is_cpu_controlled BOOLEAN NOT NULL DEFAULT FALSE;")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_league_slot_user ON internal.league_slot (user_id) WHERE user_id IS NOT NULL;")
+            # HOW ITS MANAGER HAS THE SIM RUN THE TEAM (`ManagerPreference`). NULL = NEUTRAL
+            cur.execute("ALTER TABLE internal.league_slot ADD COLUMN IF NOT EXISTS manager_preference JSONB;")
 
             # WHERE THE SLOT SITS IN ITS LEAGUE. A LEAGUE ONLY USES THE ONES ITS SETTINGS TURN ON (`LeagueAlignment`)
             cur.execute("""
@@ -14907,7 +14959,7 @@ class PostgresDB:
         rows = self.execute_query(
             """
             SELECT m.slot_id, m.league_id, m.user_id, m.display_name, m.draft_slot, m.joined_at, m.is_cpu_controlled,
-                   m.mlb_club, m.division, m.card_teams, m.recap_season, m.recap_day,
+                   m.mlb_club, m.division, m.card_teams, m.recap_season, m.recap_day, m.manager_preference,
                    p.username, us.avatar_url
               FROM internal.league_slot m
               LEFT JOIN public.profiles p ON p.id::text = m.user_id
@@ -15150,7 +15202,7 @@ class PostgresDB:
                     cur.execute("DELETE FROM internal.league_join_request WHERE league_id = %s::uuid AND user_id = %s", (league_id, user_id))
                 cur.execute(
                     """
-                    UPDATE internal.league_slot SET user_id = %s, display_name = %s, is_cpu_controlled = FALSE
+                    UPDATE internal.league_slot SET user_id = %s, display_name = %s, is_cpu_controlled = FALSE, manager_preference = NULL
                      WHERE slot_id = %s::uuid AND league_id = %s::uuid AND user_id IS DISTINCT FROM %s
                     """,
                     (user_id, display_name, slot_id, league_id, user_id),
@@ -15264,6 +15316,17 @@ class PostgresDB:
                 """,
                 (season_number, day, slot_ids, season_number, day),
             )
+
+    def set_league_slot_manager_preference(self, slot_id: str, user_id: str, manager_preference: dict | None) -> bool:
+        """Save how the sim runs a slot's team, or None for neutral. False if `user_id` doesn't manage it anymore."""
+        if not self.connection:
+            return False
+        with self.connection.cursor() as cur:
+            cur.execute(
+                "UPDATE internal.league_slot SET manager_preference = %s WHERE slot_id = %s::uuid AND user_id = %s",
+                (extras.Json(manager_preference) if manager_preference else None, slot_id, user_id),
+            )
+            return cur.rowcount > 0
 
     def set_league_slot_cpu_controlled(self, league_id: str, slot_id: str, is_cpu_controlled: bool) -> bool:
         """Hand a manager's drafting to the CPU, or give it back. Returns True if that changed anything

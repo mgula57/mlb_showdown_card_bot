@@ -944,7 +944,7 @@ def build_releases_tables(
 def build_comments_table(
     env: str = typer.Option("dev", "--env", "-e", help="Environment to run the command in"),
 ):
-    """Build the comments table (and the releases' allow_comments column)"""
+    """Build the comments and league chat tables, and the releases' allow_comments column (needs the release, team and league tables)"""
     from ...core.database.postgres_db import PostgresDB
 
     print("Building comments table...")

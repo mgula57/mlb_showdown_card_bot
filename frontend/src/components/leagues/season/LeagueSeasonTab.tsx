@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaPenToSquare } from 'react-icons/fa6';
 import { SimResult } from '../../team_builder/sim/SimResult';
-import BackButton from '../../shared/BackButton';
 import type { League, LeagueSeason, LeagueTeam } from '../../../api/leagues';
-import { CHAMPION_PANEL_CLASS, isMlbScheduleLeague, leagueTeamPath, managersByTeam } from '../leagueUi';
+import { isMlbScheduleLeague, leagueTeamPath, managersByTeam } from '../leagueUi';
 import { Heading } from '../../shared/Heading';
 import { ManagerName } from '../../shared/ManagerName';
 import { Plate } from '../../shared/Plate';
@@ -14,7 +13,6 @@ import { LeagueRules } from '../LeagueRules';
 import { LeagueTeamLink, ViewTeamButton } from '../LeagueTeamLink';
 import { currentRound } from '../../team_builder/sim/postseasonProgress';
 import { LeagueSummary } from './LeagueSummary';
-import { SeasonChampion } from './SeasonChampion';
 import { SeasonConfigForm } from './SeasonConfigForm';
 import { SeasonResultsSkeleton } from './SeasonResultsSkeleton';
 import { gamesPlayed } from './seasonProgress';
@@ -32,23 +30,22 @@ type Props = {
     mySlotIds: string[];
     /** The commissioner, in the current season. */
     canManage: boolean;
-    /** True for a past season opened from History. */
+    /** True for a season before the latest. */
     isPast?: boolean;
     onChange?: () => void;
-    /** Back to History, on a season opened from there. */
-    onBack?: () => void;
+    /** Picks another season. Leads the results' tabs, or the page before there are any. */
+    seasonSelect?: ReactNode;
 };
 
 /** One season: its schedule and teams before it starts, then the standard season result view. Starting and simming it
  *  are in the league's header (`LeagueActions`). */
-export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, token, mySlotIds, canManage, isPast = false, onChange = () => {}, onBack }: Props) {
+export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, token, mySlotIds, canManage, isPast = false, onChange = () => {}, seasonSelect }: Props) {
     const navigate = useNavigate();
     // Results open on my team. Without one in this season, on whichever team gets picked.
     const [visitorFocus, setVisitorFocus] = useState<string>();
     const myAbbr = teams.find(team => team.slot_id === mySlotIds[0])?.abbreviation;
     const ownTeamKeys = useMemo(() => teams.filter(team => mySlotIds.includes(team.slot_id)).map(team => team.abbreviation), [teams, mySlotIds]);
     const isMine = (team: LeagueTeam) => mySlotIds.includes(team.slot_id);
-    const champion = isPast ? teams.find(team => team.team_id === season.champion_team_id) : undefined;
 
     const managers = useMemo(() => managersByTeam(teams), [teams]);
 
@@ -63,13 +60,7 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
 
     return (
         <div className="flex flex-col gap-5">
-            {(onBack || champion) && (
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                    {onBack && <BackButton onBack={onBack} label="History" className="shrink-0 border border-(--divider) px-3! py-1.5!" />}
-                    {/* The latest season's champion is in the league's header */}
-                    {champion && <div className={`flex-1 min-w-0 sm:max-w-104 px-4 py-3 ${CHAMPION_PANEL_CLASS}`}><SeasonChampion season={season} champion={champion} /></div>}
-                </div>
-            )}
+            {!shown?.summary && seasonSelect}
 
             {/* BEFORE THE SEASON: SETTINGS AND LINEUPS */}
             {(season.status === 'drafting' || season.status === 'setup') && (
@@ -132,6 +123,7 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                 <div className="-mx-4 md:-mx-8">
                     <SimResult
                         summary={shown.summary}
+                        hasRealClubs={false}
                         // The league's own header is about my team in the latest season
                         header={!myAbbr ? 'tabs' : isPast ? 'slim' : 'none'}
                         renderSummary={context => (
@@ -145,6 +137,8 @@ export function LeagueSeasonTab({ league, season, teams, shown, hidesResults, to
                             />
                         )}
                         fullWidth
+                        isNested
+                        tabsStart={seasonSelect}
                         focusAbbr={myAbbr ?? visitorFocus}
                         onFocusChange={myAbbr ? undefined : setVisitorFocus}
                         ownTeamKeys={ownTeamKeys}

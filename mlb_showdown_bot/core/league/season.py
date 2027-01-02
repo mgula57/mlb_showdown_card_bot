@@ -32,7 +32,7 @@ from ..card.team_builder.autofill import OFFENSE_POSITIONS
 from ..card.team_builder.team import ROTATION_ROLES, Team as BuilderTeam
 from ..shared.player_position import PlayerType
 from ..simulation.game import Game
-from ..simulation.models import GameResult, PostseasonRound, SeasonSimulationConfig, SeasonSimulationResult
+from ..simulation.models import GameResult, ManagerPreference, PostseasonRound, SeasonSimulationConfig, SeasonSimulationResult
 from ..simulation.standings import Standings
 from ..simulation.stats import PitchingLog, PlayerStatsGroup, StatCategory, Stats, load_woba_weights
 from ..simulation.summary import SeasonSummaryBuilder
@@ -129,8 +129,16 @@ class LeagueSeasonRunner:
         if problems:
             raise LeagueSeasonError("Fix these lineups first: " + "; ".join(problems) + ".")
 
+    def _manager_preferences(self) -> dict[str, ManagerPreference]:
+        """team_id -> how its manager has the sim run it, for the teams whose manager set that. Read before each chunk,
+        so a change counts from the next one."""
+        saved = {slot['slot_id']: slot.get('manager_preference') for slot in self.db.get_league_slots(self.league['league_id'])}
+        return {row['team_id']: ManagerPreference(**saved[row['slot_id']])
+                for row in self.db.get_league_teams(self.season_id) if saved.get(row['slot_id'])}
+
     def _sim_teams(self, state: dict, builder_teams: dict[str, BuilderTeam]) -> dict[str, SimTeam]:
         cards = {release_card_id: ShowdownPlayerCard(**data) for release_card_id, data in self._frozen_cards().items()}
+        managers = self._manager_preferences()
         teams: dict[str, SimTeam] = {}
         for key, team_id in state['team_keys'].items():
             builder_team = builder_teams[team_id]
@@ -140,6 +148,7 @@ class LeagueSeasonRunner:
                 year=state['year'],
                 league=self._team_leagues(state)[key],
                 name_override=key,
+                manager=managers.get(team_id),
             )
             self._restore_team(teams[key], state['teams'][key])
         return teams

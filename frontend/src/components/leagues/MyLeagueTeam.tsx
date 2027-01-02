@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { FaUsers } from 'react-icons/fa6';
+import { FaClipboardList, FaSliders, FaUsers } from 'react-icons/fa6';
 import type { LeagueEntry, LeagueSeason, LeagueState, LeagueTeam } from '../../api/leagues';
 import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import { NEUTRAL_TEAM_COLOR } from '../../functions/colors';
@@ -19,13 +19,15 @@ type Props = {
     shown: LeagueSeason | null;
     accoladesFor: AccoladesFor;
     onPick: (slotId: string) => void;
+    /** Opens how the sim manages the team (`ManagerStyleModal`), which can change at any point in the league. */
+    onEditStyle: () => void;
 };
 
 type Identity = Pick<LeagueTeam | LeagueEntry, 'name' | 'abbreviation' | 'primary_color' | 'logo_url'>;
 
 /** The viewer's team as the headline of a league's page: how it's doing, or what it still needs before the
  *  first season, and what they've won with it. Someone with several picks which one they're looking at. Nothing for someone looking in. */
-export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
+export function MyLeagueTeam({ state, shown, accoladesFor, onPick, onEditStyle }: Props) {
     const { league, season, teams, entries, slots, my_slot_ids: mySlotIds } = state;
     const [slotId, ...otherSlotIds] = mySlotIds;
     if (!slotId) return null;
@@ -43,45 +45,50 @@ export function MyLeagueTeam({ state, shown, accoladesFor, onPick }: Props) {
         : entry ? (entry.problems.length > 0 ? "Doesn't fit the league's rules yet" : 'Entered for the next season')
         : isDraft ? "You'll pick your team in the draft" : 'Enter a team to play';
 
-    const name = <Heading level="page" as="h2" fit>{identity?.name ?? 'Your team'}</Heading>;
     return (
         <section aria-label="Your team" className="@container flex items-center gap-3 sm:gap-4 min-w-0">
             <TeamLogo logoUrl={identity?.logo_url ?? null} abbreviation={identity?.abbreviation ?? '?'} primaryColor={identity?.primary_color ?? NEUTRAL_TEAM_COLOR} size="lg" />
             <div className="flex-1 flex flex-col items-start gap-1.5 min-w-0">
                 <div className="w-full min-w-0">
-                    {to ? <Link to={to} className="block hover:underline">{name}</Link> : name}
+                    <Heading level="page" as="h2" fit>{identity?.name ?? 'Your team'}</Heading>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     <span className="mr-1 text-[13px] tabular-nums text-(--text-secondary)">{[detail, place?.detail].filter(Boolean).join(' · ')}</span>
                     {place?.out && <PostseasonOutPlate out={place.out} />}
                     {accolades && <AccoladePlates accolades={accolades} leagueId={league.league_id} bannerCountClass="@lg:hidden" />}
                 </div>
-                {(needsTeam || otherSlotIds.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {needsTeam && (
-                            <Link to={leagueTeamsPath(league.league_id)} className={buttonClass('primary', 'sm')}>
-                                <FaUsers /> {entry ? 'Fix team' : 'Enter a team'}
-                            </Link>
-                        )}
-                        {otherSlotIds.length > 0 && (
-                            <CustomSelect
-                                size="sm"
-                                className="w-36"
-                                value=""
-                                placeholder="Switch team"
-                                onChange={onPick}
-                                options={otherSlotIds.map(id => {
-                                    const other = identityOf(id);
-                                    return {
-                                        value: id,
-                                        label: other?.name ?? slots.find(slot => slot.slot_id === id)?.mlb_club ?? 'No team yet',
-                                        icon: <TeamLogo logoUrl={other?.logo_url ?? null} abbreviation={other?.abbreviation ?? '?'} primaryColor={other?.primary_color ?? NEUTRAL_TEAM_COLOR} size="sm" />,
-                                    };
-                                })}
-                            />
-                        )}
-                    </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                    {needsTeam && (
+                        <Link to={leagueTeamsPath(league.league_id)} className={buttonClass('primary', 'sm')}>
+                            <FaUsers /> {entry ? 'Fix team' : 'Enter a team'}
+                        </Link>
+                    )}
+                    {to && (
+                        <Link to={to} className={buttonClass('secondary', 'sm')}>
+                            <FaClipboardList /> View team
+                        </Link>
+                    )}
+                    <button type="button" onClick={onEditStyle} className={buttonClass('secondary', 'sm')}>
+                        <FaSliders /> Manager style
+                    </button>
+                    {otherSlotIds.length > 0 && (
+                        <CustomSelect
+                            size="sm"
+                            className="w-36"
+                            value=""
+                            placeholder="Switch team"
+                            onChange={onPick}
+                            options={otherSlotIds.map(id => {
+                                const other = identityOf(id);
+                                return {
+                                    value: id,
+                                    label: other?.name ?? slots.find(slot => slot.slot_id === id)?.mlb_club ?? 'No team yet',
+                                    icon: <TeamLogo logoUrl={other?.logo_url ?? null} abbreviation={other?.abbreviation ?? '?'} primaryColor={other?.primary_color ?? NEUTRAL_TEAM_COLOR} size="sm" />,
+                                };
+                            })}
+                        />
+                    )}
+                </div>
             </div>
             {accolades && <AccoladeBanners accolades={accolades} color={identity?.primary_color ?? null} className="hidden @lg:flex self-start" />}
         </section>

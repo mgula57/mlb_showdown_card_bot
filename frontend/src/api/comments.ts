@@ -5,7 +5,7 @@ import { authHeaders, request, withCursor } from "./http";
 // =============================================================================
 
 /** What can be commented on (see `COMMENT_SUBJECTS` in api/comments.py). */
-export type CommentSubjectType = 'release' | 'team';
+export type CommentSubjectType = 'release' | 'team' | 'league';
 
 export type CommentSubject = { type: CommentSubjectType; id: string };
 
@@ -69,9 +69,9 @@ export function postComment(subject: CommentSubject, body: string, token: string
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
         body: JSON.stringify({ body, parent_id: parentId ?? null }),
-    }, "Couldn't post your comment.");
+    }, "Couldn't post that. Try again.");
 }
 
 export function deleteComment(commentId: string, token: string): Promise<{ deleted: boolean }> {
-    return request(`/comments/${commentId}`, { method: 'DELETE', headers: authHeaders(token) }, "Couldn't delete that comment.");
+    return request(`/comments/${commentId}`, { method: 'DELETE', headers: authHeaders(token) }, "Couldn't delete that. Try again.");
 }

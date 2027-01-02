@@ -37,6 +37,7 @@ function sentence(kind: NotificationKind, subjectType: NotificationSubjectType):
         case 'league_cpu_takeover': return { actor: true, lead: 'had the CPU take over your drafting in' };
         case 'league_regular_season_end': return { actor: false, lead: 'The regular season is over in' };
         case 'league_season_complete': return { actor: false, lead: 'The season is over in' };
+        case 'league_chat_message': return { actor: true, lead: 'posted in the chat of' };
         case 'live_game_accepted': return { actor: true, lead: 'accepted your invite to' };
         case 'live_game_final': return { actor: false, lead: 'Final:' };
         case 'lobby_join': return { actor: true, lead: 'joined your sim lobby' };

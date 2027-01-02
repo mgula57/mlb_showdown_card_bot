@@ -10,6 +10,7 @@ import { FactList, type Fact } from './FactList';
 import { LeadTile, LeadTileSkeleton } from './LeadTile';
 import { teamNumberTiles } from './teamNumberTiles';
 import { LastRoundsTile, PostseasonTile } from './PostseasonTile';
+import { rosterTiles } from './rosterTiles';
 import { compareRecords, gapLabel } from './recordGap';
 import { finalSeries } from './seasonFinal';
 import { SimTeamTag } from './SimTeamTag';
@@ -127,6 +128,7 @@ export function MlbSeasonSummary({ summary, teamKey, onOpenTab, onWatchPostseaso
                 content: <SectionCard title="Far From Real Life" info="The players whose simulated OPS, or OPS allowed, was furthest from their real season." action={actions.leagueStats}><FactList facts={outliers} /></SectionCard>,
             }] : []),
             { id: 'top_performers', title: 'Top Performers', width: 8, startsHidden: true, content: <TopPerformersTile players={players} action={actions.performance} /> },
+            ...rosterTiles({ summary, teamKey, players, action: actions.performance }).map(tile => ({ ...tile, startsHidden: true })),
             { id: 'win_pct', title: 'Win % Over Time', width: 7, startsHidden: true, content: <WinPctTile summary={summary} team={team} teamKey={teamKey} games={games} /> },
             {
                 id: 'standings', title: 'Standings', width: 5, startsHidden: true,

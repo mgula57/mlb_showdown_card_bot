@@ -5,6 +5,7 @@
  */
 
 import type { RuleChoices } from './gameRules';
+import type { ManagerPreference } from './manager';
 import type { SeasonAwards, SeasonSimSummary } from './sim';
 import type { Team } from './userTeams';
 import type { RosterMove } from '../domain/roster';
@@ -227,6 +228,8 @@ export type LeagueSlot = {
     /** The last season and day whose games its manager has watched the replay of. */
     recap_season: number;
     recap_day: number;
+    /** How the sim runs the team. Null when that's neutral, and for any team but the viewer's own. */
+    manager_preference: ManagerPreference | null;
 };
 
 /** What `updateLeagueSlot` can set. Only what the league's settings call for. */
@@ -371,6 +374,8 @@ export type LeagueState = {
     /** Head or co. */
     is_commissioner: boolean;
     is_head_commissioner: boolean;
+    /** Other people's messages in the league's chat I haven't read. 0 for someone looking in. */
+    chat_unread_count: number;
 };
 
 /** What someone sees of a league before joining. */
@@ -899,6 +904,10 @@ export const setCommissioner = (token: string, leagueId: string, userId: string,
 export const setSlotCpuControl = (token: string, leagueId: string, slotId: string, enabled: boolean) =>
     request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/cpu`, token, { method: 'PUT', body: { enabled } });
 
+/** Set how the sim runs one of your own teams, at any time. Games already being simmed finish with the old one. */
+export const setSlotManagerPreference = (token: string, leagueId: string, slotId: string, manager: ManagerPreference) =>
+    request<LeagueState>(`${leaguePath(leagueId)}/slots/${slotId}/manager_preference`, token, { method: 'PUT', body: { manager } });
+
 export const fetchLeagueHistory = (token: string, leagueId: string) =>
     request<LeagueHistoryEntry[]>(`${leaguePath(leagueId)}/history`, token);
 
@@ -936,6 +945,15 @@ export const fetchDraft = (token: string, leagueId: string, seasonNumber: number
 /** Realtime channel pinged on every change to a season's draft. Matches `RealtimeBroadcaster.league_draft_topic`. */
 export const leagueDraftTopic = (leagueId: string, seasonNumber: number) => `league-draft:${leagueId}:${seasonNumber}`;
 export const DRAFT_CHANGED_EVENT = 'draft_changed';
+
+/** Realtime channel pinged when a message is sent or deleted in a league's chat. Matches `RealtimeBroadcaster.league_chat_topic`.
+ *  The messages are comments on the league (`api/comments.ts`). */
+export const leagueChatTopic = (leagueId: string) => `league-chat:${leagueId}`;
+export const LEAGUE_CHAT_CHANGED_EVENT = 'chat_changed';
+
+/** I've read the league's chat up to this message. */
+export const markLeagueChatRead = (token: string, leagueId: string, messageId: string) =>
+    request<{ read: boolean }>(`/leagues/${leagueId}/chat/read`, token, { method: 'POST', body: { message_id: messageId } });
 
 /** Draft `releaseCardId` (into `rosterPosition`, or the first open spot it fits when omitted),
  *  or auto-pick when `releaseCardId` is null. */

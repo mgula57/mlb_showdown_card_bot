@@ -2,7 +2,7 @@
  * @fileoverview Manager preference — per-run, team-wide manager tendencies for the club a user
  * takes over. Mirrors `ManagerPreference` in `mlb_showdown_bot/core/simulation/models.py`: every
  * field is a 1–5 level with 3 = neutral, and a neutral profile is a no-op the engine skips.
- * Chosen in a sim setup form, never saved to the team.
+ * Chosen in a sim setup form and never saved to the team, except in a league, where each seat keeps its manager's.
  */
 
 export type ManagerPreference = {

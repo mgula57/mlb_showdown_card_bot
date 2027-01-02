@@ -48,7 +48,7 @@ type Props = {
     onOpenPlayer: (cardId: string) => void;
 };
 
-/** How one team's season went and why. Anyone who can see the league can read any team's. */
+/** The Scouting tab: how one team's season went and why. Anyone who can see the league can read any team's. */
 export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId, view, onSelect, onOpenPlayer }: Props) {
     const { league, teams, my_slot_ids: mySlotIds } = state;
     const latestPlayed = season.last_day > 0 ? season.season_number : season.season_number - 1;
@@ -65,7 +65,7 @@ export function LeagueTeamReportTab({ state, season, token, seasonNumber, slotId
     );
 
     if (!canLoad) {
-        return <EmptyState size="panel" title="No games yet.">Every team gets a report here once the first games are played.</EmptyState>;
+        return <EmptyState size="panel" title="No games yet.">Every team gets a scouting report here once the first games are played.</EmptyState>;
     }
 
     return (

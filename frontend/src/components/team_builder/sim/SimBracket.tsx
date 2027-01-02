@@ -35,6 +35,11 @@ const isUndetermined = (series: SimSeriesLine) => series.home_team === 'TBD' || 
 
 type IdentityLookup = (abbr: string | null) => SimTeamIdentity | null;
 
+/** A team's abbreviation in the bracket, or a dash for a spot still waiting on an earlier round.
+ * The identity is checked first because 'TBD' is also Tampa Bay's real code in older seasons. */
+const teamLabel = (abbr: string, identityFor: IdentityLookup) =>
+    identityFor(abbr)?.abbreviation ?? (abbr === 'TBD' ? '—' : abbr);
+
 function Matchup({ series, identityFor, managers, highlightAbbr, isSelected, onSelect }: {
     series: SimSeriesLine;
     identityFor: IdentityLookup;
@@ -65,7 +70,7 @@ function Matchup({ series, identityFor, managers, highlightAbbr, isSelected, onS
                 return (
                     <div key={i} className={`flex items-center justify-between gap-3 ${isWinner ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}`}>
                         <span className="flex items-center gap-1.5 min-w-0">
-                            <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(row.abbr)} size="sm" className="shrink-0" />
+                            <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(teamLabel(row.abbr, identityFor))} size="sm" className="shrink-0" />
                             <ManagerName manager={managers?.[row.abbr]} />
                         </span>
                         <span className={`text-[12px] tabular-nums ${isWinner ? 'font-bold' : ''}`}>{row.wins}</span>
@@ -372,9 +377,9 @@ export function SimBracket({ summary, highlightAbbr, managers, showGameResults =
                             >
                                 <span className="text-(--text-tertiary) w-24 shrink-0 font-semibold">{roundLabel(series.round, series.league)}</span>
                                 <span className="text-(--text-primary)">
-                                    {identityFor(series.away_team)?.abbreviation ?? series.away_team} <ManagerName manager={managers?.[series.away_team]} /> ({series.away_team_wins})
+                                    {teamLabel(series.away_team, identityFor)} <ManagerName manager={managers?.[series.away_team]} /> ({series.away_team_wins})
                                     {' @ '}
-                                    {identityFor(series.home_team)?.abbreviation ?? series.home_team} <ManagerName manager={managers?.[series.home_team]} /> ({series.home_team_wins})
+                                    {teamLabel(series.home_team, identityFor)} <ManagerName manager={managers?.[series.home_team]} /> ({series.home_team_wins})
                                 </span>
                                 {series.winner && (
                                     <span className="ml-auto font-bold text-(--showdown-blue)">

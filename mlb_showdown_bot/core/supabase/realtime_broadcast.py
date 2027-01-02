@@ -36,12 +36,15 @@ class RealtimeBroadcaster:
         """Broadcast `event` on `topic` without waiting for it to land."""
         self.send_many([topic], event, payload)
 
-    def send_many(self, topics: list[str], event: str, payload: Optional[dict] = None) -> None:
-        """Broadcast `event` on each of `topics` in one request, without waiting for it to land."""
+    def send_many(self, topics: list[str], event: str, payload: Optional[dict] = None, delay: float = 0) -> None:
+        """Broadcast `event` on each of `topics` in one request, `delay` seconds from now, without waiting
+        for it to land."""
         if not self.is_configured or not topics:
             return
         messages = [{'topic': topic, 'event': event, 'payload': payload or {}, 'private': False} for topic in topics]
-        threading.Thread(target=self._post, args=(messages,), name='realtime-broadcast', daemon=True).start()
+        timer = threading.Timer(delay, self._post, args=(messages,))
+        timer.name, timer.daemon = 'realtime-broadcast', True
+        timer.start()
 
     def _post(self, messages: list[dict]) -> None:
         try:
@@ -68,6 +71,14 @@ class RealtimeBroadcaster:
         self.send(self.league_draft_topic(league_id, season_number), 'draft_changed')
 
     @staticmethod
+    def league_chat_topic(league_id: str) -> str:
+        """Matches `leagueChatTopic` in frontend/src/api/leagues.ts."""
+        return f'league-chat:{league_id}'
+
+    def league_chat_changed(self, league_id: str) -> None:
+        self.send(self.league_chat_topic(league_id), 'chat_changed')
+
+    @staticmethod
     def notifications_topic(user_id: str) -> Optional[str]:
         """A user's notifications channel, or None when `NOTIFICATIONS_TOPIC_SECRET` isn't set (the bell
         then only polls). Public channels can be joined by anyone who knows the name, so the name is an
@@ -78,6 +89,6 @@ class RealtimeBroadcaster:
         digest = hmac.new(secret.encode(), user_id.encode(), hashlib.sha256).hexdigest()[:40]
         return f'notifications:{digest}'
 
-    def notifications_changed(self, user_ids: list[str]) -> None:
+    def notifications_changed(self, user_ids: list[str], delay: float = 0) -> None:
         """Matches `NOTIFICATIONS_EVENT` in frontend/src/api/notifications.ts."""
-        self.send_many([topic for topic in map(self.notifications_topic, user_ids) if topic], 'notifications_changed')
+        self.send_many([topic for topic in map(self.notifications_topic, user_ids) if topic], 'notifications_changed', delay=delay)

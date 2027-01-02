@@ -3,7 +3,7 @@
  * page. URL shape:
  *   /leagues                         list
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
- *   /leagues/:id[/season|teams|rules|report|history|commissioner]
+ *   /leagues/:id[/season|teams|chat|rules|report|history|commissioner]
  *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: performance, cards or usage
  *   /leagues/:id/history/:view       seasons and all-time standings, leaders or records
  *   /leagues/:id/players/:card       one card's seasons in the league, full screen over the page it was opened from
@@ -34,7 +34,7 @@ import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { PublicLeagues } from './PublicLeagues';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
-const LEAGUE_TABS: LeagueTab[] = ['teams', 'rules', 'season', 'report', 'history', 'commissioner'];
+const LEAGUE_TABS: LeagueTab[] = ['teams', 'chat', 'rules', 'season', 'report', 'history', 'commissioner'];
 const px = 'px-4 sm:px-8';
 const TOUCH_TARGET = 'max-sm:min-h-11';
 

@@ -130,7 +130,8 @@ class ManagerPreference(BaseModel):
     every decision point it touches (each derived scalar below returns the exact constant the
     engine hardcodes today), so a sim where every club is neutral is byte-identical to one with
     no manager preferences at all. Deliberately NOT persisted to a `BuilderTeam` or a DB team
-    row - it is chosen per simulation, in the setup form.
+    row - it is chosen per simulation, in the setup form. A league seat does keep its manager's
+    (`league_slot.manager_preference`), since a season there is many sims.
     """
 
     steal_aggression: int = Field(default=3, ge=1, le=5)         # 1 = rarely runs, 5 = runs constantly

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { FaBookmark, FaHandPointer, FaListOl, FaMagnifyingGlass, FaRegBookmark, FaSpinner, FaTableCells } from 'react-icons/fa6';
+import { FaBookmark, FaComments, FaHandPointer, FaListOl, FaMagnifyingGlass, FaRegBookmark, FaSpinner, FaTableCells } from 'react-icons/fa6';
 import ShowdownCardSearch, { type FilterSelections } from '../../cards/ShowdownCardSearch';
+import { CornerCount } from '../../shared/CornerCount';
+import { SideDrawer } from '../../shared/SideDrawer';
 import { SlideOver } from '../../shared/SlideOver';
 import { Tabs } from '../../shared/Tabs';
 import { DraftPositionModal, type DraftPositionOption } from '../../team_builder/DraftPositionModal';
@@ -36,8 +38,8 @@ const GUTTER_CLASS = 'px-4 sm:px-6';
 
 // One "picks" view everywhere: the grid on desktop (it needs the width), the newest-first list on phones.
 // Phones keep the teams in a sheet opened from a floating button rather than a tab.
-type MainTab = 'pool' | 'queue' | 'board';
-type MobileTab = 'pool' | 'queue' | 'picks';
+type MainTab = 'pool' | 'queue' | 'board' | 'chat';
+type MobileTab = 'pool' | 'queue' | 'picks' | 'chat';
 
 type Props = {
     league: League;
@@ -48,6 +50,9 @@ type Props = {
     isCommissioner: boolean;
     /** Title the page puts at the start of the top bar, ahead of the draft status. */
     topBarLeading: ReactNode;
+    /** The league's chat, for its members. `isActive` while it's on screen. */
+    renderChat: (isActive: boolean) => ReactNode;
+    chatUnreadCount: number;
     onClose: () => void;
     onOpenBigBoard: () => void;
     /** The draft just finished - the league page moves on to season setup. */
@@ -60,10 +65,14 @@ type Props = {
  * main 2/3 toggles Player Pool / Draft Board with the drafter's team pinned beside it, so a slot
  * clicked on the team filters the pool right next to it. On phones Pool / Queue / Picks are tabs,
  * with picks as a list since the grid is too wide for a phone, and the teams slide up in a sheet
- * from a floating button so they can be checked without leaving the pool.
+ * from a floating button so they can be checked without leaving the pool. Members get the league's
+ * chat in a drawer over the team column on wide screens, and as a tab on anything narrower.
  */
-export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, onClose, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, renderChat, chatUnreadCount, onClose, onOpenBigBoard, onComplete }: Props) {
     const isDesktop = useMediaQuery('(min-width: 768px)');
+    // Wide enough for `SideDrawer`
+    const hasChatDrawer = useMediaQuery('(min-width: 1024px)');
+    const [isChatOpen, setIsChatOpen] = useState(false);
     const [mobileTab, setMobileTab] = useState<MobileTab>('pool');
     const [isTeamSheetOpen, setIsTeamSheetOpen] = useState(false);
     const [mainTab, setMainTab] = useState<MainTab>('pool');
@@ -220,6 +229,14 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
         </div>
     );
 
+    const showChatTab = isMember && !hasChatDrawer;
+    // The chat moves to the drawer when the window gets wide enough for it
+    const shownMainTab = mainTab === 'chat' && !showChatTab ? 'pool' : mainTab;
+    const chatTab = { id: 'chat' as const, label: chatUnreadCount > 0 ? `Chat ${chatUnreadCount > 99 ? '99+' : chatUnreadCount}` : 'Chat', icon: <FaComments /> };
+    const chatPanel = (
+        <div className="h-[calc(100dvh-13rem)] min-h-80 border-y border-(--divider)">{renderChat(true)}</div>
+    );
+
     const poolPanel = (
         <div className={`min-h-[60vh] overflow-hidden ${GUTTER_CLASS}`}>
             <ShowdownCardSearch
@@ -293,7 +310,18 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                     handingToCpu={savingCpu}
                     onOpenBigBoard={onOpenBigBoard}
                 />
+                {isMember && hasChatDrawer && (
+                    <button type="button" onClick={() => setIsChatOpen(open => !open)} aria-expanded={isChatOpen} className={buttonClass('secondary', 'sm', 'relative shrink-0')}>
+                        <FaComments /> Chat
+                        {!isChatOpen && <CornerCount count={chatUnreadCount} />}
+                    </button>
+                )}
             </DraftTopBar>
+            {isMember && hasChatDrawer && (
+                <SideDrawer isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} title="League Chat" topClass="top-14">
+                    {renderChat(isChatOpen)}
+                </SideDrawer>
+            )}
             <DraftPickStrip draft={draft} view={view} />
             <div className={CONTENT_CLASS}>
                 {pickError && !confirmCard && <div className={`${GUTTER_CLASS} md:pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
@@ -320,15 +348,17 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                                         { id: 'pool', label: 'Player Pool', icon: <FaMagnifyingGlass /> },
                                         ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
                                         { id: 'board', label: 'Draft Board', icon: <FaTableCells /> },
+                                        ...(showChatTab ? [chatTab] : []),
                                     ]}
-                                    value={mainTab}
+                                    value={shownMainTab}
                                     onChange={setMainTab}
                                     fullWidth
                                     size="sm"
                                 />
                             </div>
-                            {mainTab === 'pool' ? poolPanel
-                                : mainTab === 'queue' && showQueue ? queuePanel
+                            {shownMainTab === 'pool' ? poolPanel
+                                : shownMainTab === 'chat' ? chatPanel
+                                : shownMainTab === 'queue' && showQueue ? queuePanel
                                 : draftBoardPanel}
                         </div>
                         {/* Pinned while the pool / board scrolls, so the team stays in view beside the search.
@@ -345,6 +375,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                                     { id: 'pool', label: 'Pool', icon: <FaMagnifyingGlass /> },
                                     ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
                                     { id: 'picks', label: 'Picks', icon: <FaListOl /> },
+                                    ...(showChatTab ? [chatTab] : []),
                                 ]}
                                 value={mobileTab}
                                 onChange={setMobileTab}
@@ -352,11 +383,12 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                             />
                         </div>
                         {mobileTab === 'pool' ? poolPanel
+                            : mobileTab === 'chat' && showChatTab ? chatPanel
                             : mobileTab === 'queue' && showQueue ? queuePanel
                             : <div className={GUTTER_CLASS}><DraftHistory draft={draft} view={view} /></div>}
                         {/* Clears the floating teams button so the last card's actions stay tappable */}
-                        <div className="h-20 shrink-0" />
-                        {!isTeamSheetOpen && !confirmCard && (
+                        {mobileTab !== 'chat' && <div className="h-20 shrink-0" />}
+                        {!isTeamSheetOpen && !confirmCard && mobileTab !== 'chat' && (
                             <DraftTeamFab
                                 draft={draft}
                                 settings={league.settings}

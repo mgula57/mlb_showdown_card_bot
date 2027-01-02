@@ -11,6 +11,8 @@ type SideDrawerProps = {
     headerContent?: ReactNode;
     /** Pinned to the bottom edge, outside the scrolling body. */
     footer?: ReactNode;
+    /** Where its top edge sits: under the app header, unless the page has a bar of its own. */
+    topClass?: string;
     children: ReactNode;
 };
 
@@ -19,7 +21,7 @@ type SideDrawerProps = {
  * scrim and no scroll lock, so the page beside it stays usable while it's open. Escape or the X
  * closes it. Hidden below lg; pair it with `SlideOver` there.
  */
-export function SideDrawer({ isOpen, onClose, title, subtitle, headerContent, footer, children }: SideDrawerProps) {
+export function SideDrawer({ isOpen, onClose, title, subtitle, headerContent, footer, topClass = 'top-10', children }: SideDrawerProps) {
     useEffect(() => {
         if (!isOpen) return;
         const handleEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -33,7 +35,7 @@ export function SideDrawer({ isOpen, onClose, title, subtitle, headerContent, fo
             aria-hidden={!isOpen}
             inert={!isOpen}
             className={`
-                hidden lg:flex flex-col fixed top-10 bottom-0 right-0 z-30 w-96
+                hidden lg:flex flex-col fixed ${topClass} bottom-0 right-0 z-30 w-96
                 bg-(--background-primary) border-l border-(--divider)
                 transition-[translate,box-shadow] motion-reduce:duration-[1ms]
                 ${isOpen

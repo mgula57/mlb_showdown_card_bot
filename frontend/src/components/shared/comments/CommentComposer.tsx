@@ -10,15 +10,21 @@ type CommentComposerProps = {
     onSubmit: (body: string) => Promise<void>;
     placeholder?: string;
     submitLabel?: string;
+    /** The submit button while it's going through. */
+    busyLabel?: string;
     /** Shown above the field, e.g. "Replying to @name". */
     context?: string;
     /** A reply's composer can be dismissed; the top-level one can't. */
     onCancel?: () => void;
     autoFocus?: boolean;
+    /** Lines tall to start with. */
+    rows?: number;
+    /** Enter posts and Shift+Enter starts a new line, as in a chat. */
+    submitsOnEnter?: boolean;
 };
 
 /** The field for a new comment or reply. ⌘/Ctrl+Enter posts. */
-export function CommentComposer({ onSubmit, placeholder = 'Add a comment…', submitLabel = 'Post', context, onCancel, autoFocus = false }: CommentComposerProps) {
+export function CommentComposer({ onSubmit, placeholder = 'Add a comment…', submitLabel = 'Post', busyLabel = 'Posting…', context, onCancel, autoFocus = false, rows = onCancel ? 2 : 3, submitsOnEnter = false }: CommentComposerProps) {
     const [body, setBody] = useState('');
     const [posting, setPosting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -55,10 +61,12 @@ export function CommentComposer({ onSubmit, placeholder = 'Add a comment…', su
                 value={body}
                 onChange={e => setBody(e.target.value)}
                 onKeyDown={e => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+                    // Enter also picks a word while typing in some languages
+                    const isSubmit = e.metaKey || e.ctrlKey || (submitsOnEnter && !e.shiftKey && !e.nativeEvent.isComposing);
+                    if (e.key === 'Enter' && isSubmit) { e.preventDefault(); submit(); }
                     if (e.key === 'Escape' && onCancel) { e.stopPropagation(); onCancel(); }
                 }}
-                rows={onCancel ? 2 : 3}
+                rows={rows}
                 maxLength={COMMENT_MAX_LENGTH + 200}
                 placeholder={placeholder}
                 aria-label={placeholder}
@@ -77,7 +85,7 @@ export function CommentComposer({ onSubmit, placeholder = 'Add a comment…', su
                 )}
                 <button type="submit" disabled={!canPost} className={buttonClass('primary', 'sm', 'disabled:opacity-50 disabled:cursor-not-allowed')}>
                     {posting && <FaSpinner className="animate-spin text-[11px]" />}
-                    {posting ? 'Posting…' : submitLabel}
+                    {posting ? busyLabel : submitLabel}
                 </button>
             </div>
         </form>

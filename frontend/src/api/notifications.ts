@@ -11,6 +11,7 @@ export type NotificationKind =
     | 'league_join' | 'league_full' | 'league_request' | 'league_request_approved' | 'league_request_declined'
     | 'league_draft_start' | 'league_on_the_clock' | 'league_removed' | 'league_team_assigned' | 'league_invite' | 'league_co_commissioner' | 'league_head_commissioner' | 'league_cpu_takeover'
     | 'league_rules_changed' | 'league_season_start' | 'league_lineups_due' | 'league_all_ready' | 'league_games_played' | 'league_regular_season_end' | 'league_season_complete'
+    | 'league_chat_message'
     | 'live_game_accepted' | 'live_game_final'
     | 'lobby_join' | 'lobby_start' | 'lobby_finished';
 
@@ -50,7 +51,7 @@ export type NotificationPage = {
 };
 
 /** What a user can turn off (`NotificationGroup` on the server). Everything is on until turned off. */
-export type NotificationGroup = 'comments' | 'remixes' | 'leagues' | 'games' | 'lobbies';
+export type NotificationGroup = 'comments' | 'remixes' | 'leagues' | 'league_chat' | 'games' | 'lobbies';
 
 /** `{group: false}` for each group turned off. */
 export type NotificationPrefs = Partial<Record<NotificationGroup, boolean>>;
@@ -60,6 +61,7 @@ export const NOTIFICATION_GROUPS: { group: NotificationGroup; label: string; des
     { group: 'comments', label: 'Comments', description: 'Replies to your comments, and comments on your releases and teams' },
     { group: 'remixes', label: 'Remixes', description: 'Someone remixes one of your releases' },
     { group: 'leagues', label: 'Leagues', description: 'Joins and requests, drafts, your pick, roster deadlines, games simmed, and seasons ending' },
+    { group: 'league_chat', label: 'League chat', description: 'New messages in the chat of a league you play in' },
     { group: 'games', label: 'Live games', description: 'Your invite is accepted, or a game you play in is final', feature: 'live_games' },
     { group: 'lobbies', label: 'Sim lobbies', description: 'Joins to your lobby, and lobby seasons starting and finishing' },
 ];
@@ -81,6 +83,7 @@ export function notificationPath(notification: AppNotification): string {
             case 'league_co_commissioner':
             case 'league_head_commissioner':
             case 'league_request': return `/leagues/${id}/commissioner`;
+            case 'league_chat_message': return `/leagues/${id}/chat`;
             case 'league_lineups_due': return `/leagues/${id}/teams/mine`;
             default: return `/leagues/${id}`;
         }

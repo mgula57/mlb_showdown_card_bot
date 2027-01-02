@@ -121,6 +121,9 @@ class FakeDB(FakeLeagueDB):
     def get_league_entries(self, league_id):
         return []
 
+    def count_unread_league_chat(self, league_id, user_id):
+        return 0
+
     def set_league_slot_cpu_controlled(self, league_id, slot_id, enabled):
         team = next(t for t in self.teams if t['slot_id'] == slot_id)
         changed = team['is_cpu_controlled'] != enabled

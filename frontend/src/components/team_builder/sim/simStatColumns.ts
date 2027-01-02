@@ -140,7 +140,7 @@ function perTeamAvg(total: number | undefined, teamCount: number | undefined): n
     return total !== undefined && teamCount ? total / teamCount : undefined;
 }
 
-function sumStat(rows: SimStatLine[], key: string): number {
+export function sumStat(rows: SimStatLine[], key: string): number {
     return rows.reduce((sum, row) => sum + (row.stats[key] ?? 0), 0);
 }
 
@@ -148,7 +148,7 @@ function sumStat(rows: SimStatLine[], key: string): number {
  * each row by its opportunity count rather than re-deriving the rate from raw components the
  * frontend doesn't have. This is exact for anything defined per unit of the weight (WHIP/SO9 per
  * IP), and a close approximation for anything defined per AB rather than PA (BA/SLG). */
-function weightedAvgStat(rows: SimStatLine[], key: string, weightKey: string): number {
+export function weightedAvgStat(rows: SimStatLine[], key: string, weightKey: string): number {
     let weightedSum = 0;
     let totalWeight = 0;
     for (const row of rows) {

@@ -28,12 +28,12 @@ import { SectionCard } from './SectionCard';
 import { KpiTile } from './KpiTile';
 import { useStandingsEntries, useIdentity, hashId, label, type SimManagers } from './simStandings';
 import { isTakeoverSeason, useClubSeason } from './simClubSeason';
-import { radixTabTriggerClass } from '../../shared/tabStyles';
+import { radixSubTabTriggerClass, radixTabTriggerClass } from '../../shared/tabStyles';
 import { buttonClass } from '../../shared/buttonStyles';
 
 const TAB_TRIGGER_CLASS = radixTabTriggerClass();
 
-const TAB_ICON_CLASS = 'text-[12px]';
+const SUB_TAB_TRIGGER_CLASS = radixSubTabTriggerClass();
 
 type Props = {
     summary: SeasonSimSummary;
@@ -64,11 +64,17 @@ type Props = {
     header?: 'full' | 'slim' | 'tabs' | 'none';
     /** Fill the host's width instead of the centered page column, inside a detail page that stretches. */
     fullWidth?: boolean;
+    /** These tabs are inside a page's own tab, so they're styled a step down from it. */
+    isNested?: boolean;
+    /** Ahead of nested tabs, like a pick of which season they're about. */
+    tabsStart?: ReactNode;
     /** Shown beside each team in the standings and the league-wide stat tables. */
     managers?: SimManagers;
+    /** False in a league: its teams only borrow clubs' names and schedules, so the clubs' real records say nothing about them. */
+    hasRealClubs?: boolean;
 };
 
-export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, managers }: Props) {
+export function SimResult({ summary, challengeResult, renderSummary, onRunAgain, onTryAgain, focusAbbr, onFocusChange, ownTeamKeys, inProgressLabel, header = 'full', fullWidth = false, isNested = false, tabsStart, managers, hasRealClubs = true }: Props) {
     const identityFor = useIdentity(summary);
     const clubAbbr = focusAbbr ?? summary.team?.replaced_abbr ?? Object.keys(summary.identities)[0] ?? '';
     const { team, games } = useClubSeason(summary, clubAbbr);
@@ -108,6 +114,19 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
     // CALLS WOULD BREAK THE RULES OF HOOKS THE MOMENT IT DID.
     if (!team) return null;
 
+    const tabs = [
+        { value: 'summary', label: 'Summary', Icon: FaChartLine },
+        { value: 'schedule', label: 'Schedule', Icon: FaCalendarDays },
+        ...(summary.postseason.length > 0 ? [{ value: 'postseason', label: 'Postseason', Icon: FaSitemap }] : []),
+        ...(hasAwards ? [{ value: 'awards', label: 'Awards', Icon: FaTrophy }] : []),
+        { value: 'team_performance', label: 'Team Performance', Icon: FaBaseballBatBall },
+        { value: 'standings', label: 'Standings', Icon: FaTableList },
+        { value: 'leaders', label: 'League Leaders', Icon: FaRankingStar },
+        { value: 'league_stats', label: 'League Stats', Icon: FaDiceD20 },
+        ...(hasTransactions ? [{ value: 'transactions', label: 'Transactions', Icon: FaRightLeft }] : []),
+        ...(hasOffseasonMoves ? [{ value: 'offseason_moves', label: 'Offseason Moves', Icon: FaFileSignature }] : []),
+    ];
+
     const summaryContext: SummaryContext = { summary, teamKey, onOpenTab: openTab, onWatchPostseason: canReplayPostseason ? openReplay : undefined };
     const teamLine = header === 'tabs' && (
         <div className="-mx-4 mb-3">
@@ -130,27 +149,19 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
             )}
 
             <Tabs.Root value={tab} onValueChange={setTab} className="flex flex-col">
-                <Tabs.List ref={setTabList} className="flex px-3 border-b border-(--divider) gap-x-1 py-1 overflow-x-auto scrollbar-hide">
-                    <Tabs.Trigger value="summary" className={TAB_TRIGGER_CLASS}><FaChartLine className={TAB_ICON_CLASS} />Summary</Tabs.Trigger>
-                    <Tabs.Trigger value="schedule" className={TAB_TRIGGER_CLASS}><FaCalendarDays className={TAB_ICON_CLASS} />Schedule</Tabs.Trigger>
-                    {summary.postseason.length > 0 && (
-                        <Tabs.Trigger value="postseason" className={TAB_TRIGGER_CLASS}><FaSitemap className={TAB_ICON_CLASS} />Postseason</Tabs.Trigger>
-                    )}
-                    {hasAwards && (
-                        <Tabs.Trigger value="awards" className={TAB_TRIGGER_CLASS}><FaTrophy className={TAB_ICON_CLASS} />Awards</Tabs.Trigger>
-                    )}
-                    <Tabs.Trigger value="team_performance" className={TAB_TRIGGER_CLASS}><FaBaseballBatBall className={TAB_ICON_CLASS} />Team Performance</Tabs.Trigger>
-                    <Tabs.Trigger value="standings" className={TAB_TRIGGER_CLASS}><FaTableList className={TAB_ICON_CLASS} />Standings</Tabs.Trigger>
-                    <Tabs.Trigger value="leaders" className={TAB_TRIGGER_CLASS}><FaRankingStar className={TAB_ICON_CLASS} />League Leaders</Tabs.Trigger>
-                    <Tabs.Trigger value="league_stats" className={TAB_TRIGGER_CLASS}><FaDiceD20 className={TAB_ICON_CLASS} />League Stats</Tabs.Trigger>
-                    {hasTransactions && (
-                        <Tabs.Trigger value="transactions" className={TAB_TRIGGER_CLASS}><FaRightLeft className={TAB_ICON_CLASS} />Transactions</Tabs.Trigger>
-                    )}
-                    {hasOffseasonMoves && (
-                        <Tabs.Trigger value="offseason_moves" className={TAB_TRIGGER_CLASS}><FaFileSignature className={TAB_ICON_CLASS} />Offseason Moves</Tabs.Trigger>
-                    )}
-
-                </Tabs.List>
+                <div className={isNested ? 'flex items-center gap-3 px-4' : ''}>
+                    {tabsStart}
+                    <Tabs.List
+                        ref={setTabList}
+                        className={`flex gap-x-1 overflow-x-auto scrollbar-hide ${isNested ? 'flex-1 min-w-0' : 'px-3 py-1 border-b border-(--divider)'}`}
+                    >
+                        {tabs.map(({ value, label: tabLabel, Icon }) => (
+                            <Tabs.Trigger key={value} value={value} className={isNested ? SUB_TAB_TRIGGER_CLASS : TAB_TRIGGER_CLASS}>
+                                {!isNested && <Icon className="text-[12px]" />}{tabLabel}
+                            </Tabs.Trigger>
+                        ))}
+                    </Tabs.List>
+                </div>
 
                 {/* Summary */}
                 <Tabs.Content value="summary" className="focus:outline-none px-4 pt-3">
@@ -233,7 +244,7 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
                         <p className="text-[12px] text-(--text-tertiary)">No league stats to show.</p>
                     )}
                     <SimRealLifeComparison leagueTotals={summary.league_totals} realLeagueAverages={summary.real_league_averages} />
-                    <SimRecordComparison summary={summary} focusAbbr={teamKey} />
+                    {hasRealClubs && <SimRecordComparison summary={summary} focusAbbr={teamKey} />}
                     <SimOutliers outliers={summary.outliers ?? {}} identities={summary.identities} managers={managers} />
                 </Tabs.Content>
 

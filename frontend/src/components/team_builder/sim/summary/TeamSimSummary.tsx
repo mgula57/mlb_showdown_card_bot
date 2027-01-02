@@ -4,6 +4,7 @@ import { AwardsTile } from './AwardsTile';
 import { teamNumberTiles } from './teamNumberTiles';
 import { PostseasonTile } from './PostseasonTile';
 import { RealClubTile } from './RealClubTile';
+import { rosterTiles } from './rosterTiles';
 import { StandingsTile } from './StandingsTile';
 import { SummaryTileGrid, type SummaryTile } from './SummaryTileGrid';
 import { divisionRecords, tileActions, type SummaryContext } from './tileContext';
@@ -27,6 +28,7 @@ export function TeamSimSummary({ summary, teamKey, onOpenTab, onWatchPostseason 
             },
             { id: 'top_performers', title: 'Top Performers', width: 8, content: <TopPerformersTile players={players} action={actions.performance} /> },
             ...(summary.awards ? [{ id: 'awards', title: 'Awards', width: 4 as const, content: <AwardsTile awards={summary.awards} players={players} action={actions.awards} /> }] : []),
+            ...rosterTiles({ summary, teamKey, players, action: actions.performance }),
         ];
     }, [summary, team, games, players, teamKey, onOpenTab, onWatchPostseason]);
 

@@ -17,6 +17,7 @@ import { LeadBar, LeadTile, LeadTileSkeleton } from './LeadTile';
 import { NumberTile } from './NumberTile';
 import { regularHitters, regularPitchers, valueExtremes } from './playerLeaders';
 import { PostseasonTile } from './PostseasonTile';
+import { rosterTiles } from './rosterTiles';
 import { StandingsTile } from './StandingsTile';
 import { SummaryTileGrid, type SummaryTile } from './SummaryTileGrid';
 import { divisionRecords, tileActions, type SummaryContext } from './tileContext';
@@ -189,7 +190,8 @@ export function ChallengeSummary({ summary, teamKey, onOpenTab, onWatchPostseaso
                 content: <StandingsTile title={team.division ? `${team.division} Standings` : undefined} summary={summary} records={divisionRecords(summary, team)} teamKey={teamKey} action={actions.standings} />,
             },
             { id: 'postseason', title: 'Postseason', width: 5, startsHidden: !team.made_playoffs, content: <PostseasonTile summary={summary} teamKey={teamKey} action={actions.watch} /> },
-            { id: 'top_performers', title: 'Top Performers', width: 7, startsHidden: !team.made_playoffs, content: <TopPerformersTile players={players} action={actions.performance} /> },
+            { id: 'top_performers', title: 'Top Performers', width: 7, content: <TopPerformersTile players={players} action={actions.performance} /> },
+            ...rosterTiles({ summary, teamKey, players, action: actions.performance }),
             ...(summary.awards ? [{ id: 'awards', title: 'Awards', width: 4 as const, startsHidden: true, content: <AwardsTile awards={summary.awards} players={players} action={actions.awards} /> }] : []),
             ...numbers.filter(({ id }) => id !== 'value' && id !== 'one_run').map(tile => ({ ...tile, startsHidden: true })),
         ];

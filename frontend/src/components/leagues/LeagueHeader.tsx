@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { FaChevronLeft, FaListOl } from 'react-icons/fa6';
 import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import { Heading } from '../shared/Heading';
@@ -11,6 +11,7 @@ import type { LeagueState } from '../../api/leagues';
 import type { LeagueActionsProps } from './LeagueActions';
 import { LeagueMark } from './LeagueLook';
 import { LeagueStatusPanel } from './LeagueStatusPanel';
+import { ManagerStyleModal } from './ManagerStyleModal';
 import { MyLeagueTeam } from './MyLeagueTeam';
 import { leaguePhase, progressPercent, type LeaguePhase } from './leaguePhase';
 import { isDraftLeague } from './leagueUi';
@@ -110,6 +111,8 @@ function StripPhase({ phase: { title, isLive, progress, round }, ink }: { phase:
  *  headline. Someone without one gets the league's name instead. */
 export function LeagueHeader({ accoladesFor, onPickTeam, onBack, children, ...actions }: Props) {
     const { state, shown, onOpenDraft } = actions;
+    const [isStyleOpen, setIsStyleOpen] = useState(false);
+    const mySlot = state.slots.find(slot => slot.slot_id === state.my_slot_ids[0]);
     const { league, season, is_commissioner: isCommissioner } = state;
     const isVisitor = state.my_slot_ids.length === 0;
     const hasDraftResults = !!season && season.status !== 'drafting' && isDraftLeague(league.settings);
@@ -134,12 +137,23 @@ export function LeagueHeader({ accoladesFor, onPickTeam, onBack, children, ...ac
                             </div>
                         </div>
                     ) : (
-                        <MyLeagueTeam state={state} shown={shown} accoladesFor={accoladesFor} onPick={onPickTeam} />
+                        <MyLeagueTeam state={state} shown={shown} accoladesFor={accoladesFor} onPick={onPickTeam} onEditStyle={() => setIsStyleOpen(true)} />
                     )}
                     <LeagueStatusPanel {...actions} />
                 </div>
                 {children}
             </div>
+            {/* Out here because the team above is a @container, which would cut a fixed overlay off */}
+            {isStyleOpen && mySlot && (
+                <ManagerStyleModal
+                    slot={mySlot}
+                    teamName={[...state.teams, ...state.entries].find(team => team.slot_id === mySlot.slot_id)?.name ?? 'Your team'}
+                    isSimming={season?.job_status === 'running'}
+                    token={actions.token}
+                    onChange={actions.onChange}
+                    onClose={() => setIsStyleOpen(false)}
+                />
+            )}
         </header>
     );
 }

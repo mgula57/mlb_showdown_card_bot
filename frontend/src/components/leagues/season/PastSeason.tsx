@@ -1,6 +1,6 @@
+import type { ReactNode } from 'react';
 import { fetchSeason, type League, type SeasonPayload } from '../../../api/leagues';
 import { usePolling } from '../../../hooks/usePolling';
-import BackButton from '../../shared/BackButton';
 import { InlineError } from '../../shared/InlineError';
 import { LeagueSeasonTab } from './LeagueSeasonTab';
 import { SeasonResultsSkeleton } from './SeasonResultsSkeleton';
@@ -10,16 +10,16 @@ type Props = {
     seasonNumber: number;
     token: string;
     mySlotIds: string[];
-    onBack: () => void;
+    seasonSelect: ReactNode;
 };
 
-/** A season before the league's latest, opened from History. Mount with a `key` per season. */
-export function PastSeason({ league, seasonNumber, token, mySlotIds, onBack }: Props) {
+/** A season before the league's latest. Mount with a `key` per season. */
+export function PastSeason({ league, seasonNumber, token, mySlotIds, seasonSelect }: Props) {
     const { data, error } = usePolling<SeasonPayload>(() => fetchSeason(token, league.league_id, seasonNumber), null, [league.league_id, seasonNumber]);
     if (!data) {
         return (
             <div className="flex flex-col items-start gap-5">
-                <BackButton onBack={onBack} label="History" className="border border-(--divider) px-3! py-1.5!" />
+                {seasonSelect}
                 {error ? <InlineError size="md">{error}</InlineError> : <div className="w-full"><SeasonResultsSkeleton /></div>}
             </div>
         );
@@ -35,7 +35,7 @@ export function PastSeason({ league, seasonNumber, token, mySlotIds, onBack }: P
             mySlotIds={mySlotIds}
             canManage={false}
             isPast
-            onBack={onBack}
+            seasonSelect={seasonSelect}
         />
     );
 }

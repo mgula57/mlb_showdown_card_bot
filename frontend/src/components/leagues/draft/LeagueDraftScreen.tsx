@@ -3,12 +3,15 @@ import { Heading } from '../../shared/Heading';
 import { SetBadge } from '../../shared/SetBadge';
 import type { LeagueState } from '../../../api/leagues';
 import { SEASON_STATUS_LABEL, seasonName } from '../leagueUi';
+import { LeagueChat } from '../chat/LeagueChat';
 import { DraftTopBar } from './DraftHeader';
 import { LeagueDraftRoom } from './LeagueDraftRoom';
 
 type Props = {
     state: LeagueState;
     token: string;
+    userId?: string;
+    onChatRead: () => void;
     onClose: () => void;
     onOpenBigBoard: () => void;
     /** The draft just finished. */
@@ -18,7 +21,7 @@ type Props = {
 /**
  * The draft room as its own full-screen page (`/leagues/:id/draft`), so the board gets the whole window.
  */
-export function LeagueDraftScreen({ state, token, onClose, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftScreen({ state, token, userId, onChatRead, onClose, onOpenBigBoard, onComplete }: Props) {
     const { league, season, is_commissioner: isCommissioner, my_slot_ids: mySlotIds } = state;
 
     const topBarLeading = (
@@ -42,6 +45,8 @@ export function LeagueDraftScreen({ state, token, onClose, onOpenBigBoard, onCom
                     mySlotIds={mySlotIds}
                     isCommissioner={isCommissioner}
                     topBarLeading={topBarLeading}
+                    chatUnreadCount={state.chat_unread_count}
+                    renderChat={isActive => <LeagueChat state={state} token={token} userId={userId} isActive={isActive} onRead={onChatRead} />}
                     onClose={onClose}
                     onOpenBigBoard={onOpenBigBoard}
                     onComplete={onComplete}

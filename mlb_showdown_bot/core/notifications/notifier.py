@@ -24,6 +24,7 @@ class NotificationGroup(str, Enum):
     COMMENTS = 'comments'
     REMIXES = 'remixes'
     LEAGUES = 'leagues'
+    LEAGUE_CHAT = 'league_chat'
     GAMES = 'games'
     LOBBIES = 'lobbies'
 
@@ -73,6 +74,8 @@ class NotificationKind(str, Enum):
     LEAGUE_REGULAR_SEASON_END = 'league_regular_season_end'
     # A season is over (members)
     LEAGUE_SEASON_COMPLETE = 'league_season_complete'
+    # Someone posted in your league's chat (members). At most one unread per league, and reading the chat takes it back
+    LEAGUE_CHAT_MESSAGE = 'league_chat_message'
     # Someone took the open seat in your live game
     LIVE_GAME_ACCEPTED = 'live_game_accepted'
     # A live game you play in is final
@@ -113,6 +116,7 @@ _KIND_GROUPS: dict[NotificationKind, NotificationGroup] = {
     NotificationKind.LEAGUE_RULES_CHANGED: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_REGULAR_SEASON_END: NotificationGroup.LEAGUES,
     NotificationKind.LEAGUE_SEASON_COMPLETE: NotificationGroup.LEAGUES,
+    NotificationKind.LEAGUE_CHAT_MESSAGE: NotificationGroup.LEAGUE_CHAT,
     NotificationKind.LIVE_GAME_ACCEPTED: NotificationGroup.GAMES,
     NotificationKind.LIVE_GAME_FINAL: NotificationGroup.GAMES,
     NotificationKind.LOBBY_JOIN: NotificationGroup.LOBBIES,
@@ -155,6 +159,12 @@ def _humans(user_ids: Iterable[Optional[str]]) -> list[str]:
 
 class Notifier:
     """Records notifications through an open `PostgresDB`."""
+
+    # How long the bell waits to hear about "on the clock": long enough for an open draft room to reload the
+    # board (at most 3 seconds without Realtime) and call `league_draft_seen` first
+    ON_THE_CLOCK_PING_DELAY_SECONDS = 6
+    # The same for a chat message, and an open chat's `league_chat_seen`
+    CHAT_PING_DELAY_SECONDS = 6
 
     def __init__(self, db: PostgresDB) -> None:
         self.db = db
@@ -252,11 +262,33 @@ class Notifier:
     def league_draft_advanced(self, league: dict, picker_id: Optional[str], on_the_clock: Optional[dict]) -> None:
         """After a pick (and any bot picks after it): everyone else's "on the clock" is done, and whoever
         is up now hears about it, unless they already have an unread one for this league or the CPU
-        is picking for them."""
+        is picking for them. Ping the draft rooms after this: one that's open takes the notification back
+        (`league_draft_seen`) before the bell hears about it."""
         up_next = on_the_clock.get('user_id') if on_the_clock and not on_the_clock.get('is_cpu_controlled') else None
         self.db.mark_stale_notifications_read(NotificationKind.LEAGUE_ON_THE_CLOCK.value, 'league', str(league['league_id']), up_next)
         if up_next:
-            self._send_league(league, picker_id, [up_next], NotificationKind.LEAGUE_ON_THE_CLOCK, skip_if_unread=True)
+            self._send_league(league, picker_id, [up_next], NotificationKind.LEAGUE_ON_THE_CLOCK, skip_if_unread=True,
+                              ping_delay=self.ON_THE_CLOCK_PING_DELAY_SECONDS)
+
+    @_best_effort
+    def league_draft_seen(self, league_id: str, user_id: str) -> None:
+        """The manager on the clock has the draft open, so they don't need telling it's their pick."""
+        self._take_back_league(league_id, user_id, NotificationKind.LEAGUE_ON_THE_CLOCK)
+
+    @_best_effort
+    def league_chat_posted(self, league: dict, league_slots: list[dict], actor_id: str) -> None:
+        """Says only that there's something to read, not what, since a message can give away results the
+        recipient hasn't watched yet. Ping the open chats after this, as with `league_draft_advanced`."""
+        self._send_league(league, actor_id, [m.get('user_id') for m in league_slots], NotificationKind.LEAGUE_CHAT_MESSAGE,
+                          skip_if_unread=True, ping_delay=self.CHAT_PING_DELAY_SECONDS)
+
+    @_best_effort
+    def league_chat_seen(self, league_id: str, user_id: str) -> None:
+        self._take_back_league(league_id, user_id, NotificationKind.LEAGUE_CHAT_MESSAGE)
+
+    def _take_back_league(self, league_id: str, user_id: str, kind: NotificationKind) -> None:
+        if self.db.delete_unread_notifications(user_id, kind.value, 'league', str(league_id)):
+            RealtimeBroadcaster().notifications_changed([user_id])
 
     @_best_effort
     def league_season_advanced(self, league: dict, league_slots: list[dict], actor_id: str, status_before: str, status_after: str) -> None:
@@ -271,9 +303,9 @@ class Notifier:
             self._send_league(league, None, managers, NotificationKind.LEAGUE_REGULAR_SEASON_END)
 
     def _send_league(self, league: dict, actor_id: Optional[str], user_ids: Iterable[Optional[str]], kind: NotificationKind,
-                     skip_if_unread: bool = False) -> None:
+                     skip_if_unread: bool = False, ping_delay: float = 0) -> None:
         self._send(actor_id, 'league', str(league['league_id']), {user_id: kind for user_id in _humans(user_ids)},
-                   skip_if_unread=skip_if_unread)
+                   skip_if_unread=skip_if_unread, ping_delay=ping_delay)
 
     # MARK: Live games
 
@@ -312,7 +344,7 @@ class Notifier:
     # MARK: Sending
 
     def _send(self, actor_id: Optional[str], subject_type: str, subject_id: str, recipients: dict[str, NotificationKind],
-              comment_id: Optional[str] = None, skip_if_unread: bool = False) -> None:
+              comment_id: Optional[str] = None, skip_if_unread: bool = False, ping_delay: float = 0) -> None:
         recipients = {user_id: kind for user_id, kind in recipients.items() if user_id and user_id != actor_id}
         if not recipients:
             return
@@ -325,4 +357,4 @@ class Notifier:
             for user_id, kind in recipients.items() if NotificationPreferences.allows(prefs.get(user_id), kind)
         ]
         notified = self.db.create_notifications(rows, skip_if_unread=skip_if_unread)
-        RealtimeBroadcaster().notifications_changed(notified)
+        RealtimeBroadcaster().notifications_changed(notified, delay=ping_delay)

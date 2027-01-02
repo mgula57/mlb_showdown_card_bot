@@ -7,7 +7,7 @@ import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 import { leagueTeamIdentity } from '../leagueUi';
 import { SeasonLabel } from './SeasonLabel';
 
-/** Who won a season, for a panel with `CHAMPION_PANEL_CLASS`: the league's status for the latest one, and atop a past season. */
+/** Who won a season, for a panel with `CHAMPION_PANEL_CLASS`: the league's status once its latest one is over. */
 export function SeasonChampion({ season, champion }: { season: LeagueSeason; champion: LeagueTeam }) {
     const mvp = season.awards?.mvp?.[0]?.player.name;
     return (

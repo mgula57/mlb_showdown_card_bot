@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react';
-import { FaSpinner } from 'react-icons/fa6';
+import type { ReactNode } from 'react';
 import type { Comment } from '../../../api/comments';
 import { formatShortDate, relativeTime } from '../../../functions/formatters';
 import { UserAvatar } from '../UserAvatar';
 import { Plate } from '../Plate';
 import { InlineError } from '../InlineError';
+import { InlineDeleteConfirm } from './InlineDeleteConfirm';
+import { COMMENT_ACTION_CLASS, useInlineDelete } from './useInlineDelete';
 
 type CommentItemProps = {
     comment: Comment;
@@ -20,26 +21,10 @@ type CommentItemProps = {
     children?: ReactNode;
 };
 
-const ACTION_CLASS = 'text-[12px] font-semibold text-(--text-tertiary) hover:text-(--text-primary) transition-colors cursor-pointer disabled:opacity-50';
-
 /** One comment: who wrote it and when, what they said, and Reply / Delete. Delete asks once inline. */
 export function CommentItem({ comment, ownerId, canDelete, onDelete, onReply, isReply = false, children }: CommentItemProps) {
-    const [confirmingDelete, setConfirmingDelete] = useState(false);
-    const [deleting, setDeleting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const deletion = useInlineDelete(() => onDelete(comment));
     const avatarSize = isReply ? 22 : 28;
-
-    async function handleDelete() {
-        setDeleting(true);
-        setError(null);
-        try {
-            await onDelete(comment);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Couldn't delete that comment. Try again.");
-            setDeleting(false);
-            setConfirmingDelete(false);
-        }
-    }
 
     if (comment.is_deleted) {
         return (
@@ -70,23 +55,16 @@ export function CommentItem({ comment, ownerId, canDelete, onDelete, onReply, is
                     {comment.body}
                 </p>
                 <div className="flex items-center gap-3 min-h-6">
-                    {confirmingDelete ? (
-                        <>
-                            <span className="text-[12px] text-(--text-secondary)">Delete this comment?</span>
-                            <button type="button" onClick={handleDelete} disabled={deleting} className={`${ACTION_CLASS} text-(--showdown-red)! flex items-center gap-1`}>
-                                {deleting && <FaSpinner className="animate-spin text-[10px]" />}
-                                Delete
-                            </button>
-                            <button type="button" onClick={() => setConfirmingDelete(false)} disabled={deleting} className={ACTION_CLASS}>Cancel</button>
-                        </>
+                    {deletion.isConfirming ? (
+                        <InlineDeleteConfirm state={deletion} question="Delete this comment?" />
                     ) : (
                         <>
-                            {onReply && <button type="button" onClick={() => onReply(comment)} className={ACTION_CLASS}>Reply</button>}
-                            {canDelete && <button type="button" onClick={() => setConfirmingDelete(true)} className={ACTION_CLASS}>Delete</button>}
+                            {onReply && <button type="button" onClick={() => onReply(comment)} className={COMMENT_ACTION_CLASS}>Reply</button>}
+                            {canDelete && <button type="button" onClick={deletion.ask} className={COMMENT_ACTION_CLASS}>Delete</button>}
                         </>
                     )}
                 </div>
-                {error && <InlineError size="sm">{error}</InlineError>}
+                {deletion.error && <InlineError size="sm">{deletion.error}</InlineError>}
                 {children}
             </div>
         </div>

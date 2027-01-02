@@ -14,6 +14,7 @@ import { LeadTile } from '../../team_builder/sim/summary/LeadTile';
 import { teamNumberTiles } from '../../team_builder/sim/summary/teamNumberTiles';
 import { regularHitters, regularPitchers } from '../../team_builder/sim/summary/playerLeaders';
 import { LastRoundsTile, PostseasonTile } from '../../team_builder/sim/summary/PostseasonTile';
+import { rosterTiles } from '../../team_builder/sim/summary/rosterTiles';
 import { finalSeries } from '../../team_builder/sim/summary/seasonFinal';
 import { SimTeamTag } from '../../team_builder/sim/summary/SimTeamTag';
 import { DivisionLeadersTile, StandingsTile } from '../../team_builder/sim/summary/StandingsTile';
@@ -23,9 +24,11 @@ import { TopPerformersTile } from '../../team_builder/sim/summary/TopPerformersT
 import { WinPctTile } from '../../team_builder/sim/summary/WinPctTile';
 import { GamesOverEvenChart } from './GamesOverEvenChart';
 import { allRecords, leagueRace, teamRace } from './leagueRace';
+import { RECENT_GAMES } from './powerRankings';
+import { PowerRankingsTile } from './PowerRankingsTile';
+import { TeamRanksTile } from './TeamRanksTile';
 import { postseasonRun } from './seasonProgress';
 
-const RECENT_GAMES = 10;
 const RACE_TEAMS = 4;
 const OPPONENTS_SHOWN = 8;
 /** How a league names a seat the CPU runs (`managersByTeam`). */
@@ -212,17 +215,21 @@ export function LeagueSummary({ summary, teamKey, onOpenTab, onWatchPostseason, 
             ...(mine && isInPostseason ? [{ id: 'postseason', title: 'Your Postseason', width: 5 as const, content: <PostseasonTile summary={summary} teamKey={mine} managers={managers} action={actions.watch} /> }] : []),
             ...(!isInPostseason && summary.postseason.length > 0 ? [{ id: 'last_rounds', title: 'Postseason', width: 5 as const, content: <LastRoundsTile summary={summary} managers={managers} action={actions.postseason} /> }] : []),
             ...(mine && games.length > 0 ? [{ id: 'recent', title: 'Last 10 Games', width: 5 as const, startsHidden: status !== 'regular', content: <RecentGamesTile games={games} action={actions.schedule} /> }] : []),
+            ...(mine ? [{ id: 'top_performers', title: 'Your Top Performers', width: 12 as const, content: <TopPerformersTile title="Your Top Performers" players={players} action={actions.performance} /> }] : []),
             { id: 'standings', title: 'Standings', width: 6, content: standings },
             ...(isComplete && summary.awards ? [{ id: 'award_winners', title: 'Award Winners', width: 6 as const, content: <AwardWinnersTile summary={summary} awards={summary.awards} managers={managers} action={actions.awards} /> }] : []),
             {
                 id: 'race', title: 'Games Over .500', width: 6, startsHidden: isComplete,
                 content: <SectionCard title="Games Over .500"><GamesOverEvenChart summary={summary} teamKeys={raceKeys} mine={mine ?? undefined} managers={managers} /></SectionCard>,
             },
+            ...(mine && games.length > 0 ? [{ id: 'team_ranks', title: 'Your Team Ranks', width: 6 as const, content: <TeamRanksTile summary={summary} teamKey={mine} action={actions.performance} /> }] : []),
+            // Once there's a champion, how teams were playing is beside the point
+            ...(games.length > 0 ? [{ id: 'power_rankings', title: 'Power Rankings', width: 6 as const, startsHidden: isComplete, content: <PowerRankingsTile summary={summary} mine={mine} managers={managers} action={actions.standings} /> }] : []),
+            ...(mine ? rosterTiles({ summary, teamKey: mine, players, owner: 'Your', action: actions.performance }) : []),
             ...(mine && opponents.length > 0 ? [{ id: 'opponents', title: 'You Against Each Manager', width: 4 as const, content: <SectionCard title="You Against Each Manager"><FactList facts={opponents} /></SectionCard> }] : []),
             ...(leaders.length > 0 ? [{ id: 'leaders', title: 'League Leaders', width: 4 as const, content: <SectionCard title="League Leaders" action={actions.leaders}><FactList facts={leaders} /></SectionCard> }] : []),
-            { id: 'bragging_rights', title: 'Bragging Rights', width: 4, content: <SectionCard title="Bragging Rights"><FactList facts={braggingRights(summary, mine, managers)} /></SectionCard> },
+            { id: 'bragging_rights', title: 'Bragging Rights', width: 4, startsHidden: !isComplete, content: <SectionCard title="Bragging Rights"><FactList facts={braggingRights(summary, mine, managers)} /></SectionCard> },
             ...(mine ? [
-                { id: 'top_performers', title: 'Your Top Performers', width: 8 as const, content: <TopPerformersTile players={players} action={actions.performance} /> },
                 ...(summary.awards ? [{ id: 'awards', title: 'Your Awards', width: 4 as const, startsHidden: true, content: <AwardsTile awards={summary.awards} players={players} action={actions.awards} /> }] : []),
                 { id: 'win_pct', title: 'Win % Over Time', width: 7 as const, startsHidden: true, content: <WinPctTile summary={summary} team={team} teamKey={mine} games={games} /> },
                 ...teamNumberTiles(summary, team, games).map(tile => ({ ...tile, startsHidden: true })),

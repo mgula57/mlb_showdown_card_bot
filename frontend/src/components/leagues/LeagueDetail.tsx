@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaChartSimple, FaClockRotateLeft, FaGear, FaScroll, FaTrophy, FaUsers, FaCalendarDays } from 'react-icons/fa6';
+import { FaChartSimple, FaClockRotateLeft, FaComments, FaGear, FaScroll, FaTrophy, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { SignInPrompt } from '../shared/SignInPrompt';
 import { Tabs, type TabItem } from '../shared/Tabs';
@@ -21,10 +21,12 @@ import { LeagueTeamRoster } from './LeagueTeamRoster';
 import { LeagueTeamsTab } from './LeagueTeamsTab';
 import { LeagueRulesTab } from './LeagueRulesTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
+import { LeagueChatTab } from './chat/LeagueChatTab';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
 import { LeagueRecapModal } from './season/LeagueRecapModal';
 import { LeagueSeasonTab } from './season/LeagueSeasonTab';
 import { SimSeasonModal } from './season/SimSeasonModal';
+import { SeasonSelect } from './season/SeasonSelect';
 import { PastSeason } from './season/PastSeason';
 import { LeaguePlayerPage } from './reports/LeaguePlayerPage';
 import { LeagueTeamReportTab } from './reports/LeagueTeamReportTab';
@@ -34,13 +36,13 @@ const POLL_MS = 10000;
 /** While games are being simmed, to keep the header's progress moving. */
 const RUNNING_POLL_MS = 3000;
 
-export type LeagueTab = 'teams' | 'rules' | 'season' | 'report' | 'history' | 'commissioner';
+export type LeagueTab = 'teams' | 'chat' | 'rules' | 'season' | 'report' | 'history' | 'commissioner';
 
 type Props = {
     leagueId: string;
     /** Tab from the URL, or null for the default for the league's current status. */
     tab: LeagueTab | null;
-    /** A past season opened from History (`/leagues/:id/seasons/:n`). */
+    /** A season picked in the Season tab or opened from History (`/leagues/:id/seasons/:n`). */
     pastSeasonNumber: number | null;
     /** One card's full-screen page (`/leagues/:id/players/:card`), over the tab it was opened from. */
     cardId: string | null;
@@ -64,7 +66,7 @@ function findTeam({ teams, entries }: LeagueState, key: string | undefined): Lea
     return [...teams, ...entries].find(team => team.team_id === key || team.slot_id === key);
 }
 
-/** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Team report /
+/** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Chat (members only) / Scouting /
  *  History / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  league that's open to view sees the same page read-only, signed in or not, with a Join button while it has seats and
  *  doesn't need an invite. */
@@ -125,12 +127,15 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const canJoin = isVisitor && league.visibility === 'public' && league.status === 'open' && slots.length < league.settings.team_count;
 
     const isDraft = isDraftLeague(league.settings);
+    const markChatRead = () => setData(current => current && { ...current, chat_unread_count: 0 });
 
     if (isDraftOpen && season && isDraft) {
         return (
             <LeagueDraftScreen
                 state={{ ...state, league: leagueInSeason(league, season) }}
                 token={token}
+                userId={userId}
+                onChatRead={markChatRead}
                 onClose={() => onNavigate(base)}
                 onOpenBigBoard={() => onNavigate(`${base}/board`)}
                 onComplete={refresh}
@@ -143,29 +148,40 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const isDrafting = season?.status === 'drafting';
     // Requests to join the commissioner hasn't answered
     const waitingCount = league.status === 'open' ? state.join_requests.filter(request => request.status !== 'declined').length : 0;
+    const chatUnread = state.chat_unread_count;
     const tabs: TabItem<LeagueTab>[] = [
         ...(season ? [
             { id: 'season' as const, label: 'Season', icon: <FaCalendarDays /> },
         ] : []),
         { id: 'teams', label: 'Teams', icon: <FaUsers /> },
+        // No count while it's open, which is reading it
+        ...(!isVisitor ? [{ id: 'chat' as const, label: chatUnread > 0 && tab !== 'chat' ? `Chat (${chatUnread > 99 ? '99+' : chatUnread})` : 'Chat', icon: <FaComments /> }] : []),
         ...(season ? [
-            { id: 'report' as const, label: 'Team report', shortLabel: 'Report', icon: <FaChartSimple /> },
+            { id: 'report' as const, label: 'Scouting', icon: <FaChartSimple /> },
             { id: 'history' as const, label: 'History', icon: <FaClockRotateLeft /> },
         ] : []),
         { id: 'rules', label: 'Rules', icon: <FaScroll /> },
         ...(isCommissioner ? [{ id: 'commissioner' as const, label: waitingCount > 0 ? `Commissioner (${waitingCount})` : 'Commissioner', icon: <FaGear /> }] : []),
     ];
     const defaultTab: LeagueTab = !season || isDrafting ? 'teams' : 'season';
-    const activeTab = tab && tabs.some(t => t.id === tab) ? tab : defaultTab;
+    const activeTab = pastSeasonNumber !== null ? 'season' : tab && tabs.some(t => t.id === tab) ? tab : defaultTab;
 
     // 'mine' is whichever of my teams I'm looking at. Without one there's only the league's teams to show. Any other
     // team that isn't found is a past season's
     const myTeam = findTeam(state, mySlotIds[0]);
     const openedTeamId = openedTeamKey === MY_TEAM ? myTeam?.team_id : openedTeam?.team_id ?? openedTeamKey;
 
+    const seasonSelect = season && (
+        <SeasonSelect
+            seasons={state.seasons}
+            value={pastSeasonNumber ?? season.season_number}
+            onChange={n => onNavigate(n === season.season_number ? `${base}/season` : `${base}/seasons/${n}`, true)}
+        />
+    );
+
     /** The season tab shows the same season the header does, so both move together. */
     const currentSeason = (current: LeagueSeason) => ({
-        league, season: current, teams: state.teams, shown, hidesResults, token, mySlotIds, canManage: isCommissioner, onChange: refresh,
+        league, season: current, teams: state.teams, shown, hidesResults, token, mySlotIds, canManage: isCommissioner, onChange: refresh, seasonSelect,
     });
 
     function pickTeam(slotId: string) {
@@ -197,15 +213,13 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 onOpenSim={() => setSimSeasonId(season?.season_id ?? null)}
                 onBack={onBack}
             >
-                {pastSeasonNumber === null && (
-                    <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} hideBorder className="px-4 sm:px-8" />
-                )}
+                <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} hideBorder className="px-4 sm:px-8" />
             </LeagueHeader>
 
             {pastSeasonNumber !== null && season && pastSeasonNumber === season.season_number ? (
-                <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} onBack={() => onNavigate(`${base}/history`)} />
+                <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
             ) : pastSeasonNumber !== null ? (
-                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} onBack={() => onNavigate(`${base}/history`)} />
+                <PastSeason key={pastSeasonNumber} league={league} seasonNumber={pastSeasonNumber} token={token} mySlotIds={mySlotIds} seasonSelect={seasonSelect} />
             ) : (
                 <>
                     {activeTab === 'teams' && (openedTeamId ? (
@@ -230,6 +244,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onLeft={onBack}
                         />
                     ))}
+                    {activeTab === 'chat' && <LeagueChatTab state={state} token={token} userId={userId} onRead={markChatRead} hidesResults={hidesResults} />}
                     {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} />}
                     {activeTab === 'season' && season && (
                         <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />

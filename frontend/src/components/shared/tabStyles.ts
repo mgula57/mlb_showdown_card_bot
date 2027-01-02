@@ -34,7 +34,15 @@ export function radixTabTriggerClass(size: TabSize = 'md', fullWidth = false): s
         'data-[state=inactive]:border-transparent data-[state=inactive]:text-(--text-tertiary) data-[state=inactive]:hover:text-(--text-primary)';
 }
 
-// design-ok-start: the vertical tab primitive the custom-tab rule points to
+// design-ok-start: the nested and vertical tab primitives the custom-tab rule points to
+/** A Radix trigger in a row of tabs inside another tab (a league's Season tab), so the two rows don't read as equals:
+ *  the body face on a quiet fill, with no red bar or icon. */
+export function radixSubTabTriggerClass(): string {
+    return 'shrink-0 px-2.5 h-8 text-[13px] font-semibold whitespace-nowrap rounded-control transition-colors cursor-pointer ' +
+        'data-[state=active]:bg-(--background-quaternary) data-[state=active]:text-(--text-primary) ' +
+        'data-[state=inactive]:text-(--text-tertiary) data-[state=inactive]:hover:text-(--text-primary)';
+}
+
 /** A Radix trigger in a vertical nav list (the Seasons sidebar): the same red bar, on the left
  *  edge, over a quiet fill, in the body face since rows carry icons and badges. */
 export function radixVerticalTabTriggerClass(): string {

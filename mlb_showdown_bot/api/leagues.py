@@ -33,7 +33,7 @@ from ..core.notifications import NotificationKind, Notifier
 from ..core.simulation.live_card_images import LiveCardImages
 from ..core.supabase.realtime_broadcast import RealtimeBroadcaster
 from .image_libraries import UserImageLibraries
-from .sim import _sim_slots
+from .sim import _parse_manager_preference, _sim_slots
 from .user_settings import require_auth
 from .utils.join_code import JoinCode
 from .utils.logo_storage import LogoError, LogoStorage
@@ -375,7 +375,10 @@ class _LeagueContext:
             'league': {**self.league, 'rule_changes': LeagueRules.changes_since_season(self.league, season),
                        **({} if self.is_member else {'join_code': None})},
             # `allowed_card_teams`: THE TEAM CODES A SLOT'S CARDS MAY HAVE, NULL FOR ANY
-            'slots': [{**slot, 'allowed_card_teams': self.alignment.allowed_card_teams(slot)} for slot in self.slots],
+            # `manager_preference`: ONLY FOR THE TEAM'S OWN MANAGER TO SEE
+            'slots': [{**slot, 'allowed_card_teams': self.alignment.allowed_card_teams(slot),
+                       'manager_preference': slot.get('manager_preference') if slot['slot_id'] in self.my_slot_ids else None}
+                      for slot in self.slots],
             'mlb_clubs': self.mlb_clubs(),
             'join_requests': db.get_league_join_requests(self.league['league_id'])
                              if self.is_commissioner and self.league['status'] == 'open' else [],
@@ -387,7 +390,18 @@ class _LeagueContext:
             'my_slot_ids': self.my_slot_ids,
             'is_commissioner': self.is_commissioner,
             'is_head_commissioner': self.is_head_commissioner,
+            'chat_unread_count': self.chat_unread_count(db),
         })
+
+    def chat_unread_count(self, db: PostgresDB) -> int:
+        """0 for anyone who isn't a member, and when it can't be counted: the rest of the league page still has to load."""
+        if not self.is_member:
+            return 0
+        try:
+            return db.count_unread_league_chat(self.league['league_id'], g.user_id)
+        except Exception:
+            traceback.print_exc()
+            return 0
 
     def entries(self, db: PostgresDB) -> list[dict]:
         """The teams entered for the next season, as the league will show them. In their own looks if MLB's clubs can't be reached."""
@@ -611,6 +625,8 @@ class _BotPickRun:
                     RealtimeBroadcaster().league_draft_changed(self.league['league_id'], self.season_number)
                 self._prepare_images_if_done(draft)
                 Notifier(db).league_draft_advanced(self.league, None, draft.board().on_the_clock)
+                # AFTER THE NOTIFICATION, SO AN OPEN DRAFT ROOM TAKES IT BACK
+                RealtimeBroadcaster().league_draft_changed(self.league['league_id'], self.season_number)
         except Exception:
             traceback.print_exc()
 
@@ -823,6 +839,24 @@ def get_league(league_id: str):
     """League, slots, latest season and its teams. Polled by the league page."""
     with PostgresDB() as db:
         return jsonify(_LeagueContext.load_for_viewer(db, league_id).payload(db)), 200
+
+
+@leagues_bp.route('/leagues/<league_id>/chat/read', methods=['POST'])
+@require_auth
+@_json_errors
+def mark_chat_read(league_id: str):
+    """The caller has read the league's chat up to `{"message_id"}`. The messages themselves are comments on the
+    league (`LeagueCommentSubject`)."""
+    message_id = (request.get_json(silent=True) or {}).get('message_id')
+    try:
+        uuid.UUID(message_id)
+    except (TypeError, ValueError, AttributeError):
+        raise _ApiError('message_id is required')
+    with PostgresDB() as db:
+        _LeagueContext.load(db, league_id)
+        db.mark_league_chat_read(league_id, g.user_id, message_id)
+        Notifier(db).league_chat_seen(league_id, g.user_id)
+        return jsonify({'read': True}), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/teams/<team_id>', methods=['GET'])
@@ -1203,6 +1237,27 @@ def set_slot_cpu_control(league_id: str, slot_id: str):
         return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
 
 
+@leagues_bp.route('/leagues/<league_id>/slots/<slot_id>/manager_preference', methods=['PUT'])
+@require_auth
+@_json_errors
+def set_slot_manager_preference(league_id: str, slot_id: str):
+    """`{"manager": ManagerPreference, or null for neutral}`: how the sim runs one of the caller's own teams. They can
+    change it at any time; games already being simmed finish with the old one."""
+    payload = request.get_json(silent=True) or {}
+    if 'manager' not in payload:
+        raise _ApiError('manager is required')
+    try:
+        manager = _parse_manager_preference(payload['manager'])
+    except ValueError as exc:
+        raise _ApiError(str(exc))
+    with PostgresDB() as db:
+        slot = _LeagueContext.load(db, league_id).my_slot(slot_id)
+        saved = manager.model_dump() if manager and not manager.is_neutral else None
+        if not db.set_league_slot_manager_preference(slot['slot_id'], g.user_id, saved):
+            raise _ApiError("That isn't your team", 403)
+        return jsonify(_LeagueContext.load(db, league_id).payload(db)), 200
+
+
 # ----------------------------------------------------------
 # MARK: - DRAFT
 # ----------------------------------------------------------
@@ -1234,11 +1289,15 @@ def start_draft(league_id: str, season_number: int):
 @_visitors_allowed
 @_json_errors
 def get_draft(league_id: str, season_number: int):
-    """The draft board - refetched by the draft room and the Big Board on each Realtime ping (and a slow poll)."""
+    """The draft board - refetched by the draft room and the Big Board on each Realtime ping (and a slow poll),
+    only while they're in view. So a manager on the clock who loads it knows it's their pick, and isn't notified."""
     with PostgresDB() as db:
         context = _LeagueContext.load_for_viewer(db, league_id)
         draft = LeagueDraft(db, context.league, context.season(db, season_number))
-        return jsonify(_draft_payload(context, draft)), 200
+        payload = _draft_payload(context, draft)
+        if g.user_id and payload['draft']['on_the_clock_slot_id'] in context.my_slot_ids:
+            Notifier(db).league_draft_seen(league_id, g.user_id)
+        return jsonify(payload), 200
 
 
 @leagues_bp.route('/leagues/<league_id>/seasons/<int:season_number>/draft/pick', methods=['POST'])
