@@ -40,8 +40,9 @@ import SideMenu from "./side_menu/SideMenu";
 import { UnderToolbarFill } from "./shared/UnderToolbarFill";
 import ShowdownBotLogo from "./shared/ShowdownBotLogo";
 import { useLocation } from "react-router-dom";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useSiteSettings } from "./shared/SiteSettingsContext";
-import { SET_SELECT_OPTIONS_LG } from './shared/setSelectOptions';
+import { SET_SELECT_OPTIONS_HEADER } from './shared/setSelectOptions';
 import CustomSelect from "./shared/CustomSelect";
 import { FiMenu } from "react-icons/fi";
 import { sideMenuItems } from "./side_menu/sideMenuConfig";
@@ -92,6 +93,9 @@ const SIDE_MENU_STORAGE_KEY_MOBILE = 'showdown-bot-side-menu-open-mobile';
  * @returns Complete application layout structure
  */
 const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
+
+    // The logo, set picker, bell and avatar only fit a phone's header with the set's short name
+    const isPhone = useMediaQuery('(width < 40rem)');
 
     // Desktop sidebar state with localStorage persistence
     const [isSideMenuOpen, setIsSideMenuOpen] = useState(() => {
@@ -327,8 +331,8 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                         </button>
                         
                         {/* Logo Display Logic */}
-                        {/* Always show on mobile */}
-                        <ShowdownBotLogo className="max-w-42 shrink-0 md:hidden" />
+                        {/* Always show on mobile, shrinking if the phone is too narrow for it */}
+                        <ShowdownBotLogo className="max-w-42 min-w-0 md:hidden" />
                         {/* Show on desktop only when sidebar is collapsed */}
                         {!isSideMenuOpen && <ShowdownBotLogo className="max-w-42 shrink-0 hidden md:block" />}
                         
@@ -349,7 +353,8 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
                             buttonClassName="flex justify-center items-center cursor-pointer select-none"
                             value={userShowdownSet}
                             onChange={setUserShowdownSet}
-                            options={SET_SELECT_OPTIONS_LG}
+                            options={SET_SELECT_OPTIONS_HEADER}
+                            isCompact={isPhone}
                             showDropdownArrow={true}
                         />
 
