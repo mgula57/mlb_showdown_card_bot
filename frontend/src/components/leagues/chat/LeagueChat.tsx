@@ -30,7 +30,7 @@ type Props = {
 };
 
 /** A league's chat, for its members: messages oldest to newest, with the composer under them. Fills the height
- *  of whatever it's in (the Chat tab, or the draft room) and scrolls inside it. */
+ *  of the panel it's in and scrolls inside it. */
 export function LeagueChat({ state, token, userId, isActive, onRead }: Props) {
     const { league, slots, teams, is_commissioner: isCommissioner } = state;
     const chat = useLeagueChat(league.league_id, token, isActive, onRead);

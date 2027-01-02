@@ -1106,7 +1106,7 @@ Simulate real MLB seasons — or a team you built yourself — using a dice-base
 - **Single real game** — simulate one real MLB game from scratch, or take over a live/finished game mid-play using the real box score up to that point.
 
 **Notable features:**
-- **Manager tendencies** — for a takeover team, dial steal aggression, baserunning aggression, bullpen hook, and closer usage from 1–5 each. The neutral (middle) setting is a complete no-op.
+- **Manager tendencies** — for a takeover team, dial steal aggression, baserunning aggression, starter leash, bullpen hook, and closer usage from 1–5 each. The neutral (middle) setting is a complete no-op.
 - **Optional injuries** — every real-roster player gets an injury profile calibrated to how much he actually played in real life, with call-ups and IL returns handled automatically.
 - **Trade deadline logic** — real mid-season trades are re-evaluated against the *simulated* standings, so a club that's unexpectedly still in contention gets to keep its player.
 - **End-of-season awards** — MVP, Cy Young, Rookie of the Year, and Silver Slugger, computed by formula from the finished season's full stat line.

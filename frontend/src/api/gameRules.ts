@@ -15,6 +15,8 @@ export type GameRules = {
     icons: boolean;
     /** Who pays for a pitcher left in past his IP: a club a person manages, every club, or none. */
     fatigue: "managed" | "always" | "off";
+    /** What the sim goes by to pull a starter who's giving up runs: the situation, or the runs alone. */
+    starter_hook: "situation" | "runs";
     random_roll_adjustments: boolean;
     platoon_roll_adjustment: number;
     /** The first inning a backup can take the field or pinch hit in. */

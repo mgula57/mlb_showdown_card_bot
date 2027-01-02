@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaChartSimple, FaClockRotateLeft, FaComments, FaGear, FaScroll, FaTrophy, FaUsers, FaCalendarDays } from 'react-icons/fa6';
+import { FaChartSimple, FaClockRotateLeft, FaGear, FaScroll, FaTrophy, FaUsers, FaCalendarDays } from 'react-icons/fa6';
 import BackButton from '../shared/BackButton';
 import { SignInPrompt } from '../shared/SignInPrompt';
 import { Tabs, type TabItem } from '../shared/Tabs';
@@ -21,7 +21,7 @@ import { LeagueTeamRoster } from './LeagueTeamRoster';
 import { LeagueTeamsTab } from './LeagueTeamsTab';
 import { LeagueRulesTab } from './LeagueRulesTab';
 import { LeagueHistoryTab } from './LeagueHistoryTab';
-import { LeagueChatTab } from './chat/LeagueChatTab';
+import { LeagueChatPanel } from './chat/LeagueChatPanel';
 import { LeagueDraftScreen } from './draft/LeagueDraftScreen';
 import { LeagueRecapModal } from './season/LeagueRecapModal';
 import { LeagueSeasonTab } from './season/LeagueSeasonTab';
@@ -36,7 +36,7 @@ const POLL_MS = 10000;
 /** While games are being simmed, to keep the header's progress moving. */
 const RUNNING_POLL_MS = 3000;
 
-export type LeagueTab = 'teams' | 'chat' | 'rules' | 'season' | 'report' | 'history' | 'commissioner';
+export type LeagueTab = 'teams' | 'rules' | 'season' | 'report' | 'history' | 'commissioner';
 
 type Props = {
     leagueId: string;
@@ -50,6 +50,8 @@ type Props = {
     tabPath: string[];
     /** The full-screen draft room is open (`/leagues/:id/draft`). */
     isDraftOpen: boolean;
+    /** The URL asks for the chat (`/leagues/:id/chat`), which opens over the league's own page. */
+    isChatLinked: boolean;
     /** Empty for a signed-out visitor, who can read a league that's open to view. */
     token: string;
     userId?: string;
@@ -66,11 +68,11 @@ function findTeam({ teams, entries }: LeagueState, key: string | undefined): Lea
     return [...teams, ...entries].find(team => team.team_id === key || team.slot_id === key);
 }
 
-/** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Chat (members only) / Scouting /
- *  History / Rules tabs, and Commissioner for whoever runs it. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
+/** One league: its header (the viewer's team, the league's status and its actions), then Season / Teams / Scouting /
+ *  History / Rules tabs, and Commissioner for whoever runs it. Members' chat is a panel beside all of it, opened from the header. The draft opens as its own full-screen page, joined from the header once the commissioner starts it. Someone who isn't in a
  *  league that's open to view sees the same page read-only, signed in or not, with a Join button while it has seats and
  *  doesn't need an invite. */
-export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack, onBackOr }: Props) {
+export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath, isDraftOpen, isChatLinked, token, userId, onNavigate, onOpenPlayer, onLeavePlayer, onBack, onBackOr }: Props) {
     const [isRunning, setIsRunning] = useState(false);
     // Signed out, and the league is for its members
     const [needsSignIn, setNeedsSignIn] = useState(false);
@@ -86,6 +88,14 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const openedTeam = openedTeamKey && loaded ? findTeam(loaded, openedTeamKey) : undefined;
     if (openedTeam && openedTeam.slot_id !== pickedSlotId && loaded?.my_slot_ids.includes(openedTeam.slot_id)) setPickedSlotId(openedTeam.slot_id);
     const [isJoinOpen, setIsJoinOpen] = useState(false);
+    // Stays open from tab to tab, and into the draft room
+    const [isChatOpen, setIsChatOpen] = useState(false);
+    useEffect(() => {
+        if (!isChatLinked) return;
+        setIsChatOpen(true);
+        onNavigate(`/leagues/${leagueId}`, true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isChatLinked]);
     // By season, so it's not still open when the next one starts. Stays open behind a replay, which takes its place
     const [simSeasonId, setSimSeasonId] = useState<string | null>(null);
     // The picked team comes first, which every tab takes as the one to start on
@@ -136,6 +146,8 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 token={token}
                 userId={userId}
                 onChatRead={markChatRead}
+                isChatOpen={isChatOpen}
+                onChatOpenChange={setIsChatOpen}
                 onClose={() => onNavigate(base)}
                 onOpenBigBoard={() => onNavigate(`${base}/board`)}
                 onComplete={refresh}
@@ -148,14 +160,11 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
     const isDrafting = season?.status === 'drafting';
     // Requests to join the commissioner hasn't answered
     const waitingCount = league.status === 'open' ? state.join_requests.filter(request => request.status !== 'declined').length : 0;
-    const chatUnread = state.chat_unread_count;
     const tabs: TabItem<LeagueTab>[] = [
         ...(season ? [
             { id: 'season' as const, label: 'Season', icon: <FaCalendarDays /> },
         ] : []),
         { id: 'teams', label: 'Teams', icon: <FaUsers /> },
-        // No count while it's open, which is reading it
-        ...(!isVisitor ? [{ id: 'chat' as const, label: chatUnread > 0 && tab !== 'chat' ? `Chat (${chatUnread > 99 ? '99+' : chatUnread})` : 'Chat', icon: <FaComments /> }] : []),
         ...(season ? [
             { id: 'report' as const, label: 'Scouting', icon: <FaChartSimple /> },
             { id: 'history' as const, label: 'History', icon: <FaClockRotateLeft /> },
@@ -212,6 +221,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 onOpenDraft={() => onNavigate(`${base}/draft`)}
                 onOpenSim={() => setSimSeasonId(season?.season_id ?? null)}
                 onBack={onBack}
+                chat={isVisitor ? undefined : { isOpen: isChatOpen, unreadCount: state.chat_unread_count, onToggle: () => setIsChatOpen(!isChatOpen) }}
             >
                 <Tabs<LeagueTab> tabs={tabs} value={activeTab} onChange={id => onNavigate(`${base}/${id}`, true)} hideBorder className="px-4 sm:px-8" />
             </LeagueHeader>
@@ -244,7 +254,6 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onLeft={onBack}
                         />
                     ))}
-                    {activeTab === 'chat' && <LeagueChatTab state={state} token={token} userId={userId} onRead={markChatRead} hidesResults={hidesResults} />}
                     {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} />}
                     {activeTab === 'season' && season && (
                         <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
@@ -278,6 +287,9 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                 </>
             )}
         </div>
+        {!isVisitor && (
+            <LeagueChatPanel isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} hidesResults={hidesResults} state={state} token={token} userId={userId} onRead={markChatRead} />
+        )}
         {/* A replay takes its place until it's watched, since the page would cover it */}
         {cardId !== null && !recaps && !replay && (
             <LeaguePlayerPage

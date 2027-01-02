@@ -20,10 +20,10 @@ type Props = {
     onClose: () => void;
 };
 
-/** A manager sets how the sim runs their team: stealing, baserunning, the bullpen and the closer. Open to them at any
+/** A manager sets how the sim runs their team: stealing, baserunning, the starter, the bullpen and the closer. Open to them at any
  *  point in a league, and kept from season to season. */
 export function ManagerStyleModal({ slot, teamName, isSimming, token, onChange, onClose }: Props) {
-    const [manager, setManager] = useState(slot.manager_preference ?? NEUTRAL_MANAGER);
+    const [manager, setManager] = useState({ ...NEUTRAL_MANAGER, ...slot.manager_preference });
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 

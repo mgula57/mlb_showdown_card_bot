@@ -97,7 +97,7 @@ runner or batter.**
 |---|---|
 | Order at the start of each at-bat: offense may pinch hit; defense may change pitchers; if it did, the offense may pinch hit again (the only time one PH replaces another). | ✅ The offense's answer is a live-game `ANSWER_CHANGE` turn. |
 | A replaced player can't come back. | ✅ |
-| **A starter can come out only after the 4th inning, at 10+ runs allowed, or when a strategy card forces it.** | ⛔ The AI pulls a shelled starter at 5 runs in any inning, and a person may change pitchers any time. |
+| **A starter can come out only after the 4th inning, at 10+ runs allowed, or when a strategy card forces it.** | ⛔ The AI can pull a shelled starter in any inning: from 5 runs, later with a worn bullpen or a lopsided score (`starter_hook`), and a person may change pitchers any time. |
 | A new pitcher must be a reliever or closer, never another starter. Closer and reliever differ only for strategy cards. | ✅ |
 | A pinch hitter needn't play the old position, but the team must field a legal defense when it next takes the field. If it can't, it forfeits. | ✅ Live games ask for a legal defense (`SET_DEFENSE`, `DefenseRules` in [defense.py](defense.py)). When none exists the engine plays someone out of position instead of forfeiting. |
 | A starting player bats once before anyone pinch hits for him. | ✅ |

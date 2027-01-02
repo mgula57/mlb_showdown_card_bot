@@ -7,7 +7,7 @@ from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES, Team as Buil
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from ..shared.team import Team as ShowdownTeam
 from .defense import DefenseAssignment, DefenseRules
-from .rules import SEASON_RULES, GameRules
+from .rules import SEASON_RULES, GameRules, StarterHookRule
 from .game import Game
 from .inning import Inning
 from .models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity, TeamRecord, TeamStartState
@@ -63,6 +63,18 @@ def _apply_preset_lineup(position_players: list[SimPlayer], lineup_by_id: dict[s
         player.preset_position_slot = FIELD_POSITION_TO_SLOT.get(field_position.upper())
 
 
+# HOW MUCH LONGER THE SITUATION KEEPS A STARTER IN, IN RUNS (`SimTeam.starter_slack`).
+# A BULLPEN COVERING A NORMAL 3-4 INNINGS A GAME WITH 7-8 ARMS IS AT ABOUT 1.25 IP EACH OVER 3 DAYS.
+_BULLPEN_WORKLOAD_DAYS = 3
+_USUAL_BULLPEN_IP_PER_ARM = 1.25
+_SLACK_PER_BULLPEN_IP = 2.0
+_MAX_BULLPEN_SLACK = 2.0
+# EACH RUN OF MARGIN PAST THIS IS A RUN OF SLACK
+_LOPSIDED_MARGIN = 4
+_MAX_LOPSIDED_SLACK = 3
+_MAX_STARTER_SLACK = 4.0
+
+
 class SimTeam:
 
     def __init__(
@@ -80,6 +92,8 @@ class SimTeam:
         self.manager = manager or NEUTRAL_MANAGER
         # THE RULES OF THE GAME BEING PLAYED, SET BY `Game.simulate` (`rules.py`).
         self.rules: GameRules = SEASON_RULES
+        # EXTRA RUNS A WORN BULLPEN EARNS TONIGHT'S STARTER. SET EACH GAME BY `add_new_game`.
+        self.bullpen_slack = 0.0
 
         self.position_players = position_players
         self.rotation = rotation
@@ -546,6 +560,23 @@ class SimTeam:
         self.mark_pitcher_entered(starter, 1)
         return starter
 
+    def starter_slack(self, runs_allowed: int) -> float:
+        """Extra runs the situation earns a starter before he's pulled: the bullpen has worked a lot lately, or the
+        game is lopsided enough either way that it isn't worth using. Never negative.
+
+        Args:
+          runs_allowed: The opponent's runs so far, off every pitcher."""
+        margin = abs(self.current_game_stats.stat(StatCategory.RUNS_SCORED) - runs_allowed)
+        lopsided_slack = min(max(margin - _LOPSIDED_MARGIN, 0), _MAX_LOPSIDED_SLACK)
+        return min(self.bullpen_slack + lopsided_slack, _MAX_STARTER_SLACK)
+
+    def is_pitcher_tired(self, inning: Inning, runs_allowed: int, rng: Optional[Random] = None) -> bool:
+        """Whether the sim's manager is ready to pull the current pitcher (`SimPitcher.is_tired`)."""
+        return self.current_pitcher().is_tired(
+            inning=inning, ip_adjustment=self.manager.hook_ip_adjustment, rng=rng, run_leash=self.manager.starter_run_leash,
+            slack=self.starter_slack(runs_allowed) if self.rules.starter_hook == StarterHookRule.SITUATION else None,
+        )
+
     def suggested_pitcher_change(self, game_date: date, inning: Inning, runs_allowed: int, rng: Optional[Random] = None) -> Optional[SimPitcher]:
         """The reliever the sim's manager would bring in now, or None to stay with the current pitcher.
 
@@ -553,7 +584,7 @@ class SimTeam:
         The fatigue roll is drawn either way, so overruling it doesn't shift the dice that follow.
         """
         manager = self.manager
-        if not (self.current_pitcher().is_tired(inning=inning, ip_adjustment=manager.hook_ip_adjustment, rng=rng) and len(self.available_reliever_ids) > 0):
+        if not (self.is_pitcher_tired(inning=inning, runs_allowed=runs_allowed, rng=rng) and len(self.available_reliever_ids) > 0):
             return None
         return self.bullpen.suggested_reliever(
             game_date=game_date, inning=inning,
@@ -695,6 +726,8 @@ class SimTeam:
             game_date=game.date, days_back=2, ip_cutoff=2,
         )
         self.available_reliever_ids = {p.id for p in self.bullpen.players if p.id not in unavailable}
+        recent_ip = self.bullpen.recent_ip_per_arm(game_date=game.date, days_back=_BULLPEN_WORKLOAD_DAYS)
+        self.bullpen_slack = min(max(recent_ip - _USUAL_BULLPEN_IP_PER_ARM, 0) * _SLACK_PER_BULLPEN_IP, _MAX_BULLPEN_SLACK)
 
     def resume_from(self, state: TeamStartState) -> None:
         """Seed mid-game state for a takeover.

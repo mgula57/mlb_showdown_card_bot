@@ -11,9 +11,17 @@ import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 const SECONDARY_SM = buttonClass('secondary', 'sm');
 import { shortName, type DraftView } from './draftView';
 
+type DraftTopBarProps = {
+    leading: ReactNode;
+    /** Buttons before the X that aren't about the draft itself, like the league's chat. */
+    actions?: ReactNode;
+    onClose: () => void;
+    children?: ReactNode;
+};
+
 /** The draft page's sticky bar: league title on the left (dropped on phones, where the draft status needs
  *  the room), then the live draft status and the close button. Fixed at h-14 so the team panel can pin flush beneath it (`top-14` in LeagueDraftRoom). */
-export function DraftTopBar({ leading, onClose, children }: { leading: ReactNode; onClose: () => void; children?: ReactNode }) {
+export function DraftTopBar({ leading, actions, onClose, children }: DraftTopBarProps) {
     return (
         <FullScreenTopBar onClose={onClose} closeLabel="Close draft">
             <div className="hidden sm:block min-w-0 shrink">{leading}</div>
@@ -23,6 +31,7 @@ export function DraftTopBar({ leading, onClose, children }: { leading: ReactNode
                     {children}
                 </>
             )}
+            {actions && <div className="ml-auto shrink-0">{actions}</div>}
         </FullScreenTopBar>
     );
 }

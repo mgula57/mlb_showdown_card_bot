@@ -14,6 +14,8 @@ export type ManagerPreference = {
     bullpen_hook: number;
     /** 1 = closer in save situations only, 5 = closer earlier / in non-save spots. */
     closer_usage: number;
+    /** Runs a starter can give up: 1 = out at the first trouble, 5 = pitches through it. */
+    starter_leash: number;
 };
 
 export const NEUTRAL_MANAGER: ManagerPreference = {
@@ -21,15 +23,11 @@ export const NEUTRAL_MANAGER: ManagerPreference = {
     baserunning_aggression: 3,
     bullpen_hook: 3,
     closer_usage: 3,
+    starter_leash: 3,
 };
 
 export function isNeutralManager(m: ManagerPreference): boolean {
-    return (
-        m.steal_aggression === 3 &&
-        m.baserunning_aggression === 3 &&
-        m.bullpen_hook === 3 &&
-        m.closer_usage === 3
-    );
+    return Object.values(m).every(level => level === 3);
 }
 
 /** Sent only when non-neutral, so a plain run carries nothing extra. */
@@ -63,6 +61,17 @@ export const MANAGER_FIELDS: {
             { value: '3', label: 'Balanced' },
             { value: '4', label: 'Aggressive' },
             { value: '5', label: 'Takes every base' },
+        ],
+    },
+    {
+        key: 'starter_leash',
+        label: 'Starter leash',
+        options: [
+            { value: '1', label: 'Out at first trouble' },
+            { value: '2', label: 'Short leash' },
+            { value: '3', label: 'Balanced' },
+            { value: '4', label: 'Long leash' },
+            { value: '5', label: 'Pitches through it' },
         ],
     },
     {

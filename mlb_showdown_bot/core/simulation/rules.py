@@ -51,6 +51,15 @@ class FatigueRule(str, Enum):
     OFF = 'off'
 
 
+class StarterHookRule(str, Enum):
+    """What the sim's manager goes by to pull a starter who's giving up runs (`SimPitcher.is_tired`)."""
+
+    # THE RUNS HE'S ALLOWED, WEIGHED AGAINST THE SCORE AND HOW WORN THE BULLPEN IS (`SimTeam.starter_slack`).
+    SITUATION = 'situation'
+    # THE RUNS ALONE
+    RUNS = 'runs'
+
+
 class RuleSection(str, Enum):
     """The groups a rules editor shows the rules in, in this order."""
 
@@ -118,7 +127,7 @@ _INNINGS = range(1, 10)
 
 
 class GameRules(BaseModel):
-    """What a game allows. Defaults are the sim as seasons have always played it."""
+    """What a game allows. Defaults are how the sim played before each rule was added."""
 
     # UNKNOWN KEYS (A RULE A NEWER CLIENT SENDS, OR ONE SINCE REMOVED) ARE DROPPED, NOT AN ERROR.
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -138,6 +147,16 @@ class GameRules(BaseModel):
             (FatigueRule.OFF.value, 'Off'),
         ],
         summary='Tired pitchers lose Control',
+    ))
+    # THE DEFAULT IS HOW GAMES PLAYED BEFORE THIS WAS A RULE. EVERY PRESET PLAYS BY THE SITUATION.
+    starter_hook: StarterHookRule = Field(StarterHookRule.RUNS, json_schema_extra=_choosable(
+        RuleSection.PITCHING, 'Pulling starters',
+        'How the sim decides to pull a starter who\'s giving up runs. By the situation, he stays in longer when the bullpen has worked a lot lately or the game is lopsided. By runs alone, he\'s out at 5 runs, or sooner if they come early.',
+        [
+            (StarterHookRule.SITUATION.value, 'By the situation'),
+            (StarterHookRule.RUNS.value, 'By runs alone'),
+        ],
+        summary='When the sim goes to the bullpen',
     ))
     # SMALL RANDOM +/- NUDGES ON THE PITCH AND SWING, A STAND-IN FOR STRATEGY CARDS
     # (`PlateAppearance.random_plus_or_minus_to_roll`). OFF WHEREVER THE DICE ARE SHOWN, SO THEY'RE
@@ -172,8 +191,8 @@ class GameRules(BaseModel):
 
     @classmethod
     def season(cls, **overrides: Any) -> 'GameRules':
-        """Season and postseason games: the sim as it has always played."""
-        return cls.model_validate(overrides)
+        """Season and postseason games."""
+        return cls.model_validate({'starter_hook': StarterHookRule.SITUATION, **overrides})
 
     @classmethod
     def league(cls, **overrides: Any) -> 'GameRules':
@@ -184,7 +203,7 @@ class GameRules(BaseModel):
     @classmethod
     def tabletop(cls, **overrides: Any) -> 'GameRules':
         """A game whose dice are shown (a Faceoff, a live game, an MLB game sim): raw d20s."""
-        return cls.model_validate({'random_roll_adjustments': False, **overrides})
+        return cls.model_validate({'random_roll_adjustments': False, 'starter_hook': StarterHookRule.SITUATION, **overrides})
 
     @classmethod
     def preset(cls, game_kind: GameKind, **overrides: Any) -> 'GameRules':

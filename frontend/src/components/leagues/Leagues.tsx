@@ -3,12 +3,13 @@
  * page. URL shape:
  *   /leagues                         list
  *   /leagues/join/:code              list + the join panel, prefilled (an invite link)
- *   /leagues/:id[/season|teams|chat|rules|report|history|commissioner]
+ *   /leagues/:id[/season|teams|rules|report|history|commissioner]
  *   /leagues/:id/report/:n/:slot/:view  one team's report for a season: performance, cards or usage
  *   /leagues/:id/history/:view       seasons and all-time standings, leaders or records
  *   /leagues/:id/players/:card       one card's seasons in the league, full screen over the page it was opened from
  *   /leagues/:id/teams/:team         one team's roster, editable when it's mine this season (`mine` for my own)
  *   /leagues/:id/draft               the full-screen draft room
+ *   /leagues/:id/chat                the league with its chat open beside it (a notification's link)
  *   /leagues/:id/seasons/:n          a past season's results
  *   /leagues/:id/board               the TV Big Board for the current draft
  */
@@ -34,13 +35,13 @@ import { JoinLeaguePanel } from './JoinLeaguePanel';
 import { PublicLeagues } from './PublicLeagues';
 import { DraftBigBoard } from './draft/DraftBigBoard';
 
-const LEAGUE_TABS: LeagueTab[] = ['teams', 'chat', 'rules', 'season', 'report', 'history', 'commissioner'];
+const LEAGUE_TABS: LeagueTab[] = ['teams', 'rules', 'season', 'report', 'history', 'commissioner'];
 const px = 'px-4 sm:px-8';
 const TOUCH_TARGET = 'max-sm:min-h-11';
 
 type Route =
     | { kind: 'list'; joinCode: string | null }
-    | { kind: 'league'; leagueId: string; tab: LeagueTab | null; pastSeasonNumber: number | null; cardId: string | null; tabPath: string[]; isDraftOpen: boolean }
+    | { kind: 'league'; leagueId: string; tab: LeagueTab | null; pastSeasonNumber: number | null; cardId: string | null; tabPath: string[]; isDraftOpen: boolean; isChatLinked: boolean }
     | { kind: 'board'; leagueId: string };
 
 function parseRoute(pathname: string): Route {
@@ -48,7 +49,7 @@ function parseRoute(pathname: string): Route {
     if (root !== 'leagues' || !first) return { kind: 'list', joinCode: null };
     if (first === 'join') return { kind: 'list', joinCode: second ?? null };
     if (second === 'board') return { kind: 'board', leagueId: first };
-    const league = { kind: 'league' as const, leagueId: first, tab: null, pastSeasonNumber: null, cardId: null, tabPath: [], isDraftOpen: false };
+    const league = { kind: 'league' as const, leagueId: first, tab: null, pastSeasonNumber: null, cardId: null, tabPath: [], isDraftOpen: false, isChatLinked: second === 'chat' };
     if (second === 'seasons' && third && /^\d+$/.test(third)) return { ...league, pastSeasonNumber: Number(third) };
     if (second === 'players' && third) return { ...league, cardId: decodeURIComponent(third) };
     // Links from before Members and Rosters became Teams
@@ -115,6 +116,7 @@ export default function Leagues() {
                 cardId={route.cardId}
                 tabPath={under.tabPath}
                 isDraftOpen={route.isDraftOpen}
+                isChatLinked={route.isChatLinked}
                 token={token ?? ''}
                 userId={userId}
                 onNavigate={(path, replace) => navigate(path, { replace })}

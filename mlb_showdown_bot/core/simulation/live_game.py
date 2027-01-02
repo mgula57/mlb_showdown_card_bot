@@ -645,7 +645,7 @@ class LiveMatch:
             pitcher_fatigue=game.pitcher_fatigue(club, controller),
             # NO RNG: THE HINT MUST NOT DRAW FROM THE GAME'S DICE, AND WITHOUT IT THERE'S NO
             # "DOMINANT STARTER STAYS IN" EXTENSION, SO IT SAYS TIRED AS SOON AS HE IS.
-            pitcher_is_tired=pitcher.is_tired(inning=inning, ip_adjustment=club.manager.hook_ip_adjustment),
+            pitcher_is_tired=club.is_pitcher_tired(inning=inning, runs_allowed=game.score(game.home_team if club is game.away_team else game.away_team)),
             available_reliever_ids=[real_card_id(p.id) for p in club.available_relievers()],
             bench_ids=[real_card_id(p.id) for p in club.bench_hitters()],
             lineup_ids=[real_card_id(p.id) for p in club.batting_order],

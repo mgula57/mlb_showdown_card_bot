@@ -1,4 +1,4 @@
-import type { ManagerPreference } from './manager';
+import { NEUTRAL_MANAGER, type ManagerPreference } from './manager';
 import type { RuleChoices } from './gameRules';
 import type { Lineup, PitcherAssignment, RosterSlotRef } from './userTeams';
 
@@ -420,7 +420,7 @@ export function rerunPresetFromJob(job: SimJob): OpenSimRerunPreset | null {
             teamId: configString(takeover.team_id),
             teamName: configString(takeover.team_name),
             replaces: configString(takeover.replaces),
-            manager: takeover.manager && typeof takeover.manager === 'object' ? takeover.manager as ManagerPreference : undefined,
+            manager: takeover.manager && typeof takeover.manager === 'object' ? { ...NEUTRAL_MANAGER, ...takeover.manager } : undefined,
         } : undefined,
         enableInjuries: configBool(config.enable_injuries),
         simulatePostseason: configBool(config.simulate_postseason),

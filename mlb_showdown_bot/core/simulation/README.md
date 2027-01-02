@@ -44,7 +44,7 @@ up to ~35% of swing rolls and ~15% of pitch rolls, and the wider the swing the r
 `SimPlayer.result_for_roll` clamps it to the chart's best (highest) listed result.
 
 The only place any *strategic* choice enters a game is the manager-tendency layer (`ManagerPreference`
-— steal aggression, starter hook timing, baserunner send thresholds, closer usage), and that only
+— steal aggression, starter leash, bullpen hook, baserunner send thresholds, closer usage), and that only
 shifts *decisions*, never the fairness rolls above. A neutral manager is an exact no-op.
 
 ### Baserunning is pure matchup arithmetic, with a few situational thumbs on the scale
@@ -75,7 +75,16 @@ adjustments sit on top of the raw speed-vs-defense math:
 `SimPitcher.is_tired` compares innings *actually thrown this game* against the card's own printed
 `ip` rating — the sim has no pitch-count model at all. Runs allowed accelerate fatigue: every 3 runs
 given up count as roughly one extra inning thrown for fatigue purposes, so a starter getting rocked
-tires faster than his raw innings would suggest. A starter who's still spotless and within his
+tires faster than his raw innings would suggest.
+
+A starter who's giving up runs is pulled by `GameRules.starter_hook`. `situation` (every preset) lets him give up 5,
+plus slack from `SimTeam.starter_slack`: up to 2 runs when the bullpen's arms average more innings than usual over the
+last 3 days, and up to 3 in a game lopsided by more than 4 either way, 4 in all. Every 3 runs of slack also stretch
+his innings by one. `runs` is the older rule, and what a stored game without the field replays with: out at 5 runs, or
+at 1.5 per inning once he's finished one (2 in the 1st). A manager's `starter_leash` moves either by up to 2 runs.
+Relievers always go by the older rule.
+
+ A starter who's still spotless and within his
 printed limit is never flagged tired, no matter how deep into the game he's gone — a great outing can
 run long. There is also no explicit "days of rest between starts" requirement for a starting
 rotation — `Rotation` just advances round-robin one slot per team-game regardless of the calendar gap

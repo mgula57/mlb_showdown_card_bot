@@ -46,6 +46,7 @@ def sim_main(
     manager_baserunning: int = typer.Option(3, "--manager_baserunning", "-mbr", min=1, max=5, help="Takeover team extra-base aggression, 1 (station to station) to 5 (always taking the extra base). 3 = neutral."),
     manager_hook: int = typer.Option(3, "--manager_hook", "-mhk", min=1, max=5, help="Takeover team bullpen hook, 1 (quick hook) to 5 (slow hook). 3 = neutral."),
     manager_closer: int = typer.Option(3, "--manager_closer", "-mcl", min=1, max=5, help="Takeover team closer usage, 1 (save situations only) to 5 (earlier / non-save spots). 3 = neutral."),
+    manager_leash: int = typer.Option(3, "--manager_leash", "-mls", min=1, max=5, help="Takeover team starter leash, 1 (pulled at the first trouble) to 5 (pitches through it). 3 = neutral."),
     export_data: bool = typer.Option(False, "--export_data", "-ex", help="Export player stats to CSV"),
     json_path: str = typer.Option(None, "--json_path", "-js", help="Write the full simulation result to a JSON file"),
     enable_injuries: bool = typer.Option(False, "--enable_injuries", "-inj", help="Enable random injuries, IL stints, and callups (real-season teams only)"),
@@ -80,7 +81,7 @@ def sim_main(
         takeover_replaces_abbr = TakeoverOptions(year=year).resolve(takeover_replaces)
         manager_preference = ManagerPreference(
             steal_aggression=manager_steal, baserunning_aggression=manager_baserunning,
-            bullpen_hook=manager_hook, closer_usage=manager_closer,
+            bullpen_hook=manager_hook, closer_usage=manager_closer, starter_leash=manager_leash,
         )
         typer.echo(f"TAKEOVER: '{takeover_team.name}' replaces {takeover_replaces_abbr} in {year}")
         if not manager_preference.is_neutral:

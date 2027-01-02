@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { FaChevronLeft, FaListOl } from 'react-icons/fa6';
+import { FaChevronLeft, FaComments, FaListOl } from 'react-icons/fa6';
 import type { AccoladesFor } from '../../hooks/useLeagueAccolades';
 import { Heading } from '../shared/Heading';
 import { ModeBannerButton } from '../shared/ModeBanner';
 import { PageSubtitle } from '../shared/PageSubtitle';
 import LiveIcon from '../shared/icons/LiveIcon';
+import { Plate } from '../shared/Plate';
 import { SetBadge } from '../shared/SetBadge';
 import { bannerTokens, NEUTRAL_TEAM_COLOR, NEUTRAL_TEAM_COLOR_SECONDARY, type BannerTokens } from '../../functions/colors';
 import type { LeagueState } from '../../api/leagues';
@@ -23,10 +24,14 @@ const HEADER_GRID_CLASS = 'grid gap-4 lg:gap-8 lg:items-center lg:grid-cols-[min
 const HEADER_BAND_CLASS = '-mx-4 -mt-4 sm:-mx-8 border-b border-(--divider) bg-(--background-secondary)';
 const HEADER_CONTENT_CLASS = `px-4 py-4 sm:px-8 ${HEADER_GRID_CLASS}`;
 
+type ChatToggle = { isOpen: boolean; unreadCount: number; onToggle: () => void };
+
 type Props = LeagueActionsProps & {
     accoladesFor: AccoladesFor;
     onPickTeam: (slotId: string) => void;
     onBack: () => void;
+    /** Missing for a visitor, who can't read it. */
+    chat?: ChatToggle;
     /** The page's tabs, along the band's bottom edge. None on a page inside the league (a player, a past season). */
     children?: ReactNode;
 };
@@ -45,11 +50,12 @@ type LeagueStripProps = {
     phase?: LeaguePhase;
     onBack: () => void;
     onOpenDraft?: () => void;
+    chat?: ChatToggle;
 };
 
 /** The league on one line above everything else: a flat fill in its primary color, ruled underneath in its
  *  secondary. A plain surface with a hairline for a league that hasn't picked colors. */
-function LeagueStrip({ league, showsName = false, phase, onBack, onOpenDraft }: LeagueStripProps) {
+function LeagueStrip({ league, showsName = false, phase, onBack, onOpenDraft, chat }: LeagueStripProps) {
     const hasColors = !!league && !!(league.primary_color || league.secondary_color);
     const primary = league?.primary_color ?? NEUTRAL_TEAM_COLOR;
     const secondary = league?.secondary_color ?? NEUTRAL_TEAM_COLOR_SECONDARY;
@@ -78,6 +84,17 @@ function LeagueStrip({ league, showsName = false, phase, onBack, onOpenDraft }: 
             {onOpenDraft && (
                 <ModeBannerButton onClick={onOpenDraft} title="Draft results" tokens={tokens} className="shrink-0">
                     <FaListOl /> <span className="hidden sm:inline">Draft results</span>
+                </ModeBannerButton>
+            )}
+            {chat && (
+                <ModeBannerButton onClick={chat.onToggle} title="League chat" isExpanded={chat.isOpen} tokens={tokens} className="shrink-0">
+                    <FaComments /> <span className="sr-only sm:not-sr-only">Chat</span>
+                    {/* The strip's ink with its fill on top, which reads on whatever color the league picked */}
+                    {!chat.isOpen && chat.unreadCount > 0 && (
+                        <Plate variant="custom" size="sm" style={{ backgroundColor: tokens.fill, color: hasColors ? primary : 'var(--background-primary)' }}>
+                            {chat.unreadCount > 99 ? '99+' : chat.unreadCount}<span className="sr-only"> unread</span>
+                        </Plate>
+                    )}
                 </ModeBannerButton>
             )}
         </div>
@@ -109,7 +126,7 @@ function StripPhase({ phase: { title, isLive, progress, round }, ink }: { phase:
 
 /** The top of a league's page, the same on every tab: the league's strip, then the viewer's team as the
  *  headline. Someone without one gets the league's name instead. */
-export function LeagueHeader({ accoladesFor, onPickTeam, onBack, children, ...actions }: Props) {
+export function LeagueHeader({ accoladesFor, onPickTeam, onBack, chat, children, ...actions }: Props) {
     const { state, shown, onOpenDraft } = actions;
     const [isStyleOpen, setIsStyleOpen] = useState(false);
     const mySlot = state.slots.find(slot => slot.slot_id === state.my_slot_ids[0]);
@@ -125,6 +142,7 @@ export function LeagueHeader({ accoladesFor, onPickTeam, onBack, children, ...ac
                 phase={leaguePhase(state, shown)}
                 onBack={onBack}
                 onOpenDraft={hasDraftResults ? onOpenDraft : undefined}
+                chat={chat}
             />
             <div className="bg-pinstripe flex flex-col">
                 <div className={HEADER_CONTENT_CLASS}>

@@ -195,6 +195,11 @@ class SimPlayer(BaseModel):
 _SHELLED_MIN_RUNS = 5
 _SHELLED_RUNS_PER_IP = 1.5
 _SHELLED_MIN_IP_FOR_RATE = 1.0
+_SHELLED_MIN_RUNS_FOR_RATE = 2      # SO A SHORT LEASH NEVER CALLS A RUN OR NONE A SHELLING
+
+# UNDER `StarterHookRule.SITUATION`, WHERE EVERY RUN OF SLACK (`SimTeam.starter_slack`) ALSO STRETCHES A START'S INNINGS:
+# 3 RUNS TO AN INNING, THE RATE RUNS SHORTEN ONE AT.
+_RUNS_PER_INNING = 3.0
 
 # A STARTER WHO'S REACHED HIS IP ALLOWANCE WITH A CLEAN-ISH LINE GETS A CHANCE EACH PA TO STAY
 # IN RATHER THAN COMING OUT RIGHT ON SCHEDULE, SIMULATING A MANAGER LETTING A GUY WHO'S DEALING
@@ -261,30 +266,41 @@ class SimPitcher(SimPlayer):
         runs pitches as an IP 3, so he's at -2 in the 5th. Plus any innings his CY icon has earned."""
         return self.ip - self.runs_allowed // 3 + self.icon_bonus_ip
 
-    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None) -> bool:
+    @property
+    def is_starter(self) -> bool:
+        """Whether he started this game. The tolerance is for a takeover's derived start (see `fatigue_penalty`)."""
+        return self.start_inning is not None and abs(self.start_inning - 1) < 1e-6
+
+    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None, run_leash: int = 0, slack: Optional[float] = None) -> bool:
         """Args:
           ip_adjustment: Innings added to the fatigue threshold by the manager's bullpen hook.
             Negative pulls a starter sooner; 0.0 (a neutral manager) is the original behavior.
           rng: Used to occasionally stretch a dominant start past its IP allowance. Omitted (as in
             tests probing the base formula) just skips that chance - no automatic extension, but
             no automatic pull either.
+          run_leash: Extra runs the manager lets a starter give up. Negative pulls him sooner.
+          slack: Extra runs the situation earns a starter (`SimTeam.starter_slack`). None judges him
+            by his runs alone. Neither this nor `run_leash` means anything for a reliever.
         """
         ip_pitched = self.innings_pitched(inning)
+        if not self.is_starter:
+            run_leash, slack = 0, None
 
         # SHELLED: a start that's fallen apart ends now, regardless of how far under his IP
         # allowance he still is.
-        is_early_disaster = self.runs_allowed >= _SHELLED_MIN_RUNS
-        is_sustained_shelling = ip_pitched >= _SHELLED_MIN_IP_FOR_RATE and self.runs_allowed >= ip_pitched * _SHELLED_RUNS_PER_IP
+        is_early_disaster = self.runs_allowed >= _SHELLED_MIN_RUNS + run_leash + (slack or 0)
+        # BY THE SITUATION THERE'S NO RATE: A COUPLE OF RUNS IN THE 1ST DON'T END A START
+        is_sustained_shelling = slack is None and ip_pitched >= _SHELLED_MIN_IP_FOR_RATE and self.runs_allowed >= max(ip_pitched * _SHELLED_RUNS_PER_IP + run_leash, _SHELLED_MIN_RUNS_FOR_RATE)
         if is_early_disaster or is_sustained_shelling:
             return True
 
-        threshold = self.ip + ip_adjustment
+        threshold = self.ip + ip_adjustment + (slack or 0) / _RUNS_PER_INNING
         if ip_pitched < threshold:
-            return (ip_pitched + int(self.runs_allowed / 3.0)) >= threshold
+            return (ip_pitched + int(max(0, self.runs_allowed - run_leash) / _RUNS_PER_INNING)) >= threshold
 
         # DEALING: a starter who's reached his allowance with a clean-ish line earns a per-PA
         # chance to stay in rather than coming out right on schedule.
-        is_dominant_starter = self.start_inning == 1 and self.runs_allowed <= _DOMINANT_RUNS_ALLOWED_MAX
+        is_dominant_starter = self.is_starter and self.runs_allowed <= _DOMINANT_RUNS_ALLOWED_MAX
         if is_dominant_starter and rng is not None and rng.random() < _EXTENSION_CHANCE_PER_PA:
             return False
 

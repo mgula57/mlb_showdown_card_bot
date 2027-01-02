@@ -136,15 +136,14 @@ class ManagerPreference(BaseModel):
 
     steal_aggression: int = Field(default=3, ge=1, le=5)         # 1 = rarely runs, 5 = runs constantly
     baserunning_aggression: int = Field(default=3, ge=1, le=5)   # taking the extra base on hits / tag-ups
-    bullpen_hook: int = Field(default=3, ge=1, le=5)             # 1 = quick hook, 5 = slow hook
+    bullpen_hook: int = Field(default=3, ge=1, le=5)             # INNINGS FOR EVERY PITCHER: 1 = quick hook, 5 = slow hook
     closer_usage: int = Field(default=3, ge=1, le=5)            # 1 = save-only, 5 = earlier / non-save spots
+
+    starter_leash: int = Field(default=3, ge=1, le=5)           # 1 = out at the first trouble, 5 = pitches through it
 
     @property
     def is_neutral(self) -> bool:
-        return (
-            self.steal_aggression == 3 and self.baserunning_aggression == 3
-            and self.bullpen_hook == 3 and self.closer_usage == 3
-        )
+        return all(level == 3 for level in self.model_dump().values())
 
     # DERIVED SCALARS - EACH RETURNS ITS EXACT NO-OP VALUE AT LEVEL 3, SO THE NEUTRAL CASE IS AN
     # IDENTITY FOR EVERY DECISION POINT (SEE `PlateAppearance` / `SimPitcher` / `Bullpen`).
@@ -166,6 +165,12 @@ class ManagerPreference(BaseModel):
         """Innings added to a pitcher's fatigue threshold. Negative = quicker hook.
         {1: -1.0, 2: -0.5, 3: 0.0, 4: +0.5, 5: +1.0}"""
         return (self.bullpen_hook - 3) * 0.5
+
+    @property
+    def starter_run_leash(self) -> int:
+        """Runs added to what a starter can give up before he's pulled. Negative = shorter leash.
+        {1: -2, 2: -1, 3: 0, 4: +1, 5: +2}"""
+        return self.starter_leash - 3
 
     @property
     def closer_nonsave_fit_multiplier(self) -> float:

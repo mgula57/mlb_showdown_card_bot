@@ -60,6 +60,8 @@ type ModeBannerButtonProps = {
     onClick: () => void;
     disabled?: boolean;
     title?: string;
+    /** For a button that opens and closes something: whether it's open. */
+    isExpanded?: boolean;
     /** Ink for a button on a hand-built bar outside `ModeBanner`; defaults to the enclosing banner's. */
     tokens?: Pick<BannerTokens, 'btnClass'>;
     className?: string;
@@ -67,7 +69,7 @@ type ModeBannerButtonProps = {
 };
 
 /** A compact translucent button on a mode bar, inked to read against the bar's fill. */
-export function ModeBannerButton({ onClick, disabled, title, tokens, className = '', children }: ModeBannerButtonProps) {
+export function ModeBannerButton({ onClick, disabled, title, isExpanded, tokens, className = '', children }: ModeBannerButtonProps) {
     const contextTokens = useContext(BannerTokensContext);
     return (
         <button
@@ -75,6 +77,7 @@ export function ModeBannerButton({ onClick, disabled, title, tokens, className =
             onClick={onClick}
             disabled={disabled}
             title={title}
+            aria-expanded={isExpanded}
             className={`flex items-center gap-1 rounded-control px-2 py-1 h-7 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${(tokens ?? contextTokens).btnClass} ${className}`}
         >
             {children}

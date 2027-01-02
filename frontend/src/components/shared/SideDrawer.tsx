@@ -1,6 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { FaXmark } from 'react-icons/fa6';
-import { Heading } from './Heading';
+import { PanelHeader } from './PanelHeader';
 
 type SideDrawerProps = {
     isOpen: boolean;
@@ -43,23 +42,7 @@ export function SideDrawer({ isOpen, onClose, title, subtitle, headerContent, fo
                     : 'translate-x-full shadow-none duration-200 ease-[cubic-bezier(0.32,0,0.67,0)]'}
             `}
         >
-            <div className="flex flex-col gap-3 px-4 pt-3 pb-3 border-b border-(--divider) shrink-0">
-                <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                        <Heading level="section" fit>{title}</Heading>
-                        {subtitle && <p className="text-[12px] text-(--text-secondary) mt-0.5">{subtitle}</p>}
-                    </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close"
-                        className="text-(--text-secondary) hover:text-(--text-primary) text-xl cursor-pointer"
-                    >
-                        <FaXmark />
-                    </button>
-                </div>
-                {headerContent}
-            </div>
+            <PanelHeader title={title} subtitle={subtitle} onClose={onClose}>{headerContent}</PanelHeader>
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
                 {children}
             </div>

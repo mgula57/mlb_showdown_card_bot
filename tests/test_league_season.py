@@ -210,7 +210,7 @@ def season_rules(season_settings: dict, league_settings: dict) -> tuple[StubRunn
     return runner, used
 
 
-chosen = {'icons': True, 'fatigue': 'always', 'random_roll_adjustments': False, 'platoon_roll_adjustment': 2, 'backup_inning': 5}
+chosen = {'icons': True, 'fatigue': 'always', 'starter_hook': 'runs', 'random_roll_adjustments': False, 'platoon_roll_adjustment': 2, 'backup_inning': 5}
 runner, used = season_rules({'game_rules': chosen}, {})
 check("a season plays to a champion under them", runner.status == 'complete' and len(used) == len(runner.played) >= 6, (runner.status, len(used)))
 check("every game gets them, postseason included", set(used) == {GameRules(**chosen)}, set(used))

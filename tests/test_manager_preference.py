@@ -15,7 +15,7 @@ Three things are under test:
 
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from random import Random
 
@@ -32,6 +32,8 @@ from mlb_showdown_bot.core.simulation.game import Game
 from mlb_showdown_bot.core.simulation.inning import Inning
 from mlb_showdown_bot.core.simulation.models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity
 from mlb_showdown_bot.core.simulation.player import SimPitcher
+from mlb_showdown_bot.core.simulation.rules import GameRules, StarterHookRule
+from mlb_showdown_bot.core.simulation.stats import PitchingLog
 from mlb_showdown_bot.core.simulation.team import SimTeam
 
 YEAR = 2023
@@ -192,6 +194,51 @@ check("quick hook (level 1): same starter IS tired",
       sp.is_tired(sixth_two_out, ip_adjustment=ManagerPreference(bullpen_hook=1).hook_ip_adjustment))
 check("slow hook (level 5): same starter is not tired",
       not sp.is_tired(sixth_two_out, ip_adjustment=ManagerPreference(bullpen_hook=5).hook_ip_adjustment))
+
+
+# ----------------------------------------------------------
+# MARK: - PULLING STARTERS
+# ----------------------------------------------------------
+
+print("\nPulling starters")
+
+
+def is_out(runs: int, inning: int, **context) -> bool:
+    starter = SimPitcher(card=stub_card("shelled", "STARTER"), id="shelled", start_inning=1.0, runs_allowed=runs)
+    starter.card.ip = 7
+    return starter.is_tired(Inning(inning=inning, is_top=True), **context)
+
+
+check("by runs alone, 2 in the 1st end a start", is_out(2, 2) and not is_out(1, 2))
+check("by the situation they don't", not is_out(4, 2, slack=0))
+check("5 do", is_out(5, 2, slack=0))
+check("slack lets him give up more", not is_out(7, 2, slack=3) and is_out(8, 2, slack=3))
+check("and go deeper", is_out(0, 8, slack=0) and not is_out(0, 8, slack=3))
+for slack in (None, 0):
+    limits = [next(runs for runs in range(1, 20) if is_out(runs, 2, slack=slack, run_leash=ManagerPreference(starter_leash=level).starter_run_leash)) for level in range(1, 6)]
+    check(f"a longer leash allows more runs (slack {slack})", limits == sorted(limits) and limits[0] >= 2 and limits[2] < limits[3] < limits[4], str(limits))
+reliever = SimPitcher(card=stub_card("relief", "RELIEVER"), id="relief", start_inning=6.0, runs_allowed=5)
+check("neither matters for a reliever", reliever.is_tired(Inning(inning=6, is_top=True, outs=1), run_leash=2, slack=4))
+
+
+def slack_for(margin: int = 0, ip_per_arm: float = 0, days_ago: int = 1, rules: GameRules = GameRules.season()) -> float:
+    club = build_team("HOM")
+    club.bullpen.pitching_log = PitchingLog(daily_appearances={
+        GAME_DATE - timedelta(days=days_ago): {**{p.id: ip_per_arm for p in club.bullpen.players}, 'HOM-SP': 9},
+    })
+    game = Game(index=0, date=GAME_DATE, home_team_name="HOM", away_team_name="AWY", home_team_game_number=1, away_team_game_number=1)
+    game.setup(home_team=club, away_team=build_team("AWY"))
+    return club.starter_slack(runs_allowed=margin)
+
+
+check("a close game with a rested bullpen gives him none", slack_for(margin=3, ip_per_arm=1) == 0)
+check("a worn bullpen does", 0 < slack_for(ip_per_arm=1.75) < slack_for(ip_per_arm=3))
+check("but not once it has rested", slack_for(ip_per_arm=3, days_ago=4) == 0)
+check("so does being down a lot, more the further down", 0 < slack_for(margin=5) < slack_for(margin=7))
+check("there's a limit to all of it", slack_for(margin=20, ip_per_arm=9) == 4)
+
+check("games stored before the rule still go by runs", GameRules.model_validate({}).starter_hook == StarterHookRule.RUNS)
+check("new ones go by the situation", all(rules.starter_hook == StarterHookRule.SITUATION for rules in (GameRules.season(), GameRules.league(), GameRules.tabletop())))
 
 
 # ----------------------------------------------------------

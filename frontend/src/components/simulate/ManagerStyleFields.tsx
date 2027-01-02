@@ -5,7 +5,7 @@ import { Heading } from '../shared/Heading';
 type Props = {
     value: ManagerPreference;
     onChange: (next: ManagerPreference) => void;
-    /** Heading above the four dropdowns. Defaults to "Manager style"; the single-game modal
+    /** Heading above the dropdowns. Defaults to "Manager style"; the single-game modal
      *  passes "Away manager" / "Home manager" to tell the two sides apart. */
     title?: string;
     /** Line under the heading. Defaults to the single-club wording; a form managing both clubs
@@ -17,8 +17,8 @@ type Props = {
 };
 
 /**
- * Four 1–5 dropdowns that set the team-wide tendencies for one club: steal aggression, extra-base
- * aggression, bullpen hook, and closer usage. Level 3 (the default everywhere) is neutral and a
+ * 1–5 dropdowns (`MANAGER_FIELDS`) that set the team-wide tendencies for one club: steal aggression, extra-base
+ * aggression, starter leash, bullpen hook, and closer usage. Level 3 (the default everywhere) is neutral and a
  * no-op in the engine. Only the club being taken over is affected — every other team plays its
  * default style.
  */

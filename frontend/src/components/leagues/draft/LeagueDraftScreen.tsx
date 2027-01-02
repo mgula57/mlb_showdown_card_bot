@@ -1,9 +1,12 @@
+import { FaComments } from 'react-icons/fa6';
+import { buttonClass } from '../../shared/buttonStyles';
+import { CornerCount } from '../../shared/CornerCount';
 import { FullScreenPage } from '../../shared/FullScreenPage';
 import { Heading } from '../../shared/Heading';
 import { SetBadge } from '../../shared/SetBadge';
 import type { LeagueState } from '../../../api/leagues';
 import { SEASON_STATUS_LABEL, seasonName } from '../leagueUi';
-import { LeagueChat } from '../chat/LeagueChat';
+import { LeagueChatPanel } from '../chat/LeagueChatPanel';
 import { DraftTopBar } from './DraftHeader';
 import { LeagueDraftRoom } from './LeagueDraftRoom';
 
@@ -12,6 +15,8 @@ type Props = {
     token: string;
     userId?: string;
     onChatRead: () => void;
+    isChatOpen: boolean;
+    onChatOpenChange: (isOpen: boolean) => void;
     onClose: () => void;
     onOpenBigBoard: () => void;
     /** The draft just finished. */
@@ -21,7 +26,7 @@ type Props = {
 /**
  * The draft room as its own full-screen page (`/leagues/:id/draft`), so the board gets the whole window.
  */
-export function LeagueDraftScreen({ state, token, userId, onChatRead, onClose, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftScreen({ state, token, userId, onChatRead, isChatOpen, onChatOpenChange, onClose, onOpenBigBoard, onComplete }: Props) {
     const { league, season, is_commissioner: isCommissioner, my_slot_ids: mySlotIds } = state;
 
     const topBarLeading = (
@@ -32,6 +37,20 @@ export function LeagueDraftScreen({ state, token, userId, onChatRead, onClose, o
                 {season && <span className="truncate">{seasonName(season)} · {SEASON_STATUS_LABEL[season.status]}</span>}
             </p>
         </>
+    );
+
+    // For the league's members
+    const chatButton = mySlotIds.length > 0 && (
+        <button
+            type="button"
+            onClick={() => onChatOpenChange(!isChatOpen)}
+            aria-label="Chat"
+            aria-expanded={isChatOpen}
+            className={buttonClass('secondary', 'sm', 'relative')}
+        >
+            <FaComments /> <span className="hidden lg:inline">Chat</span>
+            {!isChatOpen && <CornerCount count={state.chat_unread_count} />}
+        </button>
     );
 
     return (
@@ -45,13 +64,16 @@ export function LeagueDraftScreen({ state, token, userId, onChatRead, onClose, o
                     mySlotIds={mySlotIds}
                     isCommissioner={isCommissioner}
                     topBarLeading={topBarLeading}
-                    chatUnreadCount={state.chat_unread_count}
-                    renderChat={isActive => <LeagueChat state={state} token={token} userId={userId} isActive={isActive} onRead={onChatRead} />}
+                    topBarActions={chatButton}
+                    isCovered={isChatOpen}
                     onClose={onClose}
                     onOpenBigBoard={onOpenBigBoard}
                     onComplete={onComplete}
                 />
             ) : <DraftTopBar leading={topBarLeading} onClose={onClose} />}
+            {mySlotIds.length > 0 && (
+                <LeagueChatPanel isOpen={isChatOpen} onClose={() => onChatOpenChange(false)} topClass="top-14" state={state} token={token} userId={userId} onRead={onChatRead} />
+            )}
         </FullScreenPage>
     );
 }

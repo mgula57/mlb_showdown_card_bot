@@ -105,6 +105,13 @@ class Bullpen(PlayerGroup):
 
         return sorted([p for p in self.players if p != self.closer], key=lambda x: (x.points, x.chart.command), reverse=True)[index]
 
+    def recent_ip_per_arm(self, game_date: date, days_back: int) -> float:
+        """Innings each reliever has thrown over the last `days_back` days, on average. Starters' innings, and arms
+        who aren't really in the bullpen (`last_resort_ids`), don't count."""
+        arms = [p.id for p in self.players if p.id not in self.last_resort_ids]
+        recent_ip = self.pitching_log.recent_ip_by_pitcher(game_date=game_date, days_back=days_back)
+        return sum(recent_ip.get(pitcher_id, 0) for pitcher_id in arms) / len(arms) if arms else 0.0
+
     def pitchers_available(self, game_date: date, reverse_sort = False, available_ids: Optional[set[str]] = None) -> list[SimPitcher]:
         """Ordered list of pitchers not used in game yet. Best pitchers first (lowest opponent OPS).
 
