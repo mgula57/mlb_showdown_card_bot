@@ -5,7 +5,7 @@ import { choiceClass } from '../../shared/choiceStyles';
 import { EmptyState } from '../../shared/EmptyState';
 import { SimCardModal } from './SimCardModal';
 import { StarterChip } from './StarterChip';
-import { calendarWeeks, groupGamesByMonth, parseGameDate, type MonthGroup } from './simMonths';
+import { calendarWeeks, formatGameDate, groupGamesByMonth, type MonthGroup } from './simMonths';
 import { label, useIdentity } from './simStandings';
 import { useCardLinks } from './useCardLinks';
 
@@ -14,7 +14,6 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** The starters open their cards by id, so there are no statlines to look cards up for. */
 const NO_ROWS: SimStatLine[] = [];
 
-const formatDate = (iso: string) => parseGameDate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 const resultLetter = (game: SimGameLine) => (game.is_win ? 'W' : 'L');
 const score = (game: SimGameLine) => `${game.runs_scored}–${game.runs_allowed}`;
 const resultClass = (game: SimGameLine) => (game.is_win ? 'text-(--showdown-blue)' : 'text-(--text-tertiary)');
@@ -47,7 +46,7 @@ function MonthCalendar({ games, selected, onSelect, opponentLabel }: GameViewPro
                                 key={i}
                                 type="button"
                                 aria-pressed={game === selected}
-                                aria-label={`${formatDate(game.date)}, ${game.is_home ? 'vs' : 'at'} ${opponentLabel(game)}, ${game.is_win ? 'won' : 'lost'} ${score(game)}`}
+                                aria-label={`${formatGameDate(game.date)}, ${game.is_home ? 'vs' : 'at'} ${opponentLabel(game)}, ${game.is_win ? 'won' : 'lost'} ${score(game)}`}
                                 onClick={() => onSelect(game)}
                                 className={`flex flex-1 flex-col justify-center min-w-0 rounded-control border px-1.5 py-1 text-left transition-colors cursor-pointer ${
                                     game.is_win ? 'bg-(--showdown-blue-fill) text-white' : 'bg-(--background-tertiary) text-(--text-secondary)'
@@ -131,7 +130,7 @@ export function SimScheduleTab({ summary, teamKey, games }: Props) {
                 <div className="hidden @2xl:flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 min-h-14 rounded-card border border-(--divider) bg-(--background-secondary) px-3 py-2">
                         <div className="flex flex-wrap items-baseline gap-x-3">
-                            <span className="text-[12px] text-(--text-tertiary)">{formatDate(selected.date)}</span>
+                            <span className="text-[12px] text-(--text-tertiary)">{formatGameDate(selected.date)}</span>
                             <span className="text-[14px] font-semibold text-(--text-primary)">{selected.is_home ? 'vs' : '@'} {opponentLabel(selected)}</span>
                             <span className="text-[14px] tabular-nums text-(--text-primary)">
                                 <span className={`font-bold ${resultClass(selected)}`}>{resultLetter(selected)}</span> {score(selected)}
@@ -153,7 +152,7 @@ export function SimScheduleTab({ summary, teamKey, games }: Props) {
                                 onClick={() => setPicked(game)}
                                 className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] cursor-pointer ${game === selected ? 'bg-(--background-tertiary)' : ''}`}
                             >
-                                <span className="w-22 shrink-0 text-[12px] text-(--text-tertiary)">{formatDate(game.date)}</span>
+                                <span className="w-22 shrink-0 text-[12px] text-(--text-tertiary)">{formatGameDate(game.date)}</span>
                                 <span className="flex-1 min-w-0 truncate font-semibold text-(--text-primary)">{game.is_home ? 'vs' : '@'} {opponentLabel(game)}</span>
                                 <span className={`font-bold ${resultClass(game)}`}>{resultLetter(game)}</span>
                                 <span className="w-11 text-right tabular-nums text-(--text-secondary)">{score(game)}</span>

@@ -243,13 +243,17 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
 
                 {/* Postseason */}
                 {summary.postseason.length > 0 && (
-                    <Tabs.Content value="postseason" className="focus:outline-none px-4 pt-3 flex flex-col gap-2">
-                        {canReplayPostseason && (
-                            <button type="button" onClick={() => setIsReplayOpen(true)} className={buttonClass('primary', 'sm', 'self-center')}>
-                                <FaPlay className="text-[10px]" /> Watch the postseason
-                            </button>
-                        )}
-                        <SimBracket summary={summary} highlightAbbr={teamKey} managers={managers} showGameResults />
+                    <Tabs.Content value="postseason" className="focus:outline-none px-4 pt-3">
+                        <SimBracket
+                            summary={summary}
+                            highlightAbbr={teamKey}
+                            managers={managers}
+                            action={canReplayPostseason && (
+                                <button type="button" onClick={openReplay} className={buttonClass('primary', 'sm')}>
+                                    <FaPlay className="text-[10px]" /> Watch the postseason
+                                </button>
+                            )}
+                        />
                     </Tabs.Content>
                 )}
             </Tabs.Root>

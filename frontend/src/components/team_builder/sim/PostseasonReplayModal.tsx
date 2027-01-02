@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaCheck, FaForward, FaForwardFast, FaTrophy } from 'react-icons/fa6';
+import { FaCheck, FaForward, FaForwardFast } from 'react-icons/fa6';
 import type { SeasonSimSummary, SeriesMVP, SimSeriesLine } from '../../../api/sim';
 import { fallbackIdentity, fromSimTeamIdentity } from '../../../domain/adapters/fromSim';
 import type { TeamIdentity } from '../../../domain/team';
@@ -11,9 +11,11 @@ import { Modal } from '../../shared/Modal';
 import { TeamChip } from '../../shared/TeamChip';
 import { buttonClass } from '../../shared/buttonStyles';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
+import { ChampionPanel } from './ChampionPanel';
 import { PostseasonOutPlate } from './PostseasonOutPlate';
 import { ReplayStart } from './ReplayStart';
 import { buildReplayRounds, buildReplaySteps, seriesAfter, seriesLength, teamAtStep, type ReplayStep } from './postseasonReplay';
+import { isInSeries, seriesMvp } from './postseasonSeries';
 import { roundLabel } from './roundLabel';
 
 const INTRO_MS = 1500;
@@ -66,11 +68,9 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
     if (!step || !round) return null;
 
     const teamFor = (key: string) => (summary.identities[key] ? fromSimTeamIdentity(summary.identities[key]) : fallbackIdentity(key));
-    const mvpOf = (series: SimSeriesLine) => summary.awards?.series_mvps?.find(mvp => (
-        mvp.round === series.round && (mvp.league ?? null) === (series.league ?? null) && mvp.team === series.winner
-    ));
+    const mvpOf = (series: SimSeriesLine) => seriesMvp(summary, series);
     const isRoundOver = step.kind === 'result';
-    const isMine = (series: SimSeriesLine) => highlightKeys.includes(series.home_team) || highlightKeys.includes(series.away_team);
+    const isMine = (series: SimSeriesLine) => highlightKeys.some(key => isInSeries(series, key));
     // The viewer's own series first, so a phone doesn't have to scroll to it
     const ordered = [...round.series].sort((a, b) => Number(isMine(b)) - Number(isMine(a)));
     const champion = round.round === 'WS' && isRoundOver ? round.series[0].winner : null;
@@ -139,7 +139,7 @@ export function PostseasonReplayModal({ summary, fromGame = 0, highlightKeys = [
                     </div>
                 )}
 
-                {champion && <ChampionPanel team={teamFor(champion)} mvp={mvpOf(round.series[0])} />}
+                {champion && <ChampionPanel team={teamFor(champion)} mvp={mvpOf(round.series[0])} className="result-pop" />}
             </div>
         </Modal>
     );
@@ -254,19 +254,6 @@ function SeriesNote({ series, state, teamFor, mvp, isFeature = false }: Omit<Ser
     return (
         <div className="min-h-5 text-[12px] leading-5 tabular-nums text-(--text-secondary)">
             <span key={note} className="fade-in">{note}</span>
-        </div>
-    );
-}
-
-function ChampionPanel({ team, mvp }: { team: TeamIdentity; mvp?: SeriesMVP }) {
-    return (
-        <div className="result-pop flex items-center gap-4 rounded-card border border-(--gold)/40 bg-(--gold)/10 px-4 py-3">
-            <FaTrophy className="text-[32px] text-(--gold) shrink-0" />
-            <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <span className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>World Series champion</span>
-                <Heading level="section" as="div" fit>{team.name}</Heading>
-                {mvp && <span className="text-[12px] text-(--text-secondary)">Series MVP {mvp.player.name} · {mvp.value_label}</span>}
-            </div>
         </div>
     );
 }

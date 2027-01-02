@@ -1,383 +1,309 @@
-import { useState } from 'react';
-import { FaTrophy } from 'react-icons/fa6';
-import type { SeasonSimSummary, SeriesMVP, SimGameStarter, SimSeriesLine, SimTeamIdentity } from '../../../api/sim';
-import { TeamChip } from '../../shared/TeamChip';
-import { fromSimTeamIdentity, fallbackIdentity } from '../../../domain/adapters/fromSim';
-import { ROUND_ORDER, roundLabel } from './roundLabel';
-import { StarterChip } from './StarterChip';
-import { CardDetail } from '../../cards/CardDetail';
-import { Modal } from '../../shared/Modal';
-import { useCardDetailModal } from '../../../hooks/useCardDetailModal';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { SeasonSimSummary, SimSeriesLine, SimStatLine } from '../../../api/sim';
+import { fallbackIdentity, fromSimTeamIdentity } from '../../../domain/adapters/fromSim';
 import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
-import { EmptyState } from '../../shared/EmptyState';
 import { ManagerName } from '../../shared/ManagerName';
+import { TeamChip } from '../../shared/TeamChip';
+import { ChampionPanel } from './ChampionPanel';
+import { seriesLength } from './postseasonReplay';
+import { buildBracketTree, featuredSeries, isOpenSpot, isSeriesSet, seriesByRound, seriesMvp, type BracketNode } from './postseasonSeries';
+import { roundLabel } from './roundLabel';
+import { SeriesDetail } from './SeriesDetail';
+import { SimCardModal } from './SimCardModal';
 import type { SimManagers } from './simStandings';
+import { useCardLinks } from './useCardLinks';
 
-/** Groups a league's series by round, in play order — however many rounds that league's format actually used. */
-function groupByRound(seriesList: SimSeriesLine[]): [string, SimSeriesLine[]][] {
-    const byRound = new Map<string, SimSeriesLine[]>();
-    for (const series of seriesList) {
-        const bucket = byRound.get(series.round) ?? [];
-        bucket.push(series);
-        byRound.set(series.round, bucket);
-    }
-    return ROUND_ORDER.filter(round => byRound.has(round)).map(round => [round, byRound.get(round)!]);
-}
-
-/** Round + league + matchup uniquely identifies a series within one summary — the bracket never
- * has two series in the same round/league with the same two teams. */
-function seriesKey(series: SimSeriesLine): string {
-    return `${series.round}|${series.league ?? ''}|${series.home_team}|${series.away_team}`;
-}
-
-/** A series still waiting on an earlier round's winner - nothing to open yet. */
-const isUndetermined = (series: SimSeriesLine) => series.home_team === 'TBD' || series.away_team === 'TBD';
-
-type IdentityLookup = (abbr: string | null) => SimTeamIdentity | null;
-
-/** A team's abbreviation in the bracket, or a dash for a spot still waiting on an earlier round.
- * The identity is checked first because 'TBD' is also Tampa Bay's real code in older seasons. */
-const teamLabel = (abbr: string, identityFor: IdentityLookup) =>
-    identityFor(abbr)?.abbreviation ?? (abbr === 'TBD' ? '—' : abbr);
-
-function Matchup({ series, identityFor, managers, highlightAbbr, isSelected, onSelect }: {
-    series: SimSeriesLine;
-    identityFor: IdentityLookup;
-    managers?: SimManagers;
-    highlightAbbr?: string | null;
-    isSelected?: boolean;
-    onSelect?: () => void;
-}) {
-    const rows = [
-        { abbr: series.away_team, wins: series.away_team_wins },
-        { abbr: series.home_team, wins: series.home_team_wins },
-    ];
-    const isHighlighted = highlightAbbr != null && (series.away_team === highlightAbbr || series.home_team === highlightAbbr);
-
-    return (
-        <div
-            role={onSelect ? 'button' : undefined}
-            onClick={onSelect}
-            className={`
-                flex flex-col gap-1 rounded-control border bg-(--background-tertiary) px-2.5 py-1.5 min-w-24 ${managers ? 'max-w-56' : 'max-w-48'}
-                ${onSelect ? 'cursor-pointer hover:bg-(--background-quaternary)' : ''}
-                ${isSelected ? 'border-(--showdown-blue) ring-1 ring-(--showdown-blue)' : isHighlighted ? 'border-(--showdown-blue)' : 'border-(--divider)'}
-            `}
-        >
-            {rows.map((row, i) => {
-                const identity = identityFor(row.abbr);
-                const isWinner = series.winner === row.abbr;
-                return (
-                    <div key={i} className={`flex items-center justify-between gap-3 ${isWinner ? 'text-(--text-primary)' : 'text-(--text-tertiary)'}`}>
-                        <span className="flex items-center gap-1.5 min-w-0">
-                            <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(teamLabel(row.abbr, identityFor))} size="sm" className="shrink-0" />
-                            <ManagerName manager={managers?.[row.abbr]} />
-                        </span>
-                        <span className={`text-[12px] tabular-nums ${isWinner ? 'font-bold' : ''}`}>{row.wins}</span>
-                    </div>
-                );
-            })}
-        </div>
-    );
-}
-
-function LeagueColumns({ league, rounds, identityFor, managers, highlightAbbr, selectedKey, onSelectSeries }: {
-    /** Null for a single bracket with no leagues. */
-    league: string | null;
-    rounds: [string, SimSeriesLine[]][];
-    identityFor: IdentityLookup;
-    managers?: SimManagers;
-    highlightAbbr?: string | null;
-    selectedKey: string | null;
-    onSelectSeries?: (series: SimSeriesLine) => void;
-}) {
-    return (
-        <div className="flex items-stretch gap-6">
-            {rounds.map(([round, seriesList]) => (
-                <div key={round} className="flex flex-col gap-2">
-                    <p className={`text-center ${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>
-                        {roundLabel(round, league)}
-                    </p>
-                    <div className="flex flex-1 flex-col justify-around gap-4">
-                        {seriesList.map((series, i) => (
-                            <Matchup
-                                key={i} series={series} identityFor={identityFor} managers={managers} highlightAbbr={highlightAbbr}
-                                isSelected={selectedKey === seriesKey(series)}
-                                onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
-                            />
-                        ))}
-                    </div>
-                </div>
-            ))}
-        </div>
-    );
-}
-
-function WorldSeriesPanel({ series, champion, identityFor, managers, highlightAbbr, selectedKey, onSelectSeries }: {
-    series: SimSeriesLine | null;
-    champion: string | null;
-    identityFor: IdentityLookup;
-    managers?: SimManagers;
-    highlightAbbr?: string | null;
-    selectedKey: string | null;
-    onSelectSeries?: (series: SimSeriesLine) => void;
-}) {
-    if (!series) return null;
-    return (
-        <div className="flex flex-col items-center justify-center gap-2 self-stretch px-2">
-            <p className={`${CAPS_LABEL_CLASS} text-(--text-tertiary)`}>World Series</p>
-            <Matchup
-                series={series} identityFor={identityFor} managers={managers} highlightAbbr={highlightAbbr}
-                isSelected={selectedKey === seriesKey(series)}
-                onSelect={onSelectSeries && !isUndetermined(series) ? () => onSelectSeries(series) : undefined}
-            />
-            {champion && (
-                <p className="flex items-center gap-1.5 text-[12px] font-bold text-(--text-primary) whitespace-nowrap">
-                    <FaTrophy className="text-(--secondary)" />
-                    {identityFor(champion)?.abbreviation ?? champion} won the World Series
-                    <ManagerName manager={managers?.[champion]} />
-                </p>
-            )}
-        </div>
-    );
-}
-
-/** Per-game results for one or all postseason series, one section per series (in bracket order:
- * WC → DIV → CS → WS) the way the Schedule tab breaks the regular season into months. Each
- * section header carries the series result and, for the LCS / World Series, the series MVP. */
-function PostseasonGameResults({ seriesList, seriesMvps, identityFor, selectedKey }: {
-    seriesList: SimSeriesLine[];
-    seriesMvps: SeriesMVP[];
-    identityFor: IdentityLookup;
-    selectedKey: string | null;
-}) {
-    const { selected, open, close, isFetching } = useCardDetailModal();
-    const openStarter = (starter: SimGameStarter) => open(starter.id, starter.card_source ?? 'BOT');
-    const abbr = (team: string | null) => (team ? identityFor(team)?.abbreviation ?? team : '—');
-    const mvpFor = (series: SimSeriesLine) =>
-        seriesMvps.find(m => m.round === series.round && (m.league ?? null) === (series.league ?? null) && m.team === series.winner);
-
-    const shown = (selectedKey ? seriesList.filter(s => seriesKey(s) === selectedKey) : seriesList)
-        .filter(s => (s.games ?? []).length > 0);
-    const hasStarters = shown.some(s => (s.games ?? []).some(g => g.home_starting_pitcher || g.away_starting_pitcher));
-    const colCount = hasStarters ? 7 : 4;
-
-    if (shown.length === 0) {
-        return <EmptyState size="inline">No game data for this series.</EmptyState>;
-    }
-
-    return (
-        <div className="overflow-x-auto scrollbar-hide border border-(--divider) rounded-card">
-            <table className="w-full text-[12px] whitespace-nowrap">
-                <thead>
-                    <tr className="text-(--text-tertiary) border-b border-(--divider)">
-                        <th className="text-left font-semibold py-2 px-3">Game</th>
-                        <th className="text-left font-semibold py-2 pr-2">Matchup</th>
-                        <th className="text-right font-semibold py-2 px-2">Score</th>
-                        <th className="text-center font-semibold py-2 px-2">Winner</th>
-                        {hasStarters && <th className="text-left font-semibold py-2 px-2" colSpan={3}>Starting Pitchers</th>}
-                    </tr>
-                </thead>
-                {shown.map(series => {
-                    const mvp = mvpFor(series);
-                    const loser = series.winner === series.home_team ? series.away_team : series.home_team;
-                    const winnerWins = series.winner === series.home_team ? series.home_team_wins : series.away_team_wins;
-                    const loserWins = series.winner === series.home_team ? series.away_team_wins : series.home_team_wins;
-                    return (
-                        <tbody key={seriesKey(series)}>
-                            <tr className="bg-(--background-tertiary)">
-                                <td colSpan={colCount} className="py-1.5 px-2">
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                        <span className="font-bold text-(--text-primary)">{roundLabel(series.round, series.league)}</span>
-                                        {series.winner ? (
-                                            <span className="font-semibold tabular-nums text-(--text-tertiary)">
-                                                {abbr(series.winner)} def. {abbr(loser)} {winnerWins}–{loserWins}
-                                            </span>
-                                        ) : (
-                                            <span className="tabular-nums text-(--text-tertiary)">
-                                                {abbr(series.away_team)} {series.away_team_wins}–{series.home_team_wins} {abbr(series.home_team)}
-                                            </span>
-                                        )}
-                                        {mvp && (
-                                            <span className="flex items-center gap-1 text-(--text-tertiary)">
-                                                <FaTrophy className="text-[10px] text-(--secondary)" />
-                                                Series MVP:
-                                                <button
-                                                    type="button"
-                                                    onClick={() => open(mvp.player.id, mvp.player.card_source ?? 'BOT')}
-                                                    className="font-semibold text-(--text-secondary) hover:text-(--text-primary) cursor-pointer"
-                                                >
-                                                    {mvp.player.name}
-                                                </button>
-                                                <span>· {mvp.value_label}</span>
-                                            </span>
-                                        )}
-                                    </div>
-                                </td>
-                            </tr>
-                            {(series.games ?? []).map((game, i) => (
-                                <tr key={i} className="border-b border-(--divider)/50">
-                                    <td className="py-1.5 pl-4 pr-3 text-(--text-tertiary)">
-                                        G{i + 1} <span className="text-(--text-tertiary)/70">· {game.date}</span>
-                                    </td>
-                                    <td className="py-1.5 pr-3 text-(--text-primary)">
-                                        {abbr(game.away_team)}{' @ '}{abbr(game.home_team)}
-                                    </td>
-                                    <td className="text-right py-1.5 px-2 tabular-nums text-(--text-secondary)">
-                                        {game.away_score}–{game.home_score}
-                                    </td>
-                                    <td className="py-1.5 px-2">
-                                        {game.winner ? (
-                                            <div className="flex justify-center">
-                                                <TeamChip
-                                                    team={identityFor(game.winner) ? fromSimTeamIdentity(identityFor(game.winner)!) : fallbackIdentity(game.winner)}
-                                                    size="sm"
-                                                />
-                                            </div>
-                                        ) : (
-                                            <span className="block text-right text-(--text-tertiary)">—</span>
-                                        )}
-                                    </td>
-                                    {hasStarters && (
-                                        <>
-                                            <td className="py-1.5 pl-2 pr-1">
-                                                <StarterChip
-                                                    starter={game.away_starting_pitcher} identity={identityFor(game.away_team)}
-                                                    onOpen={openStarter} isFetching={!!game.away_starting_pitcher && isFetching(game.away_starting_pitcher.id)}
-                                                />
-                                            </td>
-                                            <td className="py-1.5 px-1 text-[10px] text-(--text-tertiary)">vs</td>
-                                            <td className="py-1.5 pl-1 pr-2">
-                                                <StarterChip
-                                                    starter={game.home_starting_pitcher} identity={identityFor(game.home_team)}
-                                                    onOpen={openStarter} isFetching={!!game.home_starting_pitcher && isFetching(game.home_starting_pitcher.id)}
-                                                />
-                                            </td>
-                                        </>
-                                    )}
-                                </tr>
-                            ))}
-                        </tbody>
-                    );
-                })}
-            </table>
-            <div className={selected ? '' : 'hidden pointer-events-none'}>
-                <Modal onClose={close} isVisible={!!selected}>
-                    <CardDetail showdownBotCardData={selected} hideTrendGraphs={true} context="sim_result" parent="sim_result" />
-                </Modal>
-            </div>
-        </div>
-    );
-}
+/** The players open their cards by id, so there are no statlines to look cards up for. */
+const NO_ROWS: SimStatLine[] = [];
 
 type Props = {
     summary: SeasonSimSummary;
-    /** Schedule key of the sim'd team, so its matchups can be picked out of the bracket. */
+    /** Schedule key of the page's team, whose run is picked out. */
     highlightAbbr?: string | null;
     /** Shown beside each team. */
     managers?: SimManagers;
-    /** Renders a per-game results table below the bracket, filterable by clicking a matchup. */
-    showGameResults?: boolean;
+    /** Beside the champion, or on its own until there is one. */
+    action?: ReactNode;
 };
 
-/**
- * Postseason bracket: two mirrored league columns (round by round, oldest to newest) converging
- * on a World Series panel in the middle — the classic postseason-picture layout. The round list
- * per league is derived from whatever series the sim actually produced, so it adapts on its own
- * to every format the engine supports (WC3's wild-card-plus-byes, WC1's no-wild-card-round,
- * pre-1969's LCS-less single World Series, etc.) without hardcoding a team count. A bracket with
- * no leagues (a user-run league's postseason) reads left to right into the World Series instead.
- */
-export function SimBracket({ summary, highlightAbbr, managers, showGameResults = false }: Props) {
-    const identityFor: IdentityLookup = abbr => (abbr ? summary.identities[abbr] ?? null : null);
-    const [selectedKey, setSelectedKey] = useState<string | null>(null);
-    const onSelectSeries = showGameResults
-        ? (series: SimSeriesLine) => setSelectedKey(prev => (prev === seriesKey(series) ? null : seriesKey(series)))
-        : undefined;
+/** A postseason: its champion, the bracket, and the games of whichever series is picked. */
+export function SimBracket({ summary, highlightAbbr, managers, action }: Props) {
+    const links = useCardLinks(NO_ROWS, false);
+    const [picked, setPicked] = useState<SimSeriesLine | null>(null);
+    const selected = picked && summary.postseason.includes(picked) ? picked : featuredSeries(summary, highlightAbbr);
 
-    const worldSeries = summary.postseason.find(series => series.round === 'WS') ?? null;
-    const leagueSeries = summary.postseason.filter(series => series.round !== 'WS');
-    const leagues = Array.from(new Set(leagueSeries.map(series => series.league).filter((l): l is string => !!l))).sort();
+    // The games can be below the fold, where picking a series would seem to do nothing
+    const detailRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (picked) detailRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [picked]);
 
-    const gameResults = showGameResults && (
-        <PostseasonGameResults
-            seriesList={summary.postseason}
-            seriesMvps={summary.awards?.series_mvps ?? []}
-            identityFor={identityFor}
-            selectedKey={selectedKey}
+    const tree = useMemo(() => buildBracketTree(summary.postseason), [summary.postseason]);
+    const seeds = useMemo(() => new Map(
+        Object.values(summary.standings.divisions).flat().map(record => [record.name, record.playoff_seeding]),
+    ), [summary.standings.divisions]);
+
+    const champion = summary.champion;
+    const championIdentity = champion ? summary.identities[champion] : null;
+    const final = summary.postseason.find(series => series.round === 'WS');
+
+    const renderMatchup = (series: SimSeriesLine) => (
+        <Matchup
+            series={series}
+            summary={summary}
+            seeds={seeds}
+            managers={managers}
+            highlightAbbr={highlightAbbr}
+            isSelected={series === selected}
+            onSelect={() => setPicked(series)}
         />
     );
 
-    const columnProps = { identityFor, managers, highlightAbbr, selectedKey, onSelectSeries };
-    const worldSeriesPanel = <WorldSeriesPanel series={worldSeries} champion={summary.champion} {...columnProps} />;
+    return (
+        <>
+            <div className="@container flex flex-col gap-4">
+                {champion ? (
+                    <ChampionPanel
+                        team={championIdentity ? fromSimTeamIdentity(championIdentity) : fallbackIdentity(champion)}
+                        manager={managers?.[champion]}
+                        mvp={final && seriesMvp(summary, final)}
+                        action={action}
+                    />
+                ) : action && <div className="flex justify-center">{action}</div>}
 
-    if (leagues.length === 0 && leagueSeries.length > 0 && leagueSeries.every(series => ROUND_ORDER.includes(series.round))) {
-        return (
-            <div className="flex flex-col gap-4">
-                <div className="overflow-x-auto py-2 scrollbar-hide">
-                    <div className="flex items-stretch justify-center gap-6 min-w-max px-2">
-                        <LeagueColumns league={null} rounds={groupByRound(leagueSeries)} {...columnProps} />
-                        {worldSeriesPanel}
-                    </div>
-                </div>
-                {gameResults}
-            </div>
-        );
-    }
+                <Bracket tree={tree} postseason={summary.postseason} highlightAbbr={highlightAbbr} hasManagers={!!managers} renderMatchup={renderMatchup} />
 
-    // Anything else that isn't a clean 2-league bracket (custom tournaments/round robins, or a format
-    // with no league-scoped rounds at all) falls back to a flat list instead of a forced mirror.
-    if (leagues.length !== 2) {
-        return (
-            <div className="flex flex-col gap-4">
-                {worldSeriesPanel}
-                {leagueSeries.length > 0 && (
-                    <div className="flex flex-col gap-1.5">
-                        {leagueSeries.map((series, i) => (
-                            <div
-                                key={i}
-                                role={onSelectSeries ? 'button' : undefined}
-                                onClick={onSelectSeries ? () => onSelectSeries(series) : undefined}
-                                className={`
-                                    flex items-center gap-2 text-[12px] rounded-control bg-(--background-tertiary) px-3 py-2
-                                    ${onSelectSeries ? 'cursor-pointer hover:bg-(--background-quaternary)' : ''}
-                                    ${selectedKey === seriesKey(series) ? 'ring-1 ring-(--showdown-blue)' : ''}
-                                `}
-                            >
-                                <span className="text-(--text-tertiary) w-24 shrink-0 font-semibold">{roundLabel(series.round, series.league)}</span>
-                                <span className="text-(--text-primary)">
-                                    {teamLabel(series.away_team, identityFor)} <ManagerName manager={managers?.[series.away_team]} /> ({series.away_team_wins})
-                                    {' @ '}
-                                    {teamLabel(series.home_team, identityFor)} <ManagerName manager={managers?.[series.home_team]} /> ({series.home_team_wins})
-                                </span>
-                                {series.winner && (
-                                    <span className="ml-auto font-bold text-(--showdown-blue)">
-                                        {identityFor(series.winner)?.abbreviation ?? series.winner}
-                                    </span>
-                                )}
-                            </div>
-                        ))}
+                {selected && (
+                    <div ref={detailRef} className="scroll-my-4">
+                        <SeriesDetail summary={summary} series={selected} managers={managers} links={links} />
                     </div>
                 )}
-                {gameResults}
             </div>
-        );
+            {/* Outside the @container, which would otherwise hold the fixed modal inside it */}
+            <SimCardModal links={links} />
+        </>
+    );
+}
+
+function Matchup({ series, summary, seeds, managers, highlightAbbr, isSelected, onSelect }: {
+    series: SimSeriesLine;
+    summary: SeasonSimSummary;
+    seeds: Map<string, number | null>;
+    managers?: SimManagers;
+    highlightAbbr?: string | null;
+    isSelected: boolean;
+    onSelect: () => void;
+}) {
+    // The better seed is the series' home team
+    const rows = [
+        { key: series.home_team, wins: series.home_team_wins },
+        { key: series.away_team, wins: series.away_team_wins },
+    ];
+    return (
+        <button
+            type="button"
+            disabled={!isSeriesSet(summary, series)}
+            aria-pressed={isSelected}
+            onClick={onSelect}
+            className={`
+                flex w-full min-w-0 flex-col overflow-hidden rounded-control border bg-(--background-secondary) text-left transition-colors
+                enabled:cursor-pointer
+                ${isSelected ? 'border-(--showdown-blue) ring-1 ring-(--showdown-blue)' : 'border-(--divider) enabled:hover:border-(--rule-strong)'}
+            `}
+        >
+            {rows.map(({ key, wins }, i) => {
+                if (isOpenSpot(summary, key)) {
+                    return <span key={i} className="flex h-7.5 items-center px-2 text-[12px] text-(--text-tertiary)">TBD</span>;
+                }
+                const identity = summary.identities[key];
+                const isOut = !!series.winner && series.winner !== key;
+                return (
+                    <span key={i} className={`flex h-7.5 items-center gap-1.5 px-2 ${key === highlightAbbr ? 'bg-(--showdown-blue)/10' : ''}`}>
+                        {seeds.get(key) != null && (
+                            <span className="w-3.5 shrink-0 text-right text-[11px] tabular-nums text-(--text-tertiary)">{seeds.get(key)}</span>
+                        )}
+                        <TeamChip team={identity ? fromSimTeamIdentity(identity) : fallbackIdentity(key)} size="sm" className={`shrink-0 ${isOut ? 'opacity-50' : ''}`} />
+                        <ManagerName manager={managers?.[key]} />
+                        <span className={`ml-auto font-display-upright text-[17px] leading-none tabular-nums ${isOut ? 'text-(--text-tertiary)' : 'text-(--text-primary)'}`}>{wins}</span>
+                    </span>
+                );
+            })}
+        </button>
+    );
+}
+
+type BracketProps = {
+    tree: BracketNode | null;
+    postseason: SimSeriesLine[];
+    highlightAbbr?: string | null;
+    hasManagers: boolean;
+    renderMatchup: (series: SimSeriesLine) => ReactNode;
+};
+
+/** The bracket where it fits, and otherwise its rounds as a list. */
+function Bracket({ tree, postseason, highlightAbbr, hasManagers, renderMatchup }: BracketProps) {
+    const layout = useMemo(() => (tree ? layoutBracket(tree) : null), [tree]);
+    if (!layout) return <RoundList postseason={postseason} renderMatchup={renderMatchup} />;
+
+    const size = layout.columns <= 4 ? BRACKET_FITS.narrow : hasManagers ? BRACKET_FITS.wide : BRACKET_FITS.medium;
+    return (
+        <>
+            {/* In bracket order, so a series sits level with the one it feeds */}
+            <div className={size.list}><RoundList postseason={layout.cells.map(({ node }) => node.series)} renderMatchup={renderMatchup} /></div>
+            <div
+                className={`${size.bracket} w-full mx-auto`}
+                style={{
+                    maxWidth: `${layout.columns * 15}rem`,
+                    gridTemplateColumns: Array(layout.columns).fill('minmax(0, 1fr)').join(' 1.5rem '),
+                    gridTemplateRows: `auto repeat(${layout.rows}, minmax(4.75rem, auto))`,
+                }}
+            >
+                {layout.headers.map(({ column, series, league }) => (
+                    <div key={column} style={{ gridColumn: column, gridRow: 1 }} className="self-end pb-1">
+                        <RoundLabel round={series.round} league={league} series={[series]} isCentered />
+                    </div>
+                ))}
+                {layout.cells.map(({ node, column, row, span, isMirrored }, i) => (
+                    <div key={i} className="contents">
+                        <div style={{ gridColumn: column, gridRow: `${row + 2} / span ${span}` }} className="flex items-center min-w-0">{renderMatchup(node.series)}</div>
+                        {node.feeders.length > 0 && !(layout.isTwoSided && node === tree) && (
+                            <Connector
+                                node={node}
+                                highlightAbbr={highlightAbbr}
+                                isMirrored={isMirrored}
+                                style={{ gridColumn: isMirrored ? column + 1 : column - 1, gridRow: `${row + 2} / span ${span}` }}
+                            />
+                        )}
+                    </div>
+                ))}
+                {/* Both leagues' champions walk straight into the final, one from each side */}
+                {layout.isTwoSided && tree?.feeders.map((feeder, i) => (
+                    <div
+                        key={i}
+                        aria-hidden
+                        style={{ gridColumn: layout.columns + (i === 0 ? -1 : 1), gridRow: `2 / span ${layout.rows}` }}
+                        className={`self-center border-t ${lineClass(feeder.series, highlightAbbr)}`}
+                    />
+                ))}
+            </div>
+        </>
+    );
+}
+
+/** The container width each size of bracket needs. Written out whole, so Tailwind finds them. */
+const BRACKET_FITS = {
+    narrow: { list: '@2xl:hidden', bracket: 'hidden @2xl:grid' },
+    medium: { list: '@4xl:hidden', bracket: 'hidden @4xl:grid' },
+    wide: { list: '@5xl:hidden', bracket: 'hidden @5xl:grid' },
+};
+
+/** The page's team leaves a navy trail as far as it got. */
+const lineClass = (feeder: SimSeriesLine, highlightAbbr?: string | null) => (
+    highlightAbbr && feeder.winner === highlightAbbr ? 'border-(--showdown-blue)' : 'border-(--rule-strong)'
+);
+
+/** The lines from the series feeding one into it. Feeders share its height evenly, so they're centered at its quarters. */
+function Connector({ node, highlightAbbr, isMirrored, style }: {
+    node: BracketNode;
+    highlightAbbr?: string | null;
+    isMirrored: boolean;
+    style: React.CSSProperties;
+}) {
+    if (node.feeders.length === 1) {
+        return <div aria-hidden style={style} className={`self-center border-t ${lineClass(node.feeders[0].series, highlightAbbr)}`} />;
+    }
+    const color = node.feeders.map(feeder => lineClass(feeder.series, highlightAbbr));
+    const isInto = node.feeders.find(feeder => highlightAbbr && feeder.series.winner === highlightAbbr) ?? node.feeders[0];
+    const near = isMirrored ? 'right-0 border-l' : 'left-0 border-r';
+    return (
+        <div aria-hidden style={style} className="relative">
+            <span className={`absolute top-1/4 h-1/4 w-1/2 border-t ${near} ${color[0]}`} />
+            <span className={`absolute top-1/2 h-1/4 w-1/2 border-b ${near} ${color[1]}`} />
+            <span className={`absolute top-1/2 w-1/2 border-t ${isMirrored ? 'left-0' : 'right-0'} ${lineClass(isInto.series, highlightAbbr)}`} />
+        </div>
+    );
+}
+
+type BracketCell = { node: BracketNode; column: number; row: number; span: number; isMirrored: boolean };
+
+const rowsNeeded = (node: BracketNode): number => (
+    node.feeders.length === 0 ? 1 : node.feeders.length * Math.max(...node.feeders.map(rowsNeeded))
+);
+const roundsBefore = (node: BracketNode): number => (
+    node.feeders.length === 0 ? 0 : 1 + Math.max(...node.feeders.map(roundsBefore))
+);
+
+/**
+ * Where each series goes on the grid. Every other column holds the lines between two rounds. Two leagues come in from
+ * either side and meet in the middle. A bracket without leagues reads left to right.
+ */
+function layoutBracket(tree: BracketNode) {
+    const [first, second] = tree.feeders;
+    const isTwoSided = !!first?.series.league && !!second?.series.league && first.series.league !== second.series.league;
+    const depth = roundsBefore(tree);
+    const columns = isTwoSided ? depth * 2 + 1 : depth + 1;
+    const rows = isTwoSided ? Math.max(rowsNeeded(first), rowsNeeded(second)) : rowsNeeded(tree);
+
+    const cells: BracketCell[] = [];
+    const place = (node: BracketNode, column: number, row: number, span: number, isMirrored: boolean) => {
+        cells.push({ node, column, row, span, isMirrored });
+        const share = span / node.feeders.length;
+        node.feeders.forEach((feeder, i) => place(feeder, column + (isMirrored ? 2 : -2), row + i * share, share, isMirrored));
+    };
+    const finalColumn = depth * 2 + 1;
+    if (isTwoSided) {
+        cells.push({ node: tree, column: finalColumn, row: 0, span: rows, isMirrored: false });
+        place(first, finalColumn - 2, 0, rows, false);
+        place(second, finalColumn + 2, 0, rows, true);
+    } else {
+        place(tree, finalColumn, 0, rows, false);
     }
 
-    const [leagueA, leagueB] = leagues;
-    const roundsA = groupByRound(leagueSeries.filter(s => s.league === leagueA));
-    const roundsB = [...groupByRound(leagueSeries.filter(s => s.league === leagueB))].reverse();
+    const headers = [...new Map(cells.map(({ node, column }) => [column, { column, series: node.series, league: isTwoSided ? node.series.league : null }])).values()];
+    return { cells, headers, columns, rows, isTwoSided };
+}
 
+function RoundLabel({ round, league, series, isCentered = false }: { round: string; league: string | null; series: SimSeriesLine[]; isCentered?: boolean }) {
+    const length = seriesLength(series);
+    return (
+        <p className={`flex flex-wrap items-baseline gap-x-2 ${isCentered ? 'justify-center text-center' : ''}`}>
+            <span className={`${CAPS_LABEL_CLASS} text-(--text-secondary)`}>{roundLabel(round, league)}</span>
+            {length !== null && <span className="text-[11px] text-(--text-tertiary)">{length === 1 ? 'One game' : `Best of ${length}`}</span>}
+        </p>
+    );
+}
+
+/** The rounds one under another, the last on top. With two leagues, each keeps to its own column. */
+function RoundList({ postseason, renderMatchup }: Pick<BracketProps, 'postseason' | 'renderMatchup'>) {
+    const rounds = seriesByRound(postseason).reverse();
     return (
         <div className="flex flex-col gap-4">
-            <div className="overflow-x-auto py-2 scrollbar-hide">
-                <div className="flex items-stretch justify-center gap-6 min-w-max px-2">
-                    <LeagueColumns league={leagueA} rounds={roundsA} {...columnProps} />
-                    {worldSeriesPanel}
-                    <LeagueColumns league={leagueB} rounds={roundsB} {...columnProps} />
-                </div>
-            </div>
-            {gameResults}
+            {rounds.map(([round, list]) => {
+                const leagues = [...new Set(list.map(series => series.league))].sort();
+                const isSplit = leagues.length === 2 && !leagues.includes(null);
+                return (
+                    <section key={round} className="flex flex-col gap-1.5">
+                        {!isSplit && <RoundLabel round={round} league={null} series={list} />}
+                        {isSplit ? (
+                            <div className="grid grid-cols-2 gap-2">
+                                {leagues.map(league => {
+                                    const own = list.filter(series => series.league === league);
+                                    return (
+                                        <div key={league} className="flex flex-col gap-1.5 min-w-0">
+                                            <RoundLabel round={round} league={league} series={own} />
+                                            {own.map((series, i) => <div key={i}>{renderMatchup(series)}</div>)}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className={`grid gap-2 ${list.length > 1 ? 'grid-cols-2' : ''}`}>
+                                {list.map((series, i) => <div key={i} className="min-w-0">{renderMatchup(series)}</div>)}
+                            </div>
+                        )}
+                    </section>
+                );
+            })}
         </div>
     );
 }

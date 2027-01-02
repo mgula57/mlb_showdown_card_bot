@@ -189,6 +189,10 @@ Viewers can move, resize, hide and add tiles ("Edit tiles" under the grid). Layo
 
 A season's Schedule tab (`SimScheduleTab`, `team_builder/sim/`) shows one month at a time, picked with `choiceClass` chips that carry the month's record. Where the container is wide enough it's a calendar with a strip above it for the picked game (starters, record after); narrower, it's a newest-first list that opens the picked game in place. Wins on the calendar are filled navy and always carry a W, so color is never the only sign.
 
+### Postseason bracket
+
+A season's Postseason tab (`SimBracket`, `team_builder/sim/`) goes champion, bracket, then one series' games. Hairlines join each series to the one it feeds, and the page's team gets a tinted row and a navy trail as far as it got. Two leagues meet in the middle; a bracket without leagues reads left to right. Where the container is too narrow for that it's a list of rounds, the last on top, never a sideways scroll. One series is always picked, at first the one being played or the final, and `SeriesDetail` shows its games as tiles with each side's starter and score. Teams keep the same order in every tile, whoever's at home.
+
 ### On-screen keyboard
 
 A phone's keyboard covers the page without resizing it, so `dvh` and `bottom-0` reach behind it. `--keyboard-top` and `--keyboard-bottom` (kept by `functions/keyboardInsets.ts`, 0px without a keyboard) are what it takes from each end of the screen. `Modal`, `SlideOver`, `BottomSheet`, `SideDrawer` and `FullScreenPage` already inset themselves, so build on those. Only a new fixed overlay, or a `dvh` height with a field pinned at its bottom, needs them directly. Ordinary pages don't: the browser scrolls the field into view. Fields keep their small type on phones, since `index.html` turns off iOS's zoom on focus.

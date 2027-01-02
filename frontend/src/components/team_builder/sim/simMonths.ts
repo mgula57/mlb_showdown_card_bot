@@ -16,6 +16,9 @@ function merge(into: MonthGroup, other: MonthGroup, prepend: boolean) {
 /** A game's date at local midnight, so it never slips a day. */
 export const parseGameDate = (iso: string): Date => new Date(`${iso}T00:00:00`);
 
+/** "Fri, Oct 3" */
+export const formatGameDate = (iso: string) => parseGameDate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+
 /** A team's games by month, in order, with its record in each. */
 export function groupGamesByMonth(games: SimGameLine[]): MonthGroup[] {
     const groups: MonthGroup[] = [];
