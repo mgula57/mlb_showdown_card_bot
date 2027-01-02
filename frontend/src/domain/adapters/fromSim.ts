@@ -151,6 +151,8 @@ export type SimGameLogEntryJson = {
     bases_detail?: SimRunnerRefJson[];
     scored?: SimRunnerRefJson[];
     retired?: SimRunnerRefJson[];
+    /** The runner put on 2nd to start an extra inning, on the half-inning's first entry only. */
+    placed_runner?: SimRunnerRefJson | null;
     /** Post-phase base snapshots that let a replay animate baserunning APART from the swing —
      *  the steal (before the pitch) and the extra-base send (after the ball is in play) each get
      *  their own beat. Same shape as `bases_detail`. Each is present only when that phase actually
@@ -179,7 +181,11 @@ export type SimRunnerRollJson = {
 /** `reason` is set only on `scored` / `retired` and tells the replay which beat of the plate
  *  appearance the event belongs to — "steal" | "advance" | "forced" for a retired runner,
  *  "swing" | "advance" for one who scored. Empty on pre-split logs. */
-export type SimRunnerRefJson = { id: string; name: string; base: number; reason?: string };
+export type SimRunnerRefJson = {
+    id: string; name: string; base: number; reason?: string;
+    /** `scored` only: the pitcher charged with the run, "" when it's nobody's. Null on older logs. */
+    pitcher_id?: string | null;
+};
 
 export type SimGameResultJson = {
     index: number;
@@ -213,6 +219,7 @@ const withRealCardIds = (entry: SimGameLogEntryJson): SimGameLogEntryJson => ({
     bases_detail: entry.bases_detail && entry.bases_detail.map(bareRunner),
     scored: entry.scored && entry.scored.map(bareRunner),
     retired: entry.retired && entry.retired.map(bareRunner),
+    placed_runner: entry.placed_runner && bareRunner(entry.placed_runner),
     bases_after_steal: entry.bases_after_steal && entry.bases_after_steal.map(bareRunner),
     bases_after_swing: entry.bases_after_swing && entry.bases_after_swing.map(bareRunner),
     steal_rolls: entry.steal_rolls && entry.steal_rolls.map(bareRoll),
@@ -472,6 +479,8 @@ export type SimTimelineLiveEdge = {
     isTop: boolean;
     batter?: PlayerRef;
     pitcher?: PlayerRef;
+    /** Who starts an extra inning on 2nd, while nobody has batted in it yet. */
+    placedRunner?: PlayerRef;
     /** The plate appearance the game stopped in the middle of, logged as far as it's got, and the
      *  roll it waits on: the swing (after a steal, so only the steal beat plays) or an extra-base
      *  throw (after the swing, so the send's beat is still to come). Its frames keep the ids the
@@ -595,6 +604,7 @@ export const fromSimTimeline = (game: SimGameResultJson, gameId: number | string
                 inning: nextEntry.inning, isTop: nextEntry.is_top,
                 batter: { id: nextEntry.hitter_id || undefined, name: nextEntry.hitter } as PlayerRef,
                 pitcher: { id: nextEntry.pitcher_id || undefined, name: nextEntry.pitcher } as PlayerRef,
+                placedRunner: nextEntry.placed_runner ? toPlayerRef(nextEntry.placed_runner) : undefined,
             }
             : liveEdge;
         const nextBatter: PlayerRef | undefined = next?.batter;
@@ -811,13 +821,14 @@ export const fromSimTimeline = (game: SimGameResultJson, gameId: number | string
         if (isHalfInningChange && next) {
             const breakInning = next.inning;
             const breakIsTop = next.isTop;
+            const startingBases = next.placedRunner ? { ...EMPTY_BASES, second: next.placedRunner } : EMPTY_BASES;
             accumulator.startHalf(breakInning, breakIsTop);
             frames.push({
                 id: `sim-${i}-break`,
                 index: frames.length,
                 kind: "HALF_INNING_BREAK",
                 source: "SIM",
-                runners: { bases: EMPTY_BASES, scored: [], retired: [], batter: nextBatter },
+                runners: { bases: startingBases, scored: [], retired: [], batter: nextBatter },
                 transition: {
                     fromIndex: frames.length - 1, toIndex: frames.length,
                     moves: strandedRunnerMoves(finalBases), runsScored: 0, outsRecorded: 0,
@@ -830,11 +841,11 @@ export const fromSimTimeline = (game: SimGameResultJson, gameId: number | string
                     linescore: accumulator.snapshot(),
                     situation: {
                         inning: breakInning, isTop: breakIsTop, inningLabel: ordinal(breakInning), outs: 0,
-                        bases: EMPTY_BASES, batter: nextBatter, pitcher: nextPitcher,
+                        bases: startingBases, batter: nextBatter, pitcher: nextPitcher,
                     },
                 }),
             });
-            prevBases = EMPTY_BASES;
+            prevBases = startingBases;
             carryOuts = 0;
         } else {
             prevBases = finalBases;

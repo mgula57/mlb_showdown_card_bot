@@ -373,6 +373,11 @@ export type SimJob = {
     finished_at: string | null;
 };
 
+/** A postseason round, as the server names it (`PostseasonRound`). */
+export type PostseasonRoundKey = 'WC' | 'DIV' | 'CS' | 'WS';
+/** The most games a series can go, for rounds that don't play the format's usual. */
+export type SeriesLengths = Partial<Record<PostseasonRoundKey, number>>;
+
 /** An open sim's setup, read back from its job's stored `config` so "Run again" can start the
  *  setup form where the last run left off. Every field is optional: older jobs lack some keys
  *  (e.g. a takeover's `team_id`), and the form keeps its own default for anything missing. */
@@ -382,8 +387,13 @@ export type OpenSimRerunPreset = {
     focusAbbr?: string;
     takeover?: { teamId?: string; teamName?: string; replaces?: string; manager?: ManagerPreference };
     enableInjuries?: boolean;
+    injurySeverity?: number;
+    injureBuiltTeams?: boolean;
+    variedManagers?: boolean;
+    seasonShare?: number;
     simulatePostseason?: boolean;
     postseasonFormat?: string;
+    seriesLengths?: SeriesLengths;
     resume?: boolean;
     mergeRealStats?: boolean;
     resumeFromRealPostseason?: boolean;
@@ -397,6 +407,7 @@ export type OpenSimRerunPreset = {
 };
 
 const configBool = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
+const configNumber = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined);
 const configString = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
 /** A sim's rules from its config. A sim stored before `rules` only has its handedness, flat. */
@@ -423,8 +434,13 @@ export function rerunPresetFromJob(job: SimJob): OpenSimRerunPreset | null {
             manager: takeover.manager && typeof takeover.manager === 'object' ? { ...NEUTRAL_MANAGER, ...takeover.manager } : undefined,
         } : undefined,
         enableInjuries: configBool(config.enable_injuries),
+        injurySeverity: configNumber(config.injury_severity_multiplier),
+        injureBuiltTeams: configBool(config.injure_built_teams),
+        variedManagers: configBool(config.varied_managers),
+        seasonShare: configNumber(config.pct_of_games) ?? 1,
         simulatePostseason: configBool(config.simulate_postseason),
         postseasonFormat: configString(config.postseason_format),
+        seriesLengths: (config.postseason_series_lengths as SeriesLengths | undefined) ?? {},
         resume: !!config.resume_as_of_date,
         mergeRealStats: configBool(config.merge_real_stats),
         resumeFromRealPostseason: configBool(config.resume_from_real_postseason),
@@ -575,12 +591,19 @@ export type OpenSimPayload = {
     /** Any number of clubs replaced by one of the caller's own teams. Omitted/empty plays every
      *  club with its real roster. */
     takeovers?: OpenSimTakeover[];
-    games_limit?: number;
+    /** A shorter season: about this many games for each club. */
+    games_per_club?: number;
+    /** The share of the schedule to play, from Opening Day: 0.5 for half a season. */
     pct_of_games?: number;
     enable_injuries?: boolean;
     injury_severity_multiplier?: number;
+    /** With `enable_injuries`, teams taking over a club get hurt too, covered by their own bench. */
+    injure_built_teams?: boolean;
+    /** Clubs nobody is taking over get managers with habits of their own. */
+    varied_managers?: boolean;
     simulate_postseason?: boolean;
     postseason_format?: string;
+    postseason_series_lengths?: SeriesLengths;
     /** Rest-of-season projection: every club's real record as of this date (YYYY-MM-DD) seeds
      *  its simulated one, and only games after it are simulated. Omitted means a plain
      *  full-season sim, starting every club 0-0. */
@@ -965,6 +988,8 @@ export type SimLobbyMember = {
     team_id: string | null;
     team_name: string | null;
     team_abbreviation: string | null;
+    /** How they manage the club they're taking over. Only the viewer's own is sent; null is neutral. */
+    manager_preference: ManagerPreference | null;
     joined_at: string;
 };
 
@@ -980,12 +1005,19 @@ export type CreateSimLobbyPayload = {
     year: number;
     set?: string;
     seed?: number | null;
-    games_limit?: number;
+    /** A shorter season: about this many games for each club. */
+    games_per_club?: number;
+    /** The share of the schedule to play, from Opening Day: 0.5 for half a season. */
     pct_of_games?: number;
     enable_injuries?: boolean;
     injury_severity_multiplier?: number;
+    /** With `enable_injuries`, teams taking over a club get hurt too, covered by their own bench. */
+    injure_built_teams?: boolean;
+    /** Clubs nobody is taking over get managers with habits of their own. */
+    varied_managers?: boolean;
     simulate_postseason?: boolean;
     postseason_format?: string;
+    postseason_series_lengths?: SeriesLengths;
     resume_as_of_date?: string;
     merge_real_stats?: boolean;
     resume_from_real_postseason?: boolean;
@@ -1005,18 +1037,21 @@ export async function createSimLobby(payload: CreateSimLobbyPayload, token: stri
     return res.json();
 }
 
+/** Signed in, a lobby's state has the viewer's own manager style; signed out it still loads. */
+const viewerHeaders = (token?: string): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
+
 /** Resolves a join code to lobby state. Works signed out — claiming a club is the actual join
  *  action, so browsing a lobby before deciding needs no token. */
-export async function joinSimLobby(code: string): Promise<SimLobbyState | null> {
-    const res = await fetch(`${API_BASE}/sim/lobby/${encodeURIComponent(code)}/join`, { method: 'POST' });
+export async function joinSimLobby(code: string, token?: string): Promise<SimLobbyState | null> {
+    const res = await fetch(`${API_BASE}/sim/lobby/${encodeURIComponent(code)}/join`, { method: 'POST', headers: viewerHeaders(token) });
     if (res.status === 404) return null;
     if (!res.ok) await parseError(res, 'Failed to join lobby');
     return res.json();
 }
 
 /** Current lobby state — poll this (~2s) while waiting in the room. */
-export async function fetchSimLobby(lobbyId: string): Promise<SimLobbyState | null> {
-    const res = await fetch(`${API_BASE}/sim/lobby/${lobbyId}`);
+export async function fetchSimLobby(lobbyId: string, token?: string): Promise<SimLobbyState | null> {
+    const res = await fetch(`${API_BASE}/sim/lobby/${lobbyId}`, { headers: viewerHeaders(token) });
     if (res.status === 404) return null;
     if (!res.ok) await parseError(res, 'Failed to load lobby');
     return res.json();
@@ -1026,6 +1061,8 @@ export type ClaimSimLobbyPayload = {
     club_abbr: string;
     /** Omit to just follow the club rather than take it over. */
     team_id?: string;
+    /** How to manage the club being taken over. Omitted (or neutral) plays the default style. */
+    manager?: ManagerPreference;
 };
 
 export async function claimSimLobbyClub(lobbyId: string, payload: ClaimSimLobbyPayload, token: string): Promise<SimLobbyState> {

@@ -24,8 +24,8 @@ class MatchupOdds:
     def __init__(self, rules: GameRules = SEASON_RULES) -> None:
         self._pitch_rolls = self._roll_odds(PlateAppearance.PITCH_NUDGE_CHANCE, rules)
         self._swing_rolls = self._roll_odds(PlateAppearance.SWING_NUDGE_CHANCE, rules)
-        self._platoon_shift = rules.platoon_roll_adjustment
-        self._charts: dict[tuple[str, int], dict[Result, float]] = {}
+        self._rules = rules
+        self._charts: dict[tuple[str, float], dict[Result, float]] = {}
 
     @classmethod
     def _roll_odds(cls, nudge_chance: float, rules: GameRules) -> dict[int, float]:
@@ -37,21 +37,26 @@ class MatchupOdds:
                 odds[max(die + nudge, 1)] += chance / len(cls.DIE)
         return dict(odds)
 
-    def handedness(self, hitter: SimPlayer, pitcher: SimPlayer) -> int:
-        """How far the matchup's handedness moves its rolls toward the hitter (negative is toward the pitcher)."""
-        return PlateAppearance.platoon_edge(hitter, pitcher) * self._platoon_shift if self._platoon_shift else 0
+    @staticmethod
+    def _platoon_nudges(handedness: float) -> tuple[tuple[int, float], ...]:
+        """Each pip handedness can move a roll toward the hitter -> its chance."""
+        return ((0, 1 - abs(handedness)), (1 if handedness > 0 else -1, abs(handedness))) if handedness else ((0, 1.0),)
 
-    def pitcher_advantage(self, control: float, on_base: float, handedness: int = 0) -> float:
-        return sum(chance for roll, chance in self._pitch_rolls.items() if roll + control - handedness > on_base)
+    def pitcher_advantage(self, control: float, on_base: float, handedness: float = 0) -> float:
+        """`handedness` is `PlateAppearance.platoon_nudge_odds`, as it is for `chart`."""
+        return sum(
+            share * chance for nudge, share in self._platoon_nudges(handedness)
+            for roll, chance in self._pitch_rolls.items() if roll + control - nudge > on_base
+        )
 
-    def chart(self, player: SimPlayer, handedness: int = 0) -> dict[Result, float]:
-        """The chance of each result on a player's own chart. A higher swing is better for whoever's chart it is."""
-        shift = handedness if player.player_type == PlayerType.HITTER else -handedness
-        key = (player.id, shift)
+    def chart(self, player: SimPlayer, handedness: float = 0) -> dict[Result, float]:
+        """The chance of each result on a player's own chart. A higher swing is better for the hitter on either one."""
+        key = (player.id, handedness)
         if key not in self._charts:
             odds: dict[Result, float] = defaultdict(float)
-            for roll, chance in self._swing_rolls.items():
-                odds[player.result_for_roll(max(roll + shift, 1))] += chance
+            for nudge, share in self._platoon_nudges(handedness):
+                for roll, chance in self._swing_rolls.items():
+                    odds[player.result_for_roll(max(roll + nudge, 1))] += share * chance
             self._charts[key] = dict(odds)
         return self._charts[key]
 
@@ -61,11 +66,11 @@ class MatchupOdds:
         is_hitter = player.player_type == PlayerType.HITTER
         odds: dict[Result, float] = defaultdict(float)
         total = 0.0
-        own_chart: dict[int, float] = defaultdict(float)  # HANDEDNESS -> HOW OFTEN IT'S READ OFF THEIR OWN CHART
-        advantage: dict[tuple[float, int], float] = {}
+        own_chart: dict[float, float] = defaultdict(float)  # HANDEDNESS -> HOW OFTEN IT'S READ OFF THEIR OWN CHART
+        advantage: dict[tuple[float, float], float] = {}
         for opponent, weight in opponents:
             command = opponent.chart.command
-            hand = self.handedness(player, opponent) if is_hitter else self.handedness(opponent, player)
+            hand = PlateAppearance.platoon_nudge_odds(*((player, opponent) if is_hitter else (opponent, player)), self._rules)
             if (command, hand) not in advantage:
                 pitcher_edge = self.pitcher_advantage(command, player.chart.command, hand) if is_hitter else self.pitcher_advantage(player.chart.command, command, hand)
                 advantage[command, hand] = 1 - pitcher_edge if is_hitter else pitcher_edge

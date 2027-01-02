@@ -30,7 +30,7 @@ from .models import (
 from .plate_appearance import PlateAppearance
 from .player import SimPitcher
 from .result import Result
-from .rules import SEASON_RULES, GameRules
+from .rules import FIRST_EXTRA_INNING, SEASON_RULES, GameRules
 from .stats import StatCategory, Stats, real_card_id
 
 _RUNS_SCORED = StatCategory.RUNS_SCORED.value
@@ -152,6 +152,9 @@ class Game:
         # IDENTITY SO THE BATTER'S AUTOMATIC STEAL OF SECOND NEVER CARRIES ACROSS A HALF-INNING.
         self._single_plus_inning: Optional[Inning] = None
 
+        # A REAL POSTSEASON GAME, WHICH HAS NO EXTRA-INNINGS RUNNER. SET IN `setup`.
+        self.is_postseason = False
+
         # SET IN `setup`. NON-None ONLY WHEN RESUMING A GAME ALREADY IN PROGRESS.
         self.start_state: Optional[GameStartState] = None
 
@@ -172,18 +175,20 @@ class Game:
         self.home_starting_pitcher: Optional[SimGameStarter] = None
         self.away_starting_pitcher: Optional[SimGameStarter] = None
 
-    def setup(self, home_team, away_team, start_state: Optional[GameStartState] = None, postseason: bool = False, rules: Optional[GameRules] = None) -> None:
+    def setup(self, home_team, away_team, start_state: Optional[GameStartState] = None, postseason: bool = False, rules: Optional[GameRules] = None, is_exhibition: bool = False) -> None:
         """Prepare both teams and the inning stack.
 
         Args:
           start_state: Mid-game state to resume from, for taking over a real game already in
             progress. Omitted (the season/tournament path) starts from the first pitch.
           postseason: Picks the starter by rest (`SimTeam.assign_postseason_starting_pitcher`)
-            instead of the regular season's plain round robin, and gives no one the day off.
+            instead of the regular season's rotation (`RotationRule`), and gives no one the day off.
           rules: The rules `simulate` will play under, for the ones that decide who's in the lineup.
+          is_exhibition: A game outside any season, set up like a `postseason` one but not one.
         """
 
         self.plate_appearances = []
+        self.is_postseason = postseason and not is_exhibition
         for team in (home_team, away_team):
             team.is_postseason = postseason
             if rules is not None:
@@ -207,8 +212,8 @@ class Game:
                 home_team.assign_postseason_starting_pitcher(game_date=self.date)
                 away_team.assign_postseason_starting_pitcher(game_date=self.date)
             else:
-                home_team.mark_pitcher_entered(home_team.rotation.current_pitcher, 1)
-                away_team.mark_pitcher_entered(away_team.rotation.current_pitcher, 1)
+                home_team.assign_starting_pitcher(game_date=self.date)
+                away_team.assign_starting_pitcher(game_date=self.date)
             return
 
         # RESUME. THE COMPLETED HALF-INNINGS ARE REBUILT AS PLAYED FRAMES (`outs=3` IS WHAT MAKES
@@ -252,6 +257,7 @@ class Game:
         total_pa = 0
         half_inning_pa = 0
         guarded_inning = None
+        opening_inning = self.innings[-1]
         self._single_plus_inning = None
 
         while not self.is_game_over:
@@ -271,6 +277,11 @@ class Game:
                 raise self._stuck_error(inning=inning, total_pa=total_pa, half_inning_pa=half_inning_pa)
 
             team_pitching, team_hitting = self.fielding_team, self.batting_team
+            # A GAME TAKEN OVER IN PROGRESS HAS ITS RUNNERS ALREADY. PLACED HERE RATHER THAN WHEN THE INNING IS
+            # ADDED, SO THE HALF-INNING LEFT UNPLAYED AFTER A WALK-OFF STAYS EMPTY (`Inning.is_played`).
+            has_placed_runner = half_inning_pa == 1 and inning is not opening_inning and self._has_extra_inning_runner(inning)
+            if has_placed_runner:
+                team_hitting.place_extra_inning_runner(inning)
             # A CLUB TAKING THE FIELD MAKES ITS DEFENSIVE CHANGES, AND HAS TO FIELD A LEGAL DEFENSE.
             if half_inning_pa == 1:
                 self._set_defense(team_pitching, inning, controller, is_taking_field=True)
@@ -309,7 +320,10 @@ class Game:
                 choose_steals=lambda options, team=team_hitting: controller.choose_steals(team, options),
                 choose_sends=lambda options, team=team_hitting: controller.choose_sends(team, options),
                 choose_throw_target=lambda kind, options, team=team_pitching: controller.choose_throw_target(team, kind, options),
-                pitch_control_bonus=pitch_control)
+                pitch_control_bonus=pitch_control, run_margin=self.score(team_hitting) - self.score(team_pitching))
+            if has_placed_runner:
+                # THE FIRST ONE ON, SO A PINCH RUNNER IF HE WAS RUN FOR
+                plate_appearance.placed_runner = plate_appearance.runners_at_start[0]
             plate_appearance.icons_used.extend((pitcher.id, pitcher.name, icon) for icon in pitch_icons)
             if self.icons is not None:
                 self._attach_icon_hooks(plate_appearance, team_hitting, team_pitching, inning, controller)
@@ -483,6 +497,10 @@ class Game:
         """`team`'s runs so far this game."""
         return int(team.current_game_stats.totals.get(_RUNS_SCORED, 0))
 
+    def _has_extra_inning_runner(self, inning: Inning) -> bool:
+        """Whether this half-inning starts with a runner on 2nd (`GameRules.extra_inning_runner`)."""
+        return inning.inning >= FIRST_EXTRA_INNING and not self.is_postseason and self.rules.has_extra_inning_runner(self.date.year)
+
     @property
     def batting_team(self):
         """The club at bat in the current half-inning."""
@@ -535,10 +553,14 @@ class Game:
             summary=f"{inning.summary_str}  {self.away_team.name}:{away_score}|{self.home_team.name}:{home_score}  {plate_appearance.summary_str()}",
             bases_detail=[RunnerRef(id=r.id, name=r.name, base=r.base) for r in plate_appearance.runners.runners],
             scored=[
-                RunnerRef(id=r.id, name=r.name, base=4, reason=("advance" if r in plate_appearance.scored_on_advance else "swing"))
+                RunnerRef(id=r.id, name=r.name, base=4, reason=("advance" if r in plate_appearance.scored_on_advance else "swing"), pitcher_id=r.pitcher_id)
                 for r in plate_appearance.runners_scored
             ],
             retired=[RunnerRef(id=i, name=n, base=b, reason=reason) for i, n, b, reason in plate_appearance.retired_runners],
+            placed_runner=(
+                RunnerRef(id=plate_appearance.placed_runner[0], name=plate_appearance.placed_runner[1], base=plate_appearance.placed_runner[2])
+                if plate_appearance.placed_runner is not None else None
+            ),
             bases_after_steal=(
                 [RunnerRef(id=i, name=n, base=b) for i, n, b in plate_appearance.bases_snapshot_after_steal]
                 if plate_appearance.bases_snapshot_after_steal is not None else None

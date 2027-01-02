@@ -196,14 +196,6 @@ class CardBotPlayingTime:
     STARTER_IP = 75.0
     RELIEVER_IP = 30.0
 
-    # FINISHED SEASONS TOO SHORT TO HOLD TO THE FULL BASELINES, AS A SHARE OF THEM. SAME AS AUTOFILL'S `_SHORT_SEASON_FRACTION`
-    SHORT_SEASON_PROGRESS = {2020: 1 / 3}
-
-    @classmethod
-    def short_season_cases_sql(cls, year: str) -> str:
-        """`when` branches giving each short season its `season_progress`."""
-        return ' '.join(f"when {year} = {season} then {progress:.6f}" for season, progress in cls.SHORT_SEASON_PROGRESS.items())
-
     @staticmethod
     def jsonb_positions(card_data: str) -> str:
         """A card_data JSON's `positions_list` as a text[] for the helpers below."""
@@ -219,7 +211,7 @@ class CardBotPlayingTime:
 
     @classmethod
     def small_sample_sql(cls, positions: str, ip: str, pa: str) -> str:
-        """True when the side played under its baseline, scaled by `season_calc.season_progress` for in-progress and short seasons."""
+        """True when the side played under its baseline, scaled by `season_calc.season_progress` for in-progress seasons."""
         return cls._by_role(
             positions,
             starter=f"{ip} < round({cls.STARTER_IP} * season_calc.season_progress)",
@@ -4918,13 +4910,11 @@ class PostgresDB:
             cross join lateral (
                 select
                     case
-                        {short_season_cases}
                         when player_season_stats.year < extract(year from now())::int then 1.0
                         else least(1.0, greatest(0.1, (now()::date - make_date(player_season_stats.year, 4, 1))::float / 183.0))
                     end as season_progress
             ) as season_calc
-        '''.replace('{short_season_cases}', CardBotPlayingTime.short_season_cases_sql('player_season_stats.year')) \
-            .replace('{two_way_id_suffix}', two_way_id_suffix).replace('{pitcher_id_suffix}', pitcher_id_suffix) \
+        '''.replace('{two_way_id_suffix}', two_way_id_suffix).replace('{pitcher_id_suffix}', pitcher_id_suffix) \
             .replace('{small_sample_own_side}', CardBotPlayingTime.small_sample_sql(
                 CardBotPlayingTime.jsonb_positions('side.card_data'), 'player_season_stats.ip', 'player_season_stats.pa',
             )) \
@@ -14067,6 +14057,8 @@ class PostgresDB:
                     UNIQUE (lobby_id, user_id)     -- ONE CLUB PER MEMBER
                 );
             """)
+            # HOW A MEMBER TAKING OVER A CLUB MANAGES IT (`ManagerPreference`). NULL = NEUTRAL
+            cur.execute("ALTER TABLE internal.sim_lobby_member ADD COLUMN IF NOT EXISTS manager_preference JSONB;")
 
     def create_sim_lobby(self, host_user_id: str, join_code: str, year: int, showdown_set: str, config: dict) -> str:
         """Insert a new open lobby and return its id."""
@@ -14120,7 +14112,7 @@ class PostgresDB:
             return []
         rows = self.execute_query(
             """
-            SELECT m.user_id, m.club_abbr, m.team_id, m.joined_at,
+            SELECT m.user_id, m.club_abbr, m.team_id, m.joined_at, m.manager_preference,
                    t.name AS team_name, t.abbreviation AS team_abbreviation
               FROM internal.sim_lobby_member m
               LEFT JOIN internal.user_teams t ON t.team_id = m.team_id
@@ -14133,7 +14125,7 @@ class PostgresDB:
             row['team_id'] = str(row['team_id']) if row['team_id'] else None
         return rows
 
-    def claim_sim_lobby_club(self, lobby_id: str, user_id: str, club_abbr: str, team_id: str | None) -> bool:
+    def claim_sim_lobby_club(self, lobby_id: str, user_id: str, club_abbr: str, team_id: str | None, manager_preference: dict | None = None) -> bool:
         """Insert or update the caller's own claim, so a member can switch clubs/teams before
         start. Returns False (instead of raising) when another member already holds `club_abbr` -
         the `(lobby_id, club_abbr)` unique constraint catches a race the app-level check can't
@@ -14147,12 +14139,13 @@ class PostgresDB:
             try:
                 cur.execute(
                     """
-                    INSERT INTO internal.sim_lobby_member (lobby_id, user_id, club_abbr, team_id)
-                    VALUES (%s::uuid, %s, %s, %s::uuid)
+                    INSERT INTO internal.sim_lobby_member (lobby_id, user_id, club_abbr, team_id, manager_preference)
+                    VALUES (%s::uuid, %s, %s, %s::uuid, %s)
                     ON CONFLICT (lobby_id, user_id) DO UPDATE
-                       SET club_abbr = EXCLUDED.club_abbr, team_id = EXCLUDED.team_id
+                       SET club_abbr = EXCLUDED.club_abbr, team_id = EXCLUDED.team_id,
+                           manager_preference = EXCLUDED.manager_preference
                     """,
-                    (lobby_id, user_id, club_abbr, team_id),
+                    (lobby_id, user_id, club_abbr, team_id, extras.Json(manager_preference) if manager_preference else None),
                 )
             except psycopg2.errors.UniqueViolation:
                 return False

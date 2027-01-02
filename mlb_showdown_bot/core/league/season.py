@@ -443,7 +443,7 @@ class LeagueSeasonRunner:
         if team.rotation.players:
             team.rotation.pitcher_index = saved.get('rotation_index', 0) % len(team.rotation.players)
         team.consecutive_starts = dict(saved.get('consecutive_starts') or {})
-        team.playing_time = PlayingTime(saved.get('playing_time'))
+        team.playing_time = PlayingTime(saved.get('playing_time'), rest_factor=team.manager.rest_factor)
         log = saved.get('pitching_log') or {}
         team.bullpen.pitching_log = PitchingLog(
             daily_appearances={date.fromisoformat(day): ip for day, ip in (log.get('daily_appearances') or {}).items()},

@@ -125,7 +125,7 @@ class TeamMatchupSimulator:
         self.entrants = {FaceoffSide.CHALLENGER: challenger, FaceoffSide.OPPONENT: opponent}
         self.seed = seed
         self.best_of = best_of
-        self.rules = rules or GameRules.tabletop()
+        self.rules = rules or GameRules.simulated()
 
     def simulate(self) -> FaceoffResult:
         cards = {side: self._load_cards(entrant.team) for side, entrant in self.entrants.items()}

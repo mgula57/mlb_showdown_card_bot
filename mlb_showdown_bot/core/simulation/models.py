@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from enum import Enum
-from typing import Optional
+from random import Random
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -83,6 +84,14 @@ class PostseasonFormat(Enum):
             case "LCS": return 2
             case "WS": return 1
 
+    def num_games(self, round: PostseasonRound) -> int:
+        """The most games a series in `round` can go."""
+        match round:
+            case PostseasonRound.WILDCARD: return self.num_games_wildcard
+            case PostseasonRound.DIVISIONAL: return self.num_games_division
+            case PostseasonRound.CHAMPIONSHIP: return self.num_games_championship_series
+            case PostseasonRound.WORLD_SERIES: return self.num_games_world_series
+
     @property
     def num_games_wildcard(self) -> int:
         match self.value:
@@ -126,7 +135,8 @@ class PostseasonFormat(Enum):
 class ManagerPreference(BaseModel):
     """Per-run, team-wide manager tendencies for ONE club.
 
-    Every field is a 1-5 level with 3 = neutral. A neutral instance is a mathematical no-op at
+    Every field is a 1-5 level, neutral at its default: 3, or 1 for the two habits no manager has until he's
+    given them (`score_awareness`, `platoon_use`). A neutral instance is a mathematical no-op at
     every decision point it touches (each derived scalar below returns the exact constant the
     engine hardcodes today), so a sim where every club is neutral is byte-identical to one with
     no manager preferences at all. Deliberately NOT persisted to a `BuilderTeam` or a DB team
@@ -140,10 +150,24 @@ class ManagerPreference(BaseModel):
     closer_usage: int = Field(default=3, ge=1, le=5)            # 1 = save-only, 5 = earlier / non-save spots
 
     starter_leash: int = Field(default=3, ge=1, le=5)           # 1 = out at the first trouble, 5 = pitches through it
+    ace_usage: int = Field(default=3, ge=1, le=5)               # 1 = everyone takes his turn, 5 = the ace as often as he can go
+    score_awareness: int = Field(default=1, ge=1, le=5)         # 1 = runs the same whatever the score, 5 = only when it matters
+    platoon_use: int = Field(default=1, ge=1, le=5)             # 1 = ignores hands, 5 = plays every matchup. NEEDS `platoon_roll_adjustment`
+    rest_regulars: int = Field(default=3, ge=1, le=5)           # 1 = plays them every day, 5 = rests them often
+    bench_use: int = Field(default=3, ge=1, le=5)               # 1 = sticks with his starters, 5 = goes to the bench. NEEDS `sim_substitutions`
+    small_ball: int = Field(default=3, ge=1, le=5)              # 1 = hardly ever, 5 = any excuse to. NEEDS `bunts_and_walks`
 
     @property
     def is_neutral(self) -> bool:
-        return all(level == 3 for level in self.model_dump().values())
+        return self == NEUTRAL_MANAGER
+
+    @classmethod
+    def varied(cls, rng: Random) -> 'ManagerPreference':
+        """A manager with habits of his own, mostly mild ones (`SeasonSimulationConfig.varied_managers`)."""
+        return cls(**{
+            name: rng.choices(range(1, 6), weights=(1, 3, 4, 3, 1) if field.default == 3 else (4, 3, 3, 2, 1))[0]
+            for name, field in cls.model_fields.items()
+        })
 
     # DERIVED SCALARS - EACH RETURNS ITS EXACT NO-OP VALUE AT LEVEL 3, SO THE NEUTRAL CASE IS AN
     # IDENTITY FOR EVERY DECISION POINT (SEE `PlateAppearance` / `SimPitcher` / `Bullpen`).
@@ -184,6 +208,70 @@ class ManagerPreference(BaseModel):
         {1-3: 9, 4: 8, 5: 7}"""
         return 9 - max(0, self.closer_usage - 3)
 
+    @property
+    def dominant_start_chance(self) -> float:
+        """The chance each batter that a starter who's dealing stays in past his IP.
+        {1: 0.05, 2: 0.20, 3: 0.35, 4: 0.50, 5: 0.65}"""
+        return 0.35 + (self.starter_leash - 3) * 0.15
+
+    @property
+    def rotation_by_rest(self) -> Optional[bool]:
+        """Whether his regular-season starters go by rest, so days off skip the back of the rotation. None leaves
+        it to the rules (`GameRules.rotation`). {1-2: False, 3: None, 4-5: True}"""
+        return None if self.ace_usage == 3 else self.ace_usage > 3
+
+    def days_between_starts(self, is_postseason: bool) -> int:
+        """Days from one start to the next before he'd start a man again. 5 is 4 days' rest, and 4 is short rest.
+        Postseason {1: 7, 2: 6, 3: 5, 4-5: 4}, regular season {1-4: 5, 5: 4}"""
+        if is_postseason:
+            return max(8 - self.ace_usage, 4)
+        return 4 if self.ace_usage == 5 else 5
+
+    def _by_score(self, run_margin: int, inning: int) -> tuple[float, float]:
+        """How far gone the game is and how tight it is late, 0 to 1 each, as much as he cares. `run_margin` is his
+        club's lead (below 0, behind)."""
+        weight = (self.score_awareness - 1) / 4
+        lopsided = min(max(abs(run_margin) - 3, 0) / 3, 1.0)
+        return weight * lopsided, weight * (inning >= 7 and abs(run_margin) <= 1)
+
+    def steal_score_factor(self, run_margin: int, inning: int) -> float:
+        """Multiplies how often he sends a runner to steal. At 5, never with a margin of 6, and half again as often in
+        a one-run game late."""
+        lopsided, tight = self._by_score(run_margin, inning)
+        return (1.0 - lopsided) * (1.0 + 0.5 * tight)
+
+    def send_threshold(self, run_margin: int, inning: int) -> float:
+        """The odds of being safe he wants before sending a runner for an extra base: `advance_probability_threshold`,
+        up to 0.25 more in a lopsided game and 0.05 less in a one-run game late."""
+        lopsided, tight = self._by_score(run_margin, inning)
+        return self.advance_probability_threshold + 0.25 * lopsided - 0.05 * tight
+
+    @property
+    def platoon_ops(self) -> float:
+        """OPS he adds to a hitter with the platoon advantage, and takes from one without it, when he picks who plays.
+        {1: 0, 2: 0.010, 3: 0.020, 4: 0.030, 5: 0.040}, so at 5 it's a real-life split of 80 points."""
+        return (self.platoon_use - 1) * 0.010
+
+    @property
+    def platoon_reliever_weight(self) -> float:
+        """How much better a reliever fits for having the same hand as everyone due up. {1: 0 ... 5: 0.20}"""
+        return (self.platoon_use - 1) * 0.05
+
+    @property
+    def rest_factor(self) -> float:
+        """Multiplies his regulars' days off. {1: 0.0, 2: 0.5, 3: 1.0, 4: 1.5, 5: 2.0}"""
+        return (self.rest_regulars - 1) * 0.5
+
+    @property
+    def sub_gain_factor(self) -> float:
+        """Multiplies how much better a bench player has to be to come in. {1: 2.0, 2: 1.5, 3: 1.0, 4: 0.7, 5: 0.4}"""
+        return 1.0 + (3 - self.bench_use) * (0.5 if self.bench_use < 3 else 0.3)
+
+    @property
+    def small_ball_ops(self) -> float:
+        """OPS he bends by to call a bunt or an intentional walk. {1: -0.08, 2: -0.04, 3: 0.0, 4: 0.04, 5: 0.08}"""
+        return (self.small_ball - 3) * 0.040
+
 
 NEUTRAL_MANAGER = ManagerPreference()
 
@@ -214,9 +302,12 @@ class SeasonSimulationConfig(BaseModel):
     year: int
     set: Set = Set._2000
     pct_of_games: Optional[float] = None
-    games_limit: Optional[int] = None
+    games_limit: Optional[int] = None       # LEAGUE-WIDE GAMES, EVERY CLUB'S COMBINED
+    games_per_club: Optional[int] = None    # THE SAME LIMIT AS GAMES FOR EACH CLUB, ON AVERAGE
     simulate_postseason: bool = True
     postseason_format: PostseasonFormat = PostseasonFormat.DYNAMIC
+    # MOST GAMES A SERIES CAN GO, FOR ROUNDS THAT DON'T PLAY THE FORMAT'S. A ROUND THE FORMAT DOESN'T HAVE IS IGNORED.
+    postseason_series_lengths: dict[PostseasonRound, Literal[1, 3, 5, 7]] = {}
     seed: Optional[int] = None
 
     # THE RULES EVERY GAME OF THE SEASON AND POSTSEASON IS PLAYED UNDER (`rules.py`), HANDEDNESS
@@ -254,11 +345,13 @@ class SeasonSimulationConfig(BaseModel):
     rebuild_cards: bool = False
 
     # 40-MAN ROSTER / INJURIES. REAL-SEASON TEAMS ONLY - BUILDER/TOURNAMENT TEAMS KEEP THEIR
-    # USER-DEFINED ROSTERS AND ARE NEVER SUBJECT TO ROSTER LIMITS OR INJURIES.
+    # USER-DEFINED ROSTERS, NEVER SUBJECT TO ROSTER LIMITS, OR TO INJURIES UNLESS `injure_built_teams`.
     active_roster_size: int = 26
     full_roster_size: int = 40
     enable_injuries: bool = False
     injury_severity_multiplier: float = 1.0  # SCALES EVERY PLAYER'S HAZARD. 0.0 DISABLES INJURIES.
+    # WITH `enable_injuries`, TEAMS TAKING OVER A CLUB GET HURT TOO (`BuiltRoster`), COVERED BY THEIR OWN BENCH.
+    injure_built_teams: bool = False
 
     # CUSTOM LEAGUE / TOURNAMENT MODE. WHEN POPULATED, SIMULATES A ROUND ROBIN
     # BETWEEN THE SUBMITTED TEAMS INSTEAD OF A REAL MLB SEASON.
@@ -334,10 +427,12 @@ class SeasonSimulationConfig(BaseModel):
     # MANAGER PREFERENCE. PER-RUN ONLY - NEVER PERSISTED TO A BuilderTeam OR A DB TEAM ROW.
     # `manager_preference` PAIRS WITH `takeover_team` (A TEAM CHALLENGE RUN); `manager_preferences`
     # PAIRS WITH `takeovers` (AN OPEN SIM), KEYED BY THE SAME ERA-CORRECT SCHEDULE ABBREVIATION.
-    # A CLUB WITH NO ENTRY (EVERY REAL CLUB, ALWAYS) PLAYS NEUTRAL, WHICH IS A NO-OP. USE
+    # A CLUB WITH NO ENTRY (EVERY REAL CLUB, UNLESS `varied_managers`) PLAYS NEUTRAL, WHICH IS A NO-OP. USE
     # `all_manager_preferences` TO READ EITHER FORM.
     manager_preference: Optional[ManagerPreference] = None
     manager_preferences: dict[str, ManagerPreference] = {}
+    # EVERY CLUB NOBODY TOOK OVER GETS A MANAGER WITH HABITS OF HIS OWN (`ManagerPreference.varied`).
+    varied_managers: bool = False
 
     @property
     def all_manager_preferences(self) -> dict[str, ManagerPreference]:
@@ -517,6 +612,9 @@ class RunnerRef(BaseModel):
     name: str
     base: int
     reason: str = ""
+    # `GameLogEntry.scored` ONLY: THE PITCHER CHARGED WITH THE RUN. EMPTY WHEN IT'S NOBODY'S (`placed_runner`), None ON
+    # LOGS WRITTEN BEFORE THIS EXISTED. A PINCH RUNNER CAN'T BE TRACED BACK TO WHO LET HIS MAN ON WITHOUT IT.
+    pitcher_id: Optional[str] = None
 
 
 class RunnerRollLog(BaseModel):
@@ -567,6 +665,9 @@ class GameLogEntry(BaseModel):
     bases_detail: list[RunnerRef] = Field(default_factory=list)
     scored: list[RunnerRef] = Field(default_factory=list)
     retired: list[RunnerRef] = Field(default_factory=list)
+    # THE RUNNER PUT ON 2ND TO START THIS HALF-INNING (`GameRules.extra_inning_runner`), ON ITS FIRST PLATE
+    # APPEARANCE ONLY. HE NEVER BATTED HIS WAY ON, SO A REPLAY HAS NO EARLIER PLAY TO FIND HIM IN.
+    placed_runner: Optional[RunnerRef] = None
     # POST-PHASE BASE SNAPSHOTS FOR A REPLAY THAT ANIMATES BASERUNNING APART FROM THE SWING. SAME
     # SHAPE AS `bases_detail`, EMITTED ONLY WHEN THAT PHASE ACTUALLY MOVED SOMEONE SO SIMPLE PLAYS
     # AND OLDER STORED SIMS STAY BYTE-FOR-BYTE THE SAME (None = "no split needed, use one beat").
@@ -610,7 +711,7 @@ class BoxScoreBatter(BaseModel):
     name: str = ""
     position: str = ""
     batting_order: int = 0
-    is_substitute: bool = False   # ALWAYS False - THE SIM HAS NO POSITION-PLAYER SUBSTITUTIONS
+    is_substitute: bool = False   # CAME IN FOR THE PLAYER LISTED BEFORE HIM IN THE SAME SPOT IN THE ORDER
     is_in_lineup: bool = True
     stats: BoxScoreBattingStats = BoxScoreBattingStats()
 

@@ -13,10 +13,11 @@ import { BetaBadge } from '../shared/BetaBadge';
 import { fetchUserTeams, type TeamSummary } from '../../api/userTeams';
 import {
     fetchSimSeasonList, fetchSimSeasonTeams, fetchSimFreeAgents, fetchSimJob, rerunPresetFromJob, SimAlreadyRunningError,
-    type SimFreeAgent, type TakeoverClub, type OpenSimPayload, type CreateSimLobbyPayload, type OpenSimRerunPreset,
+    type SimFreeAgent, type TakeoverClub, type OpenSimPayload, type CreateSimLobbyPayload, type OpenSimRerunPreset, type PostseasonRoundKey, type SeriesLengths,
 } from '../../api/sim';
 
 import { Heading } from '../shared/Heading';
+import { ChoiceRow } from '../shared/ChoiceRow';
 import { Eyebrow } from '../shared/Eyebrow';
 import { buttonClass } from '../shared/buttonStyles';
 import { PageSubtitle } from '../shared/PageSubtitle';
@@ -43,8 +44,13 @@ const SIM_SETTINGS_STORAGE_KEY = 'simSetup.engineSettings';
 type PersistedSimSettings = {
     set?: string;
     enableInjuries?: boolean;
+    injurySeverity?: number;
+    injureBuiltTeams?: boolean;
+    variedManagers?: boolean;
+    seasonShare?: number;
     simulatePostseason?: boolean;
     postseasonFormat?: string;
+    seriesLengths?: SeriesLengths;
     tradeDeadlineEnabled?: boolean;
     tradeDeadlineRespectsStandings?: boolean;
     regressSmallSampleStats?: boolean;
@@ -77,6 +83,39 @@ const POSTSEASON_FORMAT_OPTIONS = [
     { value: 'LCS', label: 'Pre-Wild-Card (Division/Championship/World Series only)' },
     { value: 'WS', label: 'World Series only' },
 ];
+
+const SEASON_SHARE_OPTIONS = [
+    { id: 1, label: 'Full' },
+    { id: 0.5, label: 'Half' },
+    { id: 0.25, label: 'Quarter' },
+];
+
+const INJURY_SEVERITY_OPTIONS = [
+    { id: 0.5, label: 'Light' },
+    { id: 1, label: 'Realistic' },
+    { id: 2, label: 'Heavy' },
+];
+
+const ROUND_LABELS: Record<PostseasonRoundKey, string> = {
+    WC: 'Wild Card', DIV: 'Division Series', CS: 'Championship Series', WS: 'World Series',
+};
+const POSTSEASON_ROUNDS = Object.keys(ROUND_LABELS) as PostseasonRoundKey[];
+
+/** The format's own length for a round. */
+const USUAL_LENGTH = '';
+const SERIES_LENGTH_OPTIONS = [
+    { value: USUAL_LENGTH, label: 'Usual length' },
+    ...[1, 3, 5, 7].map(games => ({ value: String(games), label: games === 1 ? 'One game' : `Best of ${games}` })),
+];
+
+/** The rounds a format plays, matching `PostseasonFormat` on the server. */
+function roundsInFormat(format: string, year: number | null): PostseasonRoundKey[] {
+    const firstRound = {
+        WS: 3, LCS: 2, WC1: 1, WC2: 0, WC3: 0,
+        DYNAMIC: year === null || year >= 2012 ? 0 : year >= 1995 ? 1 : year >= 1969 ? 2 : 3,
+    }[format] ?? 0;
+    return POSTSEASON_ROUNDS.slice(firstRound);
+}
 
 type Props =
     | {
@@ -132,6 +171,11 @@ export function SeasonSimSetupForm(props: Props) {
     const [manager, setManager] = useState<ManagerPreference>(NEUTRAL_MANAGER);
 
     const [enableInjuries, setEnableInjuries] = useState(() => loadPersistedSimSettings().enableInjuries ?? true);
+    const [injurySeverity, setInjurySeverity] = useState(() => loadPersistedSimSettings().injurySeverity ?? 1);
+    const [injureBuiltTeams, setInjureBuiltTeams] = useState(() => loadPersistedSimSettings().injureBuiltTeams ?? false);
+    const [variedManagers, setVariedManagers] = useState(() => loadPersistedSimSettings().variedManagers ?? false);
+    const [seasonShare, setSeasonShare] = useState(() => loadPersistedSimSettings().seasonShare ?? 1);
+    const [seriesLengths, setSeriesLengths] = useState<SeriesLengths>(() => loadPersistedSimSettings().seriesLengths ?? {});
     const [simulatePostseason, setSimulatePostseason] = useState(() => loadPersistedSimSettings().simulatePostseason ?? true);
     const [postseasonFormat, setPostseasonFormat] = useState(() => loadPersistedSimSettings().postseasonFormat ?? 'DYNAMIC');
     const [resumeEnabled, setResumeEnabled] = useState(false);
@@ -154,11 +198,11 @@ export function SeasonSimSetupForm(props: Props) {
     // manager profile scoped to "never saved to the team").
     useEffect(() => {
         savePersistedSimSettings({
-            set, enableInjuries, simulatePostseason, postseasonFormat,
+            set, enableInjuries, injurySeverity, injureBuiltTeams, variedManagers, seasonShare, simulatePostseason, postseasonFormat, seriesLengths,
             tradeDeadlineEnabled, tradeDeadlineRespectsStandings,
             regressSmallSampleStats,
         });
-    }, [set, enableInjuries, simulatePostseason, postseasonFormat, tradeDeadlineEnabled, tradeDeadlineRespectsStandings, regressSmallSampleStats]);
+    }, [set, enableInjuries, injurySeverity, injureBuiltTeams, variedManagers, seasonShare, simulatePostseason, postseasonFormat, seriesLengths, tradeDeadlineEnabled, tradeDeadlineRespectsStandings, regressSmallSampleStats]);
 
     const [starting, setStarting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -177,6 +221,11 @@ export function SeasonSimSetupForm(props: Props) {
     function applyPresetSettings(preset: OpenSimRerunPreset) {
         if (preset.set) setSet(preset.set);
         if (preset.enableInjuries !== undefined) setEnableInjuries(preset.enableInjuries);
+        if (preset.injurySeverity !== undefined) setInjurySeverity(preset.injurySeverity);
+        if (preset.injureBuiltTeams !== undefined) setInjureBuiltTeams(preset.injureBuiltTeams);
+        if (preset.variedManagers !== undefined) setVariedManagers(preset.variedManagers);
+        if (preset.seasonShare !== undefined) setSeasonShare(preset.seasonShare);
+        if (preset.seriesLengths) setSeriesLengths(preset.seriesLengths);
         if (preset.simulatePostseason !== undefined) setSimulatePostseason(preset.simulatePostseason);
         if (preset.postseasonFormat) setPostseasonFormat(preset.postseasonFormat);
         setResumeEnabled(!!preset.resume);
@@ -322,6 +371,12 @@ export function SeasonSimSetupForm(props: Props) {
     // A taken-over club plays the user's own roster, so nobody can sign there.
     const signingClubs = takeoverEnabled ? sortedClubs.filter(club => club.abbreviation !== takeoverReplaces) : sortedClubs;
 
+    // A season picked up from real results plays what's left of the real one
+    const canShortenSeason = !resumeEnabled && !resumePostseasonEnabled;
+    // Series already under way keep their real lengths
+    const roundsToSet = resumePostseasonEnabled ? [] : roundsInFormat(postseasonFormat, year);
+    const hasBuiltTeams = isLobby || takeoverEnabled;
+
     async function handleSubmit() {
         if (year === null) return;
         if (!isLobby && takeoverEnabled && !takeoverTeamId) {
@@ -340,12 +395,16 @@ export function SeasonSimSetupForm(props: Props) {
             const engineSettings = {
                 year, set,
                 seed: undefined,
-                games_limit: undefined,
                 enable_injuries: enableInjuries,
-                // Injury severity isn't user-configurable for now — the backend defaults to 1.0 (realistic).
-                injury_severity_multiplier: undefined,
+                injury_severity_multiplier: enableInjuries ? injurySeverity : undefined,
+                injure_built_teams: (enableInjuries && hasBuiltTeams && injureBuiltTeams) || undefined,
+                varied_managers: variedManagers || undefined,
+                pct_of_games: canShortenSeason && seasonShare < 1 ? seasonShare : undefined,
                 simulate_postseason: simulatePostseason,
                 postseason_format: simulatePostseason ? postseasonFormat : undefined,
+                postseason_series_lengths: simulatePostseason
+                    ? Object.fromEntries(roundsToSet.filter(round => seriesLengths[round]).map(round => [round, seriesLengths[round]]))
+                    : undefined,
                 resume_as_of_date: resumeEnabled ? new Date().toISOString().slice(0, 10) : undefined,
                 merge_real_stats: resumeEnabled ? mergeRealStats : undefined,
                 resume_from_real_postseason: resumePostseasonEnabled || undefined,
@@ -457,11 +516,40 @@ export function SeasonSimSetupForm(props: Props) {
                     description="Players on each club's 40-man can hit the IL and get replaced by call-ups, calibrated to how durable each player really was that season. Regular-season games only."
                     isEnabled={enableInjuries}
                     onToggle={() => setEnableInjuries(v => !v)}
+                >
+                    <ChoiceRow label="How often" options={INJURY_SEVERITY_OPTIONS} value={injurySeverity} onChange={setInjurySeverity} />
+                    {hasBuiltTeams && (
+                        <SimSettingToggle
+                            label="Injuries on built teams"
+                            description="Teams you build get hurt too, each player about as often as is typical for his role. The bench fills in, and one starter at most is out at a time."
+                            isEnabled={injureBuiltTeams}
+                            onToggle={() => setInjureBuiltTeams(v => !v)}
+                        />
+                    )}
+                </SimSettingToggle>
+
+                {canShortenSeason && (
+                    <div className="flex flex-col gap-2 rounded-card border border-form-element bg-secondary p-3">
+                        <ChoiceRow
+                            label="Season length"
+                            options={SEASON_SHARE_OPTIONS}
+                            value={seasonShare}
+                            onChange={setSeasonShare}
+                            hint={`The schedule from Opening Day, cut short.${tradeDeadlineEnabled && seasonShare < 1 ? ' It ends before the trade deadline, so nobody is traded.' : ''}`}
+                        />
+                    </div>
+                )}
+
+                <SimSettingToggle
+                    label="Varied managers"
+                    description="Every club nobody is taking over gets a manager with habits of his own: how much he runs, how long he sticks with a starter, and the rest."
+                    isEnabled={variedManagers}
+                    onToggle={() => setVariedManagers(v => !v)}
                 />
 
                 <SimSettingToggle
                     label="Simulate postseason"
-                    description="Play out a the playoffs after game 162."
+                    description="Play out the playoffs after the regular season."
                     isEnabled={simulatePostseason}
                     onToggle={() => setSimulatePostseason(v => !v)}
                 >
@@ -471,6 +559,17 @@ export function SeasonSimSetupForm(props: Props) {
                         selectedOption={postseasonFormat}
                         onChange={setPostseasonFormat}
                     />
+                    <div className="grid grid-cols-2 gap-3">
+                        {roundsToSet.map(round => (
+                            <FormDropdown
+                                key={round}
+                                label={ROUND_LABELS[round]}
+                                options={SERIES_LENGTH_OPTIONS}
+                                selectedOption={String(seriesLengths[round] ?? USUAL_LENGTH)}
+                                onChange={games => setSeriesLengths(({ [round]: _, ...rest }) => (games === USUAL_LENGTH ? rest : { ...rest, [round]: Number(games) }))}
+                            />
+                        ))}
+                    </div>
                 </SimSettingToggle>
 
                 <SimSettingToggle

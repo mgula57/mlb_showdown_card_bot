@@ -78,7 +78,7 @@ def setup_game(home: SimTeam, away: SimTeam, game_number: int = 1, game_date: da
         home_team_name=home.name, away_team_name=away.name,
         home_team_game_number=game_number, away_team_game_number=game_number,
     )
-    game.setup(home_team=home, away_team=away, postseason=True)
+    game.setup(home_team=home, away_team=away, postseason=True, is_exhibition=True)
     return game
 
 

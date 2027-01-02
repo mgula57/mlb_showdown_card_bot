@@ -21,6 +21,9 @@ from .runners import Runner
 OUT_OF_POSITION_FIELDING = -1
 NO_POSITION_FIELDING = -2
 
+# OPS A POINT OF FIELDING IS WORTH TO THE SIM'S MANAGER WHEN HE WEIGHS ONE PLAYER AGAINST ANOTHER
+OPS_PER_FIELDING = 0.020
+
 # THE EIGHT SPOTS IN THE FIELD.
 FIELD_SLOTS = (PositionSlot.CA, PositionSlot._1B, PositionSlot._2B, PositionSlot._3B, PositionSlot.SS, PositionSlot.LF, PositionSlot.CF, PositionSlot.RF)
 
@@ -94,6 +97,11 @@ class SimPlayer(BaseModel):
     def real_ops(self) -> Optional[float]:
         value = self.card.stats.get('onbase_plus_slugging', None)
         return float(value) if value is not None else None
+
+    @property
+    def projected_ops(self) -> float:
+        """What his card hits like, as the lineup and the sim's manager rate him. 0 when it has no projection."""
+        return float(self.card.projected.get('onbase_plus_slugging', 0) or 0)
 
     @property
     def player_type(self) -> PlayerType:
@@ -215,9 +223,8 @@ _RUNS_PER_INNING = 3.0
 
 # A STARTER WHO'S REACHED HIS IP ALLOWANCE WITH A CLEAN-ISH LINE GETS A CHANCE EACH PA TO STAY
 # IN RATHER THAN COMING OUT RIGHT ON SCHEDULE, SIMULATING A MANAGER LETTING A GUY WHO'S DEALING
-# KEEP GOING.
+# KEEP GOING (`ManagerPreference.dominant_start_chance`).
 _DOMINANT_RUNS_ALLOWED_MAX = 1
-_EXTENSION_CHANCE_PER_PA = 0.35
 
 # WITHOUT A LONG-HORIZON THROTTLE, A RELIEVER WHOSE PROJECTION EDGES OUT THE REST OF THE STAFF
 # (INCLUDING PURE SMALL-SAMPLE NOISE FROM A FEW-GAME CALLUP - SEE `Roster.select` IN roster.py)
@@ -245,9 +252,13 @@ class SimPitcher(SimPlayer):
     # INNINGS EARNED BACK THIS GAME WITH HIS CY ICON (A 1-2-3 INNING EACH). ONLY A GAME PLAYED WITH
     # ICONS (`icons.IconBook`) EVER SETS IT.
     icon_bonus_ip: int = 0
+    # INNINGS THIS START COSTS HIM FOR COMING BACK EARLY. ONLY A MANAGER WHO CHOOSES SHORT REST PAYS IT
+    # (`SimTeam._start_by_rest`): A STAFF WITH NOBODY RESTED NEVER HAS.
+    short_rest_ip: int = 0
 
     # SEASON-LONG ROTATION STATE, NOT CLEARED BY `reset()` BELOW - `Rotation.starter_for_date`
-    # READS THESE ACROSS GAMES TO PICK POSTSEASON STARTERS BY REST. UNUSED IN THE REGULAR SEASON.
+    # READS THESE ACROSS GAMES TO PICK POSTSEASON STARTERS BY REST, AND EVERY STARTER UNDER
+    # `RotationRule.REST`. A STRICT-TURN REGULAR SEASON LEAVES THEM ALONE.
     last_start_date: Optional[date] = None
     postseason_starts: int = 0
 
@@ -276,14 +287,14 @@ class SimPitcher(SimPlayer):
         """His IP less 1 for every 3 runs charged to him (the rulebook's expert innings pitched),
         from the pitch after the third run. Can go below 0. An IP 7 pitcher who has given up 12
         runs pitches as an IP 3, so he's at -2 in the 5th. Plus any innings his CY icon has earned."""
-        return self.ip - self.runs_allowed // 3 + self.icon_bonus_ip
+        return self.ip - self.short_rest_ip - self.runs_allowed // 3 + self.icon_bonus_ip
 
     @property
     def is_starter(self) -> bool:
         """Whether he started this game. The tolerance is for a takeover's derived start (see `fatigue_penalty`)."""
         return self.start_inning is not None and abs(self.start_inning - 1) < 1e-6
 
-    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None, run_leash: int = 0, slack: Optional[float] = None) -> bool:
+    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None, run_leash: int = 0, slack: Optional[float] = None, dominant_start_chance: float = 0.35) -> bool:
         """Args:
           ip_adjustment: Innings added to the fatigue threshold by the manager's bullpen hook.
             Negative pulls a starter sooner; 0.0 (a neutral manager) is the original behavior.
@@ -293,6 +304,7 @@ class SimPitcher(SimPlayer):
           run_leash: Extra runs the manager lets a starter give up. Negative pulls him sooner.
           slack: Extra runs the situation earns a starter (`SimTeam.starter_slack`). None judges him
             by his runs alone. Neither this nor `run_leash` means anything for a reliever.
+          dominant_start_chance: The chance each batter that a starter who's dealing stays in past his IP.
         """
         ip_pitched = self.innings_pitched(inning)
         if not self.is_starter:
@@ -306,19 +318,19 @@ class SimPitcher(SimPlayer):
         if is_early_disaster or is_sustained_shelling:
             return True
 
-        threshold = self.ip + ip_adjustment + (slack or 0) / _RUNS_PER_INNING
+        threshold = self.ip - self.short_rest_ip + ip_adjustment + (slack or 0) / _RUNS_PER_INNING
         if ip_pitched < threshold:
             return (ip_pitched + int(max(0, self.runs_allowed - run_leash) / _RUNS_PER_INNING)) >= threshold
 
         # DEALING: a starter who's reached his allowance with a clean-ish line earns a per-PA
         # chance to stay in rather than coming out right on schedule.
         is_dominant_starter = self.is_starter and self.runs_allowed <= _DOMINANT_RUNS_ALLOWED_MAX
-        if is_dominant_starter and rng is not None and rng.random() < _EXTENSION_CHANCE_PER_PA:
+        if is_dominant_starter and rng is not None and rng.random() < dominant_start_chance:
             return False
 
         return True
 
-    def situational_fit(self, ops_index: int, total_pitchers: int, run_diff: int, inning: int, recent_ip: float, is_save_situation: bool = False, is_closer: bool = False, closer_nonsave_fit_multiplier: float = 0.5, season_games: int = 0, season_games_avg: float = 0.0) -> float:
+    def situational_fit(self, ops_index: int, total_pitchers: int, run_diff: int, inning: int, recent_ip: float, is_save_situation: bool = False, is_closer: bool = False, closer_nonsave_fit_multiplier: float = 0.5, season_games: int = 0, season_games_avg: float = 0.0, workload_scale: float = 1.0) -> float:
         """ Creates a situational fit rating, 1.0 being the best and 0.0 the worst fit
 
         Factors:
@@ -330,6 +342,7 @@ class SimPitcher(SimPlayer):
           recent_ip: Innings this pitcher has thrown in the last few days.
           season_games: This pitcher's appearances so far this season.
           season_games_avg: The bullpen's average appearances so far this season.
+          workload_scale: How heavily `recent_ip` weighs (`FreshArmsRule`). 0 ignores it.
         """
 
         staff_pct_rank = 1 - ( (ops_index + 1) / total_pitchers )
@@ -342,7 +355,7 @@ class SimPitcher(SimPlayer):
         game_completion_score_min = 0.4
         game_completion_score = ( (1.0 - game_completion_score_min) * (1 - abs(game_rp_completion_pct - staff_pct_rank)) ) + game_completion_score_min
 
-        rest_multiplier = 1 - min(recent_ip / 3.1, 0.9)
+        rest_multiplier = 1 - min(recent_ip / 3.1 * workload_scale, 0.9)
 
         # REDUCE LIKELIHOOD OF PITCHING THE CLOSER IN A NON-SAVE SITUATION. THE MANAGER'S CLOSER
         # USAGE SETS HOW MUCH (`closer_nonsave_fit_multiplier` DEFAULTS TO 0.5, THE OLD CONSTANT).
@@ -362,5 +375,6 @@ class SimPitcher(SimPlayer):
         self.end_inning = None
         self.runs_allowed = 0
         self.icon_bonus_ip = 0
+        self.short_rest_ip = 0
         self.team_runs_at_entry = 0
         self.opp_runs_at_entry = 0

@@ -1,11 +1,11 @@
 /**
- * @fileoverview The user's saved game rules, on the Account page. New live games and Faceoffs start
+ * @fileoverview The user's saved game rules, on the Account page. New games and season sims start
  * from them, and each game's setup can still change them for that game.
  */
 import { useState } from "react";
 import { FaDiceD20 } from "react-icons/fa6";
 
-import { changedRuleKeys, defaultChoices, rulesForKind, type RuleChoices } from "../../api/gameRules";
+import { changedRuleKeys, defaultChoices, rulesForKinds, type GameKind, type RuleChoices } from "../../api/gameRules";
 import { useFeature } from "../../hooks/useFeature";
 import { useGameRules } from "../../hooks/useGameRules";
 import { useAuth } from "../auth/AuthContext";
@@ -26,9 +26,9 @@ export default function GameRulesSettings() {
     const [edited, setEdited] = useState<RuleChoices | null>(null);
     const hasLiveGames = useFeature("live_games");
     const hasFaceoffs = useFeature("faceoffs");
-    // Without a tabletop game to play, every rule is for season sims: no need to say which.
-    const hasTabletopGames = hasLiveGames || hasFaceoffs;
-    const gameNames = [hasLiveGames && "live games", hasFaceoffs && "Faceoffs", "season sims"].filter((name) => name !== false);
+    // Live games have rules of their own, which mean nothing to someone who can't play them.
+    const gameKinds: GameKind[] = hasLiveGames ? ["season", "simulated", "tabletop"] : ["season", "simulated"];
+    const gameNames = [hasLiveGames && "live games", hasFaceoffs && "Faceoffs", "game sims", "season sims"].filter((name) => name !== false);
     const draft = edited ?? savedChoices;
     const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -62,7 +62,7 @@ export default function GameRulesSettings() {
                 <GameRulesFieldsSkeleton rows={5} />
             ) : (
                 <div className="flex flex-col gap-5">
-                    <GameRulesFields showScope={hasTabletopGames} catalog={hasTabletopGames ? catalog : rulesForKind(catalog, "season")} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
+                    <GameRulesFields showScope catalog={rulesForKinds(catalog, gameKinds)} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />
                     {saveError && <InlineError>{saveError}</InlineError>}
                     <div className="flex flex-wrap items-center gap-2">
                         <button

@@ -1,5 +1,5 @@
 /**
- * @fileoverview The rules one game is played under, in a setup modal (Play Live, Faceoff), with
+ * @fileoverview The rules one game is played under, in a setup modal (Play Live, Faceoff, a game sim), with
  * `useGameRulesForGame` holding them. It starts from the user's saved rules (Account page) and
  * shows them as plates; "Change for this game" opens the editor without touching what's saved. With
  * `isExpanded` (a rules modal of its own) the editor's sections show from the start, no plates.

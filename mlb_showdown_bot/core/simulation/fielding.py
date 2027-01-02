@@ -109,7 +109,7 @@ class FieldingTally:
             outs = play.total_outs - sum(attempt.result == Result.OUT for attempt in play.advance_attempts)
             target = play.send_chance.target
             self._record_run(FieldingGroup.OUTFIELD, play.send_chance, play.advance_attempts, bases, outs,
-                             lambda fielding: float(play.probability_of_advance(fielding, target) >= play.manager.advance_probability_threshold))
+                             lambda fielding: float(play.probability_of_advance(fielding, target) >= play.send_threshold))
 
     def _record_run(self, group: FieldingGroup, chance: Roll, attempts: list[Roll], bases: set[int], outs: int, goes: Callable[[int], float]) -> None:
         """A runner who could try for the next base, and what came of it. `goes` is how often he tries against a rating."""

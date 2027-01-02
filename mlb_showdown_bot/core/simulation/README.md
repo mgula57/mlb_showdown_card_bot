@@ -28,9 +28,9 @@ these lives in the code.
 ### The at-bat is entirely chart-driven
 
 Every outcome comes from two 1-20 rolls read off the two `ShowdownPlayerCard`s in play — nothing
-else. A card's printed `hand` (L/R) is carried through to `SimPlayer`, but the simulation never
-reads it: there is no platoon logic anywhere in `core/simulation`, so a card performs identically
-against a lefty or a righty, and lineups are never built with handedness stacking in mind. Whatever
+else. By default a card's `hand` is never read, so it performs identically against a lefty or a righty.
+`GameRules.platoon_roll_adjustment` nudges some of both rolls by hand (`PlateAppearance.PLATOON_NUDGE_CHANCE`), and only then does a manager's `platoon_use` weigh
+hands in the lineup, pinch hitters and relievers (`SimTeam.platoon_ops`). Whatever
 context (park, league, matchup history) is baked into a card's chart at generation time is the only
 context that reaches the sim — there's no live park factor, weather, or crowd/travel effect applied
 during a game.
@@ -44,7 +44,7 @@ up to ~35% of swing rolls and ~15% of pitch rolls, and the wider the swing the r
 `SimPlayer.result_for_roll` clamps it to the chart's best (highest) listed result.
 
 The only place any *strategic* choice enters a game is the manager-tendency layer (`ManagerPreference`
-— steal aggression, starter leash, bullpen hook, baserunner send thresholds, closer usage), and that only
+— running, the staff, the lineup and the bench; `SeasonSimulationConfig.varied_managers` draws one for every real club), and that only
 shifts *decisions*, never the fairness rolls above. A neutral manager is an exact no-op.
 
 ### Baserunning is pure matchup arithmetic, with a few situational thumbs on the scale
@@ -86,9 +86,10 @@ Relievers always go by the older rule.
 
  A starter who's still spotless and within his
 printed limit is never flagged tired, no matter how deep into the game he's gone — a great outing can
-run long. There is also no explicit "days of rest between starts" requirement for a starting
-rotation — `Rotation` just advances round-robin one slot per team-game regardless of the calendar gap
-between those games.
+run long. There is also no "days of rest between starts" requirement by default — `Rotation` just advances
+round-robin one slot per team-game regardless of the calendar gap between those games.
+`GameRules.rotation` can switch the regular season to the postseason's selection by rest
+(`SimTeam.assign_starting_pitcher`), and a manager's `ace_usage` overrides it for his own club.
 
 Relief pitcher selection (`Bullpen.suggested_reliever`) is scored, not rules-based: each available
 reliever gets a 0-1 "situational fit" score built from how well the score margin and inning match
@@ -110,9 +111,10 @@ automatically shorter expected gap than every other position, i.e. rest more oft
 how good the individual catcher is). Builder teams don't use that rating. Their set
 lineup plays, with a day off for each regular once he's started more than his share of games and the bench can cover
 him (`playing_time.py`). `GameRules.bench_usage` scales the days off, and `GameRules.real_playing_time` sets the share
-by the games he really played instead of by points and position. Nobody sits in the postseason. They also have no
-injuries at all (`SimTeam.roster` stays `None` for a builder team, which every rest/injury
-code path treats as "not applicable").
+by the games he really played instead of by points and position. Nobody sits in the postseason. They have no
+injuries (`SimTeam.roster` stays `None`, which every rest/injury code path treats as "not applicable") unless a
+season sim sets `injure_built_teams`, which gives a takeover team a `BuiltRoster`: its own bench and staff cover for whoever's
+hurt, and nobody is called up. League seasons don't have it.
 
 ### Roster construction is coverage-first, not best-players-available
 
@@ -236,7 +238,8 @@ per-game stat bookkeeping. Built one of three ways:
   (see below), then wraps the result. Gets a year-aware color identity from `shared.Team`.
 - **`from_builder_team`** — a user's `team_builder.Team`. Honors its explicit lineup/rotation/
   bullpen role assignments (`SP1`-`SP5`, `CL`, etc.) verbatim rather than auto-selecting. No
-  `Roster` (`self.roster` stays `None`) — builder teams have no 40-man, no injuries, no callups.
+  `Roster` (`self.roster` stays `None`) — builder teams have no 40-man and no callups, and injuries only through
+  `BuiltRoster`.
   That `None` is the scope guard every roster/injury-aware code path checks.
 - **`from_mlb_game_roster`** — one side of a real MLB game (`mlb_game.py`). Pins the announced
   lineup when known, falls back to auto-fill otherwise.
@@ -270,6 +273,7 @@ Only real-season teams get one. Two responsibilities:
 - `Rotation` is a positional round-robin (`pitcher_index`) advanced once per team-game.
 - `Bullpen.suggested_reliever` picks a reliever using save-situation logic for the closer and a
   situational-fit score (leverage, score tightness, recent workload) for everyone else.
+  `Bullpen.rested_ids` settles who's available at all, from the `reliever_*` rules.
 - `PositionEligibility` is the shared "who can play where" logic used by both roster selection
   and in-game lineup filling, keyed off each card's `positions_and_defense`.
 

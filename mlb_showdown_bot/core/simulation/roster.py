@@ -13,6 +13,7 @@ from ..shared.player_position import PlayerSubType, PositionSlot, PositionSlotPa
 from .models import Transaction, TransactionType
 from .player import SimPitcher, SimPlayer
 from .player_group import PositionEligibility
+from .playing_time import LINEUP_SIZE, PlayingTime
 
 if TYPE_CHECKING:
     from .team import SimTeam
@@ -563,7 +564,6 @@ class Roster:
     # ------------------------------------------------------------------
 
     def place_on_il(self, team: 'SimTeam', player: SimPlayer, group: PositionSlotParent, game_date: date, il_days: int) -> None:
-        return_date = game_date + timedelta(days=il_days)
         rotation_slot_index: Optional[int] = None
         replacement: Optional[SimPlayer] = None
 
@@ -592,6 +592,14 @@ class Roster:
             if replacement is not None:
                 team.position_players.append(replacement)
 
+        self._record_injury(player, group, game_date, il_days, replacement=replacement, rotation_slot_index=rotation_slot_index)
+
+    def _record_injury(
+        self, player: SimPlayer, group: PositionSlotParent, game_date: date, il_days: int,
+        replacement: Optional[SimPlayer] = None, rotation_slot_index: Optional[int] = None, no_replacement_detail: str = "no replacement available",
+    ) -> None:
+        """Put him on the IL's books, and log it with the callup it took."""
+        return_date = game_date + timedelta(days=il_days)
         games_missed_estimate = round(il_days * self._games_per_day)
         self.injured[player.id] = InjuredPlayer(
             player=player, injured_on=game_date, return_date=return_date, group=group,
@@ -606,7 +614,7 @@ class Roster:
             group=group, il_days=il_days, return_date=return_date, games_missed=games_missed_estimate,
             related_player_id=replacement.id if replacement is not None else None,
             related_player_name=replacement.name if replacement is not None else None,
-            detail="" if replacement is not None else "NO REPLACEMENT AVAILABLE",
+            detail="" if replacement is not None else no_replacement_detail,
         ))
         if replacement is not None:
             self.transactions.append(Transaction(
@@ -685,6 +693,10 @@ class Roster:
             if replacement is not None:
                 self.position_reserves.append(replacement)
 
+        self._record_activation(injured, game_date, replacement)
+
+    def _record_activation(self, injured: InjuredPlayer, game_date: date, replacement: Optional[SimPlayer] = None) -> None:
+        """Log his return, and the option of whoever filled in for him."""
         self.transactions.append(Transaction(
             date=game_date, team=self.team_name, type=TransactionType.ACTIVATION,
             player_id=injured.player.id, player_name=injured.player.name, position=_position_string(injured.player),
@@ -760,3 +772,90 @@ class Roster:
             group=PositionSlotParent.BENCH, detail=detail,
         ))
         return pick
+
+
+class BuiltRoster(Roster):
+    """Injuries for a team someone built, which has no 40-man to call anyone up from.
+
+    Its own bench covers a hurt regular, the next starter takes a hurt one's turn, and the bullpen pitches a man
+    short. An injury nobody could cover doesn't happen. Drafted cards come from any season and any length of one,
+    so everyone runs his role's typical risk instead of one read off his real games.
+    """
+
+    MIN_BULLPEN = 3
+    # STARTERS WHO CAN BE OUT AT ONCE
+    MAX_STARTERS_OUT = 1
+
+    def __init__(self, team: 'SimTeam') -> None:
+        selection = RosterSelection(position_players=[], rotation=[], bullpen=[], position_reserves=[], sp_reserves=[], rp_reserves=[])
+        super().__init__(team_name=team.name, selection=selection, enable_injuries=True, is_preseason=True)
+        self._closer_id = team.bullpen.closer_id
+        # THE LINEUP AS IT WAS SET, WHICH A FILL-IN JOINS ONLY WHILE HE'S NEEDED: ID -> (SPOT IN THE FIELD, IN THE ORDER)
+        self._set_lineup = {p.id: (p.preset_position_slot, p.preset_lineup_spot) for p in team.position_players}
+
+    @property
+    def reserves(self) -> list[SimPlayer]:
+        """Whoever is hurt: still on the team, just not playing."""
+        return [injured.player for injured in self.injured.values()]
+
+    def place_on_il(self, team: 'SimTeam', player: SimPlayer, group: PositionSlotParent, game_date: date, il_days: int) -> None:
+        fill_in: Optional[SimPlayer] = None
+        if group == PositionSlotParent.ROTATION:
+            if len(team.rotation.unavailable_ids) >= self.MAX_STARTERS_OUT or len(team.rotation.available_players) < 2:
+                return
+            team.rotation.unavailable_ids = team.rotation.unavailable_ids | {player.id}
+        elif group == PositionSlotParent.BULLPEN:
+            if len(team.bullpen.players) <= self.MIN_BULLPEN:
+                return
+            team.bullpen.remove_player(player.id)
+        else:
+            remaining = [p for p in team.position_players if p.id != player.id]
+            lineup = self._lineup_without({*self.injured, player.id}, remaining)
+            if lineup is None:
+                return
+            fill_in = next((p for p in remaining if p.id in lineup and p.preset_position_slot is None), None)
+            team.position_players = remaining
+            self._apply_lineup(team, lineup)
+            team.consecutive_starts.pop(player.id, None)
+        self._record_injury(player, group, game_date, il_days, no_replacement_detail=f"{fill_in.name} fills in" if fill_in is not None else "")
+
+    def activate(self, team: 'SimTeam', injured: InjuredPlayer, game_date: date, skip_demote_ids: Optional[set[str]] = None) -> None:
+        player = injured.player
+        del self.injured[player.id]
+        if injured.group == PositionSlotParent.ROTATION:
+            team.rotation.unavailable_ids = team.rotation.unavailable_ids - {player.id}
+        elif injured.group == PositionSlotParent.BULLPEN:
+            team.bullpen.add_player(player)
+            if player.id == self._closer_id:
+                team.bullpen.closer_id = player.id
+        else:
+            team.position_players.append(player)
+            lineup = self._lineup_without(set(self.injured), team.position_players)
+            if lineup is not None:
+                self._apply_lineup(team, lineup)
+        self._record_activation(injured, game_date)
+
+    def _lineup_without(self, hurt_ids: set[str], players: list[SimPlayer]) -> Optional[dict[str, tuple[PositionSlot, Optional[int]]]]:
+        """The set lineup with the bench covering everyone in `hurt_ids`: player id -> (spot, spot in the order).
+        A fill-in bats where the man he's in for did. None when someone can't be covered, or there's no set lineup."""
+        by_id = {p.id: p for p in players}
+        regulars = {pid: spots for pid, spots in self._set_lineup.items() if spots[0] is not None}
+        if len(regulars) != LINEUP_SIZE:
+            return None
+        slots = {pid: slot for pid, (slot, _) in regulars.items() if pid in by_id}
+        orders = {pid: order for pid, (_, order) in regulars.items() if pid in by_id}
+        bench = sorted((p for p in players if p.id not in regulars), key=lambda p: p.points, reverse=True)
+        for hurt_id in (pid for pid in regulars if pid in hurt_ids):
+            slot, order = regulars[hurt_id]
+            fill_in, moves = PlayingTime.cover(slot, slots, [by_id[pid] for pid in slots], bench)
+            if fill_in is None:
+                return None
+            slots.update(moves)
+            orders[fill_in.id] = order
+            bench.remove(fill_in)
+        return {pid: (slot, orders[pid]) for pid, slot in slots.items()}
+
+    @staticmethod
+    def _apply_lineup(team: 'SimTeam', lineup: dict[str, tuple[PositionSlot, Optional[int]]]) -> None:
+        for player in team.position_players:
+            player.preset_position_slot, player.preset_lineup_spot = lineup.get(player.id, (None, None))

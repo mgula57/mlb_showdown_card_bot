@@ -96,7 +96,8 @@ class PlateAppearanceNarrator:
     @property
     def description(self) -> str:
         """The full sentence, in the order the events actually happened."""
-        parts = [f"{name} {_ICON_PHRASES[icon]}." for _, name, icon in self.pa.icons_used if icon in _ICON_PHRASES]
+        parts = [f"{self.pa.placed_runner[1]} starts on 2nd."] if self.pa.placed_runner is not None else []
+        parts.extend(f"{name} {_ICON_PHRASES[icon]}." for _, name, icon in self.pa.icons_used if icon in _ICON_PHRASES)
         parts.extend(self._steal_sentences())
         if not self.pa.swing.is_empty():
             parts.append(self._batter_sentence())

@@ -33,7 +33,10 @@ export function liveEdgeOf(state: LiveGameState): SimTimelineLiveEdge | undefine
     const batter = pending?.hitter_id ?? state.sides[sides.batting].due_up_id;
     // A send is decided with the ball in play on the field, as a send's throw is rolled.
     const awaiting = pending?.decision === "send" ? "advance" : pending?.roll === "swing" || pending?.roll === "advance" ? pending.roll : null;
+    const runnerId = state.sides[sides.batting].runner_ids?.[0] ?? (pending?.roll === "steal" ? pending.runner_id : undefined);
     return {
+        // Only read before anyone has batted in the half-inning, when a runner on can only be one it started with.
+        placedRunner: state.play_in_progress?.placed_runner ? undefined : ref(state, runnerId),
         inning: state.situation.inning,
         isTop: state.situation.is_top,
         batter: ref(state, batter),

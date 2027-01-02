@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { FaSpinner, FaPlay, FaRightFromBracket, FaCopy, FaCheck, FaUserGroup } from 'react-icons/fa6';
 import FormDropdown from '../customs/FormDropdown';
+import ManagerStyleFields from './ManagerStyleFields';
+import { NEUTRAL_MANAGER, managerPayload, type ManagerPreference } from '../../api/manager';
 import {
     fetchSimSeasonTeams, claimSimLobbyClub, leaveSimLobby, startSimLobby, fetchSimLobby,
     SimAlreadyRunningError, type SimLobbyState, type TakeoverClub,
@@ -40,17 +42,25 @@ export function SimLobbyRoom({ lobbyId, initialState, token, userId, onRunning, 
     const [error, setError] = useState<string | null>(null);
     const [clubs, setClubs] = useState<TakeoverClub[]>([]);
     const [userTeams, setUserTeams] = useState<TeamSummary[] | null>(null);
-    const [claimClub, setClaimClub] = useState('');
-    const [claimTeamId, setClaimTeamId] = useState('');
+    // The claim being edited; null keeps what the member already has
+    const [editedClub, setClaimClub] = useState<string | null>(null);
+    const [editedTeamId, setClaimTeamId] = useState<string | null>(null);
+    const [editedManager, setManager] = useState<ManagerPreference | null>(null);
     const [claiming, setClaiming] = useState(false);
     const [starting, setStarting] = useState(false);
     const [codeCopied, setCodeCopied] = useState(false);
     const cancelled = useRef(false);
     const handedOff = useRef(false);
+    // Read by the poll, so a refreshed token doesn't restart it
+    const tokenRef = useRef(token);
+    useEffect(() => { tokenRef.current = token; }, [token]);
 
     const lobby = state?.lobby;
     const isHost = !!userId && lobby?.host_user_id === userId;
     const myMember = state?.members.find(m => m.user_id === userId);
+    const claimClub = editedClub ?? myMember?.club_abbr ?? '';
+    const claimTeamId = editedTeamId ?? myMember?.team_id ?? '';
+    const manager = editedManager ?? { ...NEUTRAL_MANAGER, ...myMember?.manager_preference };
 
     // Poll lobby state while the room is open. Hands off to the running job the moment it isn't.
     useEffect(() => {
@@ -59,7 +69,7 @@ export function SimLobbyRoom({ lobbyId, initialState, token, userId, onRunning, 
 
         async function poll() {
             try {
-                const next = await fetchSimLobby(lobbyId);
+                const next = await fetchSimLobby(lobbyId, tokenRef.current);
                 if (cancelled.current) return;
                 if (!next) {
                     setError('This lobby no longer exists — it may have expired.');
@@ -118,8 +128,14 @@ export function SimLobbyRoom({ lobbyId, initialState, token, userId, onRunning, 
         setClaiming(true);
         setError(null);
         try {
-            const next = await claimSimLobbyClub(lobbyId, { club_abbr: claimClub, team_id: claimTeamId || undefined }, token);
+            const next = await claimSimLobbyClub(lobbyId, {
+                club_abbr: claimClub, team_id: claimTeamId || undefined,
+                manager: claimTeamId ? managerPayload(manager) : undefined,
+            }, token);
             setState(next);
+            setClaimClub(null);
+            setClaimTeamId(null);
+            setManager(null);
         } catch (err: unknown) {
             setError(errorMessage(err));
         } finally {
@@ -239,22 +255,30 @@ export function SimLobbyRoom({ lobbyId, initialState, token, userId, onRunning, 
                         <FormDropdown
                             label="Club"
                             options={availableClubs.map(club => ({ label: `${club.name} (${club.wins}-${club.losses})`, value: club.abbreviation }))}
-                            selectedOption={claimClub || myMember?.club_abbr || ''}
+                            selectedOption={claimClub}
                             onChange={setClaimClub}
                             placeholder="Select a club"
                         />
                         <FormDropdown
                             label="Take over with (optional)"
                             options={[{ label: 'Follow only', value: '' }, ...(userTeams ?? []).map(team => ({ label: `${team.name} (${team.abbreviation})`, value: team.team_id }))]}
-                            selectedOption={claimTeamId || myMember?.team_id || ''}
+                            selectedOption={claimTeamId}
                             onChange={setClaimTeamId}
                             disabled={userTeams === null}
                         />
                     </div>
+                    {claimTeamId && (
+                        <ManagerStyleFields
+                            value={manager}
+                            onChange={setManager}
+                            description="How your team plays its games. Only you can see it."
+                            disabled={claiming}
+                        />
+                    )}
                     <button
                         type="button"
                         onClick={handleClaim}
-                        disabled={claiming || !(claimClub || myMember)}
+                        disabled={claiming || !claimClub}
                         className={buttonClass('primary', 'sm', 'self-start')}
                     >
                         {claiming ? <FaSpinner className="animate-spin text-[10px]" /> : <FaCheck className="text-[10px]" />}

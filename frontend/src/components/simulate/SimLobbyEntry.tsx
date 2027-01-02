@@ -49,7 +49,7 @@ export function SimLobbyEntry({ token, onEnterLobby, onBack, initialMode }: Prop
         setBusy(true);
         setError(null);
         try {
-            const state = await joinSimLobby(code);
+            const state = await joinSimLobby(code, token);
             if (!state) {
                 setError('No lobby found for that code — it may have expired.');
                 return;

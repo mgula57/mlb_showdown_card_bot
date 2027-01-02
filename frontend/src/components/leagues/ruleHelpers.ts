@@ -1,5 +1,5 @@
 import { LEAGUE_AWARDS, leagueGameRules, type League, type LeagueRuleUpdate, type LeagueRulesSnapshot, type LeagueSeason, type LeagueSettings, type LeagueVisibility } from '../../api/leagues';
-import { ruleValueLabel, type RuleDescriptor } from '../../api/gameRules';
+import { chosenRuleValue, ruleValueLabel, type RuleDescriptor } from '../../api/gameRules';
 import { cleanPlayerFilters } from '../../domain/playerFilters';
 import { setHasIcons, setOptionsForSource } from '../../domain/teamSets';
 import type { ReleaseEditionOption } from '../../hooks/useReleaseEditionOptions';
@@ -114,7 +114,7 @@ export function leagueRuleRows({ settings, showdown_set: showdownSet, edition_id
         },
         ...(simCatalog ?? []).map((rule): LeagueRuleRow => {
             const isInSet = isSimRuleInSet(rule, showdownSet);
-            const value = (isInSet ? leagueGameRules(settings)[rule.key] : undefined) ?? rule.default;
+            const value = isInSet ? chosenRuleValue(rule, leagueGameRules(settings)) : rule.default;
             return { group: 'Simulation', label: rule.label, value: ruleValueLabel(rule, value), summary: rule.summary, isDetail: !isInSet };
         }),
     ];

@@ -647,6 +647,11 @@ class PitchingLog(BaseModel):
         totals = self.recent_ip_by_pitcher(game_date=game_date, days_back=days_back)
         return {pid: ip for pid, ip in totals.items() if ip >= ip_cutoff}
 
+    def pitcher_ids_used_daily(self, game_date: date, days: int) -> set[str]:
+        """Pitchers who appeared on every one of the `days` days before `game_date`."""
+        by_day = [set(self.daily_appearances.get(game_date - timedelta(days=offset), {})) for offset in range(1, days + 1)]
+        return set.intersection(*by_day) if by_day else set()
+
 
 # ------------------------------------------------------------------------
 # REAL LIFE REFERENCE DATA (real_stats/*.csv)

@@ -74,9 +74,9 @@ without enough real playing time to be a meaningful sample don't make either gro
 A season-takeover team doesn't get its own new schedule — it's dropped directly into a real club's
 slot, taking over that club's exact schedule, division, and opponents for the year. A takeover team 
 skips the 40-man/injury system entirely — your lineup, rotation, and bullpen play exactly as you 
-built them, with no auto-resting and no auto-swapping.
-
-*Planned for a future update:* if the user adds a team of >= 30 players, it will apply injuries and call ups.
+built them. A season sim can opt that team into injuries: its own bench covers a hurt regular, the next starter
+takes a hurt one's turn, and the bullpen pitches a man short. An injury nobody on the team could cover
+doesn't happen.
 
 ### 🩹 Step 6: Injury profiles get calibrated (optional)
 
@@ -138,9 +138,10 @@ remaining OPS again); then **5th** (best remaining slugging); and finally **6th 
 simply the next-best OPS left in the shrinking pool.
 
 **Pitchers get a rest check of their own before each game, separate from the hitters' rest scores
-above.** A starter's turn is a fixed round robin all regular season long — whoever's next in the
+above.** By default, a starter's turn is a fixed round robin all regular season long — whoever's next in the
 rotation order starts, full stop, with no check on how many actual days off he's had (a 5-man
-rotation naturally lands on 4 days' rest anyway whenever the schedule has no off days). Relievers
+rotation naturally lands on 4 days' rest anyway whenever the schedule has no off days). The *Rotation on off
+days* rule can switch that to October's way, by rest, so days off skip the back of the rotation. Relievers
 work differently: any reliever who threw 2+ innings in the last 2 calendar days is pulled from
 consideration entirely for that day's bullpen; everyone else still takes a soft penalty to how well
 he "fits" a situation, scaled by how many innings he's thrown in the last 3 days (up to a 90%
@@ -151,9 +152,14 @@ his own separate penalty — his fit score is cut in half outside of a 9th-innin
 situation — so he's naturally kept fresh for when a real save chance shows up. (Exactly what counts
 as a "save situation" in the sim is covered in Part 3.)
 
+**Bullpen rest is adjustable.** The numbers above are the defaults. Four rules change them: how many innings earn
+a day off (or no limit), how many days back they're counted, how many days in a row a reliever can pitch,
+and how much recent work counts when the sim picks between the arms who are available. Strict limits can leave
+nobody rested some days, and then whoever is on the mound stays in.
+
 **User built teams skip the roster machinery, not the daily rest system.** There's no 40-man, no
-reserve pool, and no injuries for a builder team — its roster is exactly what the user assembled,
-full stop. But its *lineup* still runs through the same daily rest-score algorithm described above:
+reserve pool, and no injuries for a builder team unless the season turns them on — its roster is exactly what the
+user assembled. But its *lineup* still runs through the same daily rest-score algorithm described above:
 a builder team's designated starters just get a large flat bonus added to their rest score, big
 enough that they almost always win their slot, but not infinite — after enough games in a row
 without a break, a bench player's fresher rest score can eventually outweigh that bonus, and the
@@ -181,7 +187,8 @@ wins and losses never bleed back into the "real" 162-game record.
 
 If the postseason is turned on, brackets are generated using that year's actual format — Wild
 Card, LCS, straight to the World Series, whatever was really used that season (or you can force a
-specific format). Each round is its own best-of series played with the exact same game engine.
+specific format). Each round is its own best-of series played with the exact same game engine. You can also set any
+round's length yourself: 1, 3, 5, or 7 games.
 
 *Planned for a future update:* standings tie breaker logic is not currently included. If 2 teams end up with the same record, it will randomly choose one of them as the team that advances. Era specific tie breaker logic will be added later.
 
@@ -227,10 +234,14 @@ the situational rules layered around it.
 ### 📋 Before the first pitch: the nine are locked in
 
 Once the day's lineup and batting order are set (Part 2), they're frozen for the whole game.
-There are **no in-game substitutions for position players** — no pinch hitters, no pinch runners,
-no defensive replacements, no double switches. The nine who start are the nine who finish.
+By default there are **no in-game substitutions for position players**: the nine who start are the nine who finish.
 
-That's also why team defense is worked out once, up front, and then reused on every play:
+Turn on the *In-game substitutions* rule and the sim uses its bench late in close games. From the 7th it pinch hits
+for a weak bat when tied or behind by up to 4 runs. From the 8th it pinch runs for a slow tying or go-ahead runner, and
+brings in up to two better gloves at a time to protect a lead of 1 to 3. It only brings in players who can field
+the spot they're taking, and it keeps its last catcher on the bench for catching.
+
+Team defense is worked out up front, again after any change, and then reused on every play:
 
 - **Infield defense** is the sum of the 1B, 2B, 3B, and SS fielding ratings, each read at the
   position that player is actually playing today. It's what turns double plays.
@@ -240,8 +251,6 @@ That's also why team defense is worked out once, up front, and then reused on ev
 
 A player playing out of position brings whatever rating his card has at that spot, which is often
 none at all, so his team's defense gets weaker for the day.
-
-*Planned for a future update:* proper in game substitutions for pinch running and pinch hitting.
 
 ### 🔁 The order of one plate appearance
 
@@ -277,9 +286,10 @@ with bigger rolls (ex: +3) getting rarer the bigger they are. This is a stand-in
 *Planned for a future update:* Strategy Cards will be added as an option, replacing the random +/-.
 
 **Handedness, when a run turns it on, rides along on that exact same roll** rather than being a
-separate mechanic — the platoon nudge and the random wobble are just added together before either
+separate mechanic — the platoon nudge and the random wobble are added together before either
 roll is compared to anything. By default handedness does nothing at all — a card performs
-identically against a lefty or a righty. However when turned on, the nudge is fixed at one pip: it pushes the
+identically against a lefty or a righty. However when turned on, it nudges
+1 roll in 8 by a pip (or 2 or 3 in 8, at the higher settings), about a real-life split of 65 points of OPS a step. It pushes the
 swing roll a notch toward the hitter when he has the platoon advantage (batting opposite the
 pitcher's throwing hand — which is why a switch-hitter always counts as advantaged) and a notch
 toward the pitcher when they share a hand, and it does the same to the pitch roll that decides who's
@@ -340,6 +350,8 @@ chance of being safe is roughly *(his speed minus the defense's rating) ÷ 20*.
 - A real MLB season's actual stolen-base rate scales how often steals get *attempted* that year —
   a high-steal era plays out with visibly more stolen-base attempts than a low-steal one, rather
   than every season running at the same fixed rate.
+- The *Stealing* rule can drop that scaling, so every season runs alike, or leave only the steals the cards give: the
+  1B+ and the SB icon.
 
 **Double plays:** on a ground ball with a runner on first and fewer than two outs, the lead runner
 is always forced at second. Then the team's combined infield defense plus a d20 roll is checked
@@ -352,7 +364,8 @@ wiped off the board.
 single, scoring from second on a single, scoring from first on a double, and tagging up from third
 (or from second to third) on a fly ball.
 
-- Only one runner is ever sent on a play. If third base is occupied after the hit, the runner on
+- By default only one runner is sent on a play. (With the *Extra bases* rule on any number, every runner who's
+  a good enough bet goes, the defense throws at the one it's likeliest to get, and the rest are safe.) If third base is occupied after the hit, the runner on
   third is the one who might go home. If third is open, the runner on second might go to third.
   The batter himself never stretches a hit.
 - The runner goes up against the combined outfield defense.
@@ -397,7 +410,7 @@ he's already pitched in the last few days. The bullpen is ranked from best to wo
 opponent OPS his card projects to allow, or by the roles the user assigned on a builder team), and
 the fit score pairs the best arms with close games late, and the weaker arms with blowouts and
 early innings. A pitcher who threw 2+ innings in the last two days gets filtered out of
-consideration entirely. None of this reads recent *results* — a reliever coming off three straight
+consideration entirely (or whatever your bullpen rest rules say instead). None of this reads recent *results* — a reliever coming off three straight
 blown outings is exactly as available as one who's been lights-out. Only workload matters, never a
 hot or cold streak.
 
@@ -434,8 +447,9 @@ in.
   played.
 - **Walk-offs end it immediately.** The moment the home team takes the lead in the 9th or later,
   the game is over, even mid-inning.
-- **Extra innings go as long as needed.** There are no ties, and no automatic runner on second
-  in extras, whatever era is being played.
+- **Extra innings go as long as needed.** There are no ties. The *Extra-innings runner* rule, off by default, starts
+  every half-inning from the 10th with the last batter of the inning before on second, either always or only in
+  seasons from 2020 on. If he scores, no pitcher is charged. The postseason never has him.
 
 ### 📺 Taking over a real game in progress
 
@@ -449,19 +463,30 @@ unchanged.
 
 ### 🎛️ The manager dial
 
-Every other decision above is fixed — but a run can assign each club its own "manager" with one to
-five settings for how aggressive it plays. Every club starts at the neutral middle setting:
+A run can also give each club its own "manager", with habits set from one to five. Every club starts with a
+neutral one:
 
 - **Steal aggression** raises or lowers how often runners try to steal.
 - **Baserunning aggression** moves the "send him" line for extra bases up or down from the neutral
   50/50.
 - **Bullpen hook** pulls tiring pitchers up to an inning sooner, or leaves them in up to an inning
   longer.
+- **Starter leash** lets a starter give up up to 2 more or fewer runs before he's pulled, and changes how often one
+  who's dealing stays in past his IP.
+- **Ace usage** decides who starts. Low settings keep everyone in turn. At 4, days off skip the back of the rotation and
+  starters come back on short rest in October. At 5 they do all season. Chosen short rest costs a start 2 innings of IP a day.
+- **Running by the score** starts at 1, where he runs the same whatever the score. Higher settings ease off when the game is
+  lopsided (from a 4-run margin, and fully by 6) and run a little more in a one-run game from the 7th.
+- **Platooning** also starts at 1, where hands are ignored. Higher settings weigh them more when he sets the lineup, pinch hits
+  and picks a reliever. It needs the *Handedness* rule.
+- **Resting regulars** runs from never giving regulars a day off to twice the usual.
+- **Bench use** sets how much better a bench player has to be to come in, and needs the *In-game substitutions* rule.
+- **Small ball** sets how readily he bunts and walks hitters on purpose, and needs the *Bunts and intentional walks* rule.
 - **Closer usage** changes how often the closer is used outside a save situation. At the top two
   settings, a save situation also starts earlier, in the 8th or even the 7th inning.
 
-A neutral (middle) setting for all four is a complete no-op — it plays exactly like a run with no
-manager settings at all. This only ever shifts *decisions* (should we even try), never the
+The starting settings are a complete no-op — they play exactly like a run with no manager settings at all.
+*Varied managers* gives every real club nobody took over habits of its own. This only ever shifts *decisions* (should we even try), never the
 underlying fairness of the dice roll that decides whether the attempt succeeds.
 
 ### 🚫 What the engine deliberately does not model
@@ -470,9 +495,10 @@ A few things are left out on purpose, not by oversight. Some will be added at a 
 
 - No momentum, no "clutch," no hot streaks or slumps beyond what's already reflected in a player's
   printed chart.
-- No errors or unearned runs.
-- No in-game position-player substitutions: no pinch hitters, pinch runners, or defensive
-  replacements.
-- No matchup-based pitching changes. A pitcher only leaves because he's tired or getting hit hard.
-- No sacrifice bunts, intentional walks, hit-and-runs, or pickoffs.
-- No automatic extra-innings runner, and no tie games.
+- No errors, and no unearned runs but the extra-innings runner's.
+- No matchup-based pitching changes. A pitcher only leaves because he's tired or getting hit hard, though a manager who
+  platoons weighs hands when he picks who comes in.
+- No hit-and-runs or pickoffs, and no tie games.
+
+And some things it only does when a rule turns them on: in-game substitutions, sacrifice bunts and intentional walks, and
+the extra-innings runner.

@@ -32,7 +32,7 @@ class PostseasonSeries:
     def __init__(
         self, id: str, league: str, round: PostseasonRound, format: PostseasonFormat, start_date: date,
         home_team: SimTeam, away_team: SimTeam, prior_round_seed_matchup: list[int] = [],
-        seed_home_wins: int = 0, seed_away_wins: int = 0,
+        seed_home_wins: int = 0, seed_away_wins: int = 0, length: Optional[int] = None,
     ) -> None:
         self.id = id
         self.league = league
@@ -51,11 +51,7 @@ class PostseasonSeries:
         # CHAMPIONSHIP / WORLD SERIES rounds only, then trimmed to the winner's contributors in
         # `as_result`. None everywhere else.
         self.series_stats: Optional[PlayerStatsGroup] = None
-        match round:
-            case PostseasonRound.WILDCARD: self.length = format.num_games_wildcard
-            case PostseasonRound.DIVISIONAL: self.length = format.num_games_division
-            case PostseasonRound.CHAMPIONSHIP: self.length = format.num_games_championship_series
-            case PostseasonRound.WORLD_SERIES: self.length = format.num_games_world_series
+        self.length = length or format.num_games(round)
 
         self.generate_games_list()
 
@@ -171,10 +167,13 @@ class Postseason:
         self, year: int, standings: Standings, format: PostseasonFormat, start_date: date,
         collect_box_score: bool = False, rules: GameRules = SEASON_RULES,
         real_bracket: Optional[RealPostseasonBracket] = None, keep_innings: bool = True,
+        series_lengths: Optional[dict[PostseasonRound, int]] = None,
     ) -> None:
         self.year = year
         self.standings = standings
         self.format = self.default_format_for_year(year=year) if format == PostseasonFormat.DYNAMIC else format
+        # ROUNDS THAT DON'T PLAY THE FORMAT'S LENGTH
+        self.series_lengths = series_lengths or {}
         self.start_date = start_date
         self.collect_box_score = collect_box_score
         self.rules = rules
@@ -259,8 +258,8 @@ class Postseason:
                     wild_card_team.playoff_seeding = 4
 
                     # SETUP SERIES
-                    division_series_1 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=self.start_date, home_team=team_divisional_1, away_team=wild_card_team)
-                    division_series_2 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=self.start_date, home_team=team_divisional_2, away_team=team_divisional_3)
+                    division_series_1 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=self.start_date, home_team=team_divisional_1, away_team=wild_card_team)
+                    division_series_2 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=self.start_date, home_team=team_divisional_2, away_team=team_divisional_3)
                     self.add_series(round=PostseasonRound.DIVISIONAL, series_list=[division_series_1, division_series_2])
 
             case PostseasonFormat.WILDCARD_2:
@@ -274,8 +273,8 @@ class Postseason:
                     team_divisional_1.playoff_seeding = 1
                     team_divisional_2.playoff_seeding = 2
                     team_divisional_3.playoff_seeding = 3
-                    division_series_1 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=None, home_team=team_divisional_1, away_team=None, prior_round_seed_matchup=[4,5])
-                    division_series_2 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=None, home_team=team_divisional_2, away_team=team_divisional_3)
+                    division_series_1 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=None, home_team=team_divisional_1, away_team=None, prior_round_seed_matchup=[4,5])
+                    division_series_2 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=None, home_team=team_divisional_2, away_team=team_divisional_3)
                     self.add_series(round=PostseasonRound.DIVISIONAL, series_list=[division_series_1, division_series_2])
 
                     # 2 WILD CARD TEAMS PLAY 1 GAME SERIES
@@ -285,7 +284,7 @@ class Postseason:
                     wild_card_team_2 = non_division_winning_teams_sorted[1]
                     wild_card_team_1.playoff_seeding = 4
                     wild_card_team_2.playoff_seeding = 5
-                    wild_card_series = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.WILDCARD, format=self.format, start_date=self.start_date, home_team=wild_card_team_1, away_team=wild_card_team_2)
+                    wild_card_series = self._series(league=league, round=PostseasonRound.WILDCARD, start_date=self.start_date, home_team=wild_card_team_1, away_team=wild_card_team_2)
                     self.add_series(round=PostseasonRound.WILDCARD, series_list=[wild_card_series])
 
             case PostseasonFormat.WILDCARD_3:
@@ -300,8 +299,8 @@ class Postseason:
                     team_divisional_1.playoff_seeding = 1
                     team_divisional_2.playoff_seeding = 2
                     wild_card_1.playoff_seeding = 3
-                    division_series_1 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=None, home_team=team_divisional_1, away_team=None, prior_round_seed_matchup=[4,5])
-                    division_series_2 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.DIVISIONAL, format=self.format, start_date=None, home_team=team_divisional_2, away_team=None, prior_round_seed_matchup=[3,6])
+                    division_series_1 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=None, home_team=team_divisional_1, away_team=None, prior_round_seed_matchup=[4,5])
+                    division_series_2 = self._series(league=league, round=PostseasonRound.DIVISIONAL, start_date=None, home_team=team_divisional_2, away_team=None, prior_round_seed_matchup=[3,6])
                     self.add_series(round=PostseasonRound.DIVISIONAL, series_list=[division_series_1, division_series_2])
 
                     # ADD 3RD DIVISION WINNER AND TOP 3 OTHER TEAMS TO WILD CARD ROUND
@@ -313,8 +312,8 @@ class Postseason:
                     wild_card_2.playoff_seeding = 4
                     wild_card_3.playoff_seeding = 5
                     wild_card_4.playoff_seeding = 6
-                    wc_series_1 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.WILDCARD, format=self.format, start_date=self.start_date, home_team=wild_card_1, away_team=wild_card_4)
-                    wc_series_2 = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.WILDCARD, format=self.format, start_date=self.start_date, home_team=wild_card_2, away_team=wild_card_3)
+                    wc_series_1 = self._series(league=league, round=PostseasonRound.WILDCARD, start_date=self.start_date, home_team=wild_card_1, away_team=wild_card_4)
+                    wc_series_2 = self._series(league=league, round=PostseasonRound.WILDCARD, start_date=self.start_date, home_team=wild_card_2, away_team=wild_card_3)
                     self.add_series(round=PostseasonRound.WILDCARD, series_list=[wc_series_1, wc_series_2])
 
             case PostseasonFormat.CHAMPIONSHIP_SERIES:
@@ -330,7 +329,7 @@ class Postseason:
                     team_championship_series_2 = division_winners[1]
                     team_championship_series_1.playoff_seeding = 1
                     team_championship_series_2.playoff_seeding = 2
-                    league_championship_series = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=PostseasonRound.CHAMPIONSHIP, format=self.format, start_date=self.start_date, home_team=team_championship_series_1, away_team=team_championship_series_2)
+                    league_championship_series = self._series(league=league, round=PostseasonRound.CHAMPIONSHIP, start_date=self.start_date, home_team=team_championship_series_1, away_team=team_championship_series_2)
                     self.add_series(round=PostseasonRound.CHAMPIONSHIP, series_list=[league_championship_series])
 
             case PostseasonFormat.WORLD_SERIES:
@@ -341,10 +340,15 @@ class Postseason:
                 else:
                     top_teams = self.standings.top_teams(num_teams=2)
                 top_teams_sorted = sorted(top_teams, key=lambda tm: (tm.win_pct, tm.wins), reverse=True)
-                world_series = PostseasonSeries(id=str(uuid.uuid4()), league=None, round=PostseasonRound.WORLD_SERIES, format=self.format, start_date=self.start_date, home_team=top_teams_sorted[0], away_team=top_teams_sorted[1])
+                world_series = self._series(league=None, round=PostseasonRound.WORLD_SERIES, start_date=self.start_date, home_team=top_teams_sorted[0], away_team=top_teams_sorted[1])
                 self.add_series(round=PostseasonRound.WORLD_SERIES, series_list=[world_series])
 
             case _: return None
+
+    def _series(self, league: Optional[str], round: PostseasonRound, **kwargs) -> PostseasonSeries:
+        return PostseasonSeries(
+            id=str(uuid.uuid4()), league=league, round=round, format=self.format, length=self.series_lengths.get(round), **kwargs,
+        )
 
     def add_series(self, round: PostseasonRound, series_list: list[PostseasonSeries]) -> None:
         """ Add list of series to the rounds attribute """
@@ -379,7 +383,7 @@ class Postseason:
             case PostseasonRound.CHAMPIONSHIP:
                 for league, advancing_teams_list in teams_advancing_per_league.items():
                     advancing_teams_list_sorted = sorted(advancing_teams_list, key=lambda tm: tm.playoff_seeding)
-                    championship_series = PostseasonSeries(id=str(uuid.uuid4()), league=league, round=round.next_round, format=self.format, start_date=start_date, home_team=advancing_teams_list_sorted[0], away_team=advancing_teams_list_sorted[1])
+                    championship_series = self._series(league=league, round=round.next_round, start_date=start_date, home_team=advancing_teams_list_sorted[0], away_team=advancing_teams_list_sorted[1])
                     self.rounds[round.next_round].update({ championship_series.id: championship_series })
 
             case PostseasonRound.WORLD_SERIES:
@@ -387,7 +391,7 @@ class Postseason:
                 advancing_teams_list = [team for league_teams in teams_advancing_per_league.values() for team in league_teams if team is not None]
                 if len(advancing_teams_list) < 2:
                     return None
-                world_series = PostseasonSeries(id=str(uuid.uuid4()), league=None, round=round.next_round, format=self.format, start_date=start_date, home_team=advancing_teams_list[0], away_team=advancing_teams_list[1])
+                world_series = self._series(league=None, round=round.next_round, start_date=start_date, home_team=advancing_teams_list[0], away_team=advancing_teams_list[1])
                 self.rounds[round.next_round].update({ world_series.id: world_series })
 
     def simulate(self, rng: Random) -> None:

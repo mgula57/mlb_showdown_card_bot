@@ -47,6 +47,13 @@ def sim_main(
     manager_hook: int = typer.Option(3, "--manager_hook", "-mhk", min=1, max=5, help="Takeover team bullpen hook, 1 (quick hook) to 5 (slow hook). 3 = neutral."),
     manager_closer: int = typer.Option(3, "--manager_closer", "-mcl", min=1, max=5, help="Takeover team closer usage, 1 (save situations only) to 5 (earlier / non-save spots). 3 = neutral."),
     manager_leash: int = typer.Option(3, "--manager_leash", "-mls", min=1, max=5, help="Takeover team starter leash, 1 (pulled at the first trouble) to 5 (pitches through it). 3 = neutral."),
+    manager_ace: int = typer.Option(3, "--manager_ace", "-mac", min=1, max=5, help="Takeover team ace usage, 1 (everyone takes his turn) to 5 (the ace on short rest). 3 = neutral."),
+    manager_score: int = typer.Option(1, "--manager_score", "-msc", min=1, max=5, help="Takeover team running by the score, 1 (ignores it, the default) to 5 (only runs when it matters)."),
+    manager_platoon: int = typer.Option(1, "--manager_platoon", "-mpl", min=1, max=5, help="Takeover team platooning, 1 (never, the default) to 5 (every matchup). Needs the handedness rule."),
+    manager_rest: int = typer.Option(3, "--manager_rest", "-mrs", min=1, max=5, help="Takeover team days off for regulars, 1 (plays them every day) to 5 (rests them often). 3 = neutral."),
+    manager_bench: int = typer.Option(3, "--manager_bench", "-mbn", min=1, max=5, help="Takeover team bench use, 1 (sticks with his starters) to 5 (goes to the bench). 3 = neutral. Needs the substitutions rule."),
+    manager_small_ball: int = typer.Option(3, "--manager_small_ball", "-msb", min=1, max=5, help="Takeover team bunts and intentional walks, 1 (hardly ever) to 5 (often). 3 = neutral. Needs the bunts and walks rule."),
+    varied_managers: bool = typer.Option(False, "--varied_managers", "-vm", help="Give every club nobody took over a manager with habits of his own."),
     export_data: bool = typer.Option(False, "--export_data", "-ex", help="Export player stats to CSV"),
     json_path: str = typer.Option(None, "--json_path", "-js", help="Write the full simulation result to a JSON file"),
     enable_injuries: bool = typer.Option(False, "--enable_injuries", "-inj", help="Enable random injuries, IL stints, and callups (real-season teams only)"),
@@ -82,6 +89,8 @@ def sim_main(
         manager_preference = ManagerPreference(
             steal_aggression=manager_steal, baserunning_aggression=manager_baserunning,
             bullpen_hook=manager_hook, closer_usage=manager_closer, starter_leash=manager_leash,
+            ace_usage=manager_ace, score_awareness=manager_score, platoon_use=manager_platoon,
+            rest_regulars=manager_rest, bench_use=manager_bench, small_ball=manager_small_ball,
         )
         typer.echo(f"TAKEOVER: '{takeover_team.name}' replaces {takeover_replaces_abbr} in {year}")
         if not manager_preference.is_neutral:
@@ -101,6 +110,7 @@ def sim_main(
         takeover_team=takeover_team,
         takeover_replaces_abbr=takeover_replaces_abbr,
         manager_preference=manager_preference,
+        varied_managers=varied_managers,
         include_game_logs=show_game_log,
         enable_injuries=enable_injuries,
         injury_severity_multiplier=injury_severity,

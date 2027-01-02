@@ -48,7 +48,7 @@ class Schedule:
     def __init__(
         self, year: int, tournament: str = None, pct_limit: float = None, game_limit: int = None,
         team_names: list[str] = None, mlb_stats_api: Optional[MLBStatsAPI] = None, start_date: Optional[date] = None,
-        allow_empty: bool = False,
+        allow_empty: bool = False, games_per_club: int = None,
     ) -> None:
         self.year = year
         self.tournament = tournament
@@ -59,18 +59,22 @@ class Schedule:
 
         self.load_schedule_from_mlb_api(
             year=year, game_limit=game_limit, pct_limit=pct_limit, mlb_stats_api=mlb_stats_api,
-            start_date=start_date, allow_empty=allow_empty,
+            start_date=start_date, allow_empty=allow_empty, games_per_club=games_per_club,
         )
 
     def _finalize_games_list(
         self, scheduled_games: list[dict], game_limit: int, pct_limit: float,
         original_games_per_team: int = None, start_date: Optional[date] = None, allow_empty: bool = False,
+        games_per_club: int = None,
     ) -> None:
         """Shared tail end of schedule loading: apply limits and build Game objects.
 
         Each dict in scheduled_games needs: date, home_team, away_team, home_game_number, away_game_number, home_league, away_league.
 
         Args:
+          game_limit: The most games to play league-wide.
+          games_per_club: The same limit as games for each club. Clubs' calendars don't line up day to
+            day, so they end up within a few games of it.
           original_games_per_team: Max games any team plays in the pre-limit schedule. Used to
             calibrate per-team roster/injury math against the *unlimited* schedule length even
             when `game_limit`/`pct_limit` shorten the simulated run.
@@ -101,6 +105,8 @@ class Schedule:
             playable_games = [g for g in playable_games if g['date'] >= start_date]
             if len(playable_games) == 0 and not allow_empty:
                 raise ValueError(f"No games remain to simulate in {self.year} on or after {start_date}.")
+        if games_per_club and not game_limit:
+            game_limit = games_per_club * len(self.unique_team_names) // 2
         if game_limit:
             playable_games = playable_games[:game_limit]
         elif pct_limit:
@@ -139,7 +145,7 @@ class Schedule:
 
     def load_schedule_from_mlb_api(
         self, year: int, game_limit: int, pct_limit: float, mlb_stats_api: Optional[MLBStatsAPI] = None,
-        start_date: Optional[date] = None, allow_empty: bool = False,
+        start_date: Optional[date] = None, allow_empty: bool = False, games_per_club: int = None,
     ) -> None:
 
         client = mlb_stats_api or MLBStatsAPI()
@@ -180,6 +186,7 @@ class Schedule:
         self._finalize_games_list(
             scheduled_games=scheduled_games, game_limit=game_limit, pct_limit=pct_limit,
             original_games_per_team=original_games_per_team, start_date=start_date, allow_empty=allow_empty,
+            games_per_club=games_per_club,
         )
 
     def generate_schedule(self, teams: list[str], games: int) -> None:

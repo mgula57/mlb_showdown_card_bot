@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    defaultChoices, fetchMyRuleset, fetchRuleCatalog, resetMyRuleset, rulesForKind, saveMyRuleset,
+    chosenRuleValue, defaultChoices, fetchMyRuleset, fetchRuleCatalog, resetMyRuleset, rulesForKinds, saveMyRuleset,
     type GameKind, type RuleChoices, type RuleDescriptor, type Ruleset,
 } from '../api/gameRules';
 
@@ -64,10 +64,11 @@ export function useGameRulesForGame(token: string | null | undefined, gameKind: 
     const { catalog, savedChoices, ruleset, error } = useGameRules(token);
     // CHANGES FOR THIS GAME, OVER THE SAVED RULES. A "RUN AGAIN" PRESET CAN SET THEM BEFORE THOSE LOAD.
     const [edited, setEdited] = useState<RuleChoices>({});
-    const kindCatalog = useMemo(() => (catalog ? rulesForKind(catalog, gameKind) : null), [catalog, gameKind]);
+    const kindCatalog = useMemo(() => (catalog ? rulesForKinds(catalog, [gameKind]) : null), [catalog, gameKind]);
     const choices = useMemo(() => {
         if (!kindCatalog || !savedChoices) return null;
-        return Object.fromEntries(kindCatalog.map((rule) => [rule.key, edited[rule.key] ?? savedChoices[rule.key]]));
+        const chosen = { ...savedChoices, ...edited };
+        return Object.fromEntries(kindCatalog.map((rule) => [rule.key, chosenRuleValue(rule, chosen)]));
     }, [kindCatalog, savedChoices, edited]);
     return {
         catalog: kindCatalog,

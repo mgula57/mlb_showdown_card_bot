@@ -31,7 +31,7 @@ export default function LiveSideFields({ team, token, starter, onStarterChange, 
                 selectedOption={starter ?? rotation[0]?.card_id ?? ""}
                 onChange={onStarterChange}
             />
-            <ManagerStyleFields title={`${team.abbreviation} autopilot manager`} description={MANAGER_DESCRIPTION} value={manager} onChange={onManagerChange} />
+            <ManagerStyleFields gameKind="tabletop" title={`${team.abbreviation} autopilot manager`} description={MANAGER_DESCRIPTION} value={manager} onChange={onManagerChange} />
         </div>
     );
 }

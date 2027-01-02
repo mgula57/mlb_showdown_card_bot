@@ -336,6 +336,7 @@ class MLBGameSimResult(BaseModel):
     # THE REAL PLATE APPEARANCES THAT HAPPENED BEFORE THE TAKEOVER, VERBATIM FROM THE MLB FEED, SO
     # THE CLIENT CAN RENDER ONE CONTINUOUS PLAY LOG WITHOUT A SECOND FETCH.
     real_plays: list[dict] = []
+    rules: GameRules = Field(default_factory=GameRules.simulated)
 
 
 # ----------------------------------------------------------
@@ -890,9 +891,9 @@ class MLBGameSimulator:
     # SIMULATION
     # ------------------------------------------------------------------
 
-    def simulate(self, setup: MLBGameSetup, seed: Optional[int] = None) -> MLBGameSimResult:
+    def simulate(self, setup: MLBGameSetup, seed: Optional[int] = None, rules: Optional[GameRules] = None) -> MLBGameSimResult:
         """Play the game out. `setup` is passed in rather than rebuilt so a client can edit a
-        lineup between reviewing it and committing to it."""
+        lineup between reviewing it and committing to it. `rules` default to `GameRules.simulated`."""
 
         if setup.is_final:
             raise ValueError("This game is already over - there is nothing left to simulate.")
@@ -926,8 +927,8 @@ class MLBGameSimulator:
             away_team_game_number=1,
         )
         game.setup(home_team=teams['home'], away_team=teams['away'], start_state=setup.start_state)
-        # A GAME THAT SHOWS ITS DICE IN THE UI, LIKE A FACEOFF OR A LIVE GAME: THE TABLETOP'S RULES.
-        play_game(game, Random(seed), GameRules.tabletop())
+        rules = rules or GameRules.simulated()
+        play_game(game, Random(seed), rules)
 
         return MLBGameSimResult(
             game_pk=setup.game_pk,
@@ -938,6 +939,7 @@ class MLBGameSimulator:
             setup=setup,
             game=game.as_result(),
             real_plays=(self.boxscore.get('plays') or []) if setup.is_takeover else [],
+            rules=rules,
         )
 
     @staticmethod

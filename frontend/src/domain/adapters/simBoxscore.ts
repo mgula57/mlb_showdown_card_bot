@@ -179,6 +179,8 @@ export class SimBoxscoreAccumulator {
             this.responsiblePitcher = new Map();
             this.runnerBases = new Map();
         }
+        // On since before this plate appearance, without an earlier entry to say so.
+        if (entry.placed_runner) this.runnerBases.set(realCardId(entry.placed_runner.id), entry.placed_runner.base);
 
         const batting = this.sides[entry.is_top ? "away" : "home"];
         const pitching = this.sides[entry.is_top ? "home" : "away"];
@@ -217,7 +219,9 @@ export class SimBoxscoreAccumulator {
             const id = realCardId(runner.id);
             const before = this.runnerBases.get(id);
             const line = batting.batters.get(id);
-            if (line && before != null && runner.base > before) line.stolenBases += 1;
+            // A pinch runner wasn't on in the entry before, so his steal shows only in its throw.
+            const stole = before != null ? runner.base > before : entry.steal_rolls?.some((r) => realCardId(r.runner_id) === id && r.result === "safe");
+            if (line && stole) line.stolenBases += 1;
         }
         for (const runner of retired.filter((r) => r.reason === "steal")) {
             const line = batting.batters.get(realCardId(runner.id));
@@ -243,7 +247,9 @@ export class SimBoxscoreAccumulator {
         // reliever's predecessor. A runner with no record (the hitter scoring on his own HR, or
         // reaching and coming around on the same play) is the current pitcher's.
         for (const runner of scored) {
-            const charged = pitching.pitchers.get(this.responsiblePitcher.get(realCardId(runner.id)) ?? pitcherId);
+            const charged = pitching.pitchers.get(
+                runner.pitcher_id != null ? realCardId(runner.pitcher_id) : this.responsiblePitcher.get(realCardId(runner.id)) ?? pitcherId,
+            );
             if (charged) {
                 charged.runs += 1;
                 charged.earnedRuns += 1; // the sim doesn't distinguish unearned runs

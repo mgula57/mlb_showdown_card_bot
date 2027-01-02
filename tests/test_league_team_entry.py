@@ -281,7 +281,7 @@ check("a new cap is", old.differs(rules(pts_cap=4321)))
 check("so is a new simulation setting", old.differs(rules(game_rules={'icons': True})))
 check("a league from before simulation settings plays as it did", LeagueSettings().game_rules == GameRules.season(fatigue='off'))
 check("a new one starts with fatigue on", rules(game_rules={}).settings.game_rules == GameRules.season(fatigue='always'))
-check("settings left out keep the league's default", rules(game_rules={'backup_inning': 5}).settings.game_rules == GameRules.league(backup_inning=5))
+check("settings left out keep the league's default", rules(game_rules={'platoon_roll_adjustment': 2}).settings.game_rules == GameRules.league(platoon_roll_adjustment=2))
 check("a stored copy reads back the same", LeagueSettings(**json.loads(json.dumps(rules(game_rules={'fatigue': 'always'}).as_row()['settings']))).game_rules.fatigue == 'always')
 ended = datetime(2027, 1, 1, 12)  # NO TIME ZONE, AS THE COLUMN HAS IT
 changed = {'rule_changes': [{'changed_at': f'2027-01-01T{hour}:00:00+00:00', 'rules': {}} for hour in (11, 13)]}

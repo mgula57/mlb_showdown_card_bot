@@ -455,8 +455,8 @@ def start_season_sim():
         return jsonify({'error': str(exc)}), 500
 
 
-# GAMES_LIMIT BELOW THIS PRODUCES A SEASON SO SHORT THE STANDINGS/AWARDS SCREENS ARE MEANINGLESS.
-_MIN_GAMES_LIMIT = 20
+# FEWER GAMES PER CLUB THAN THIS IS A SEASON SO SHORT THE STANDINGS/AWARDS SCREENS ARE MEANINGLESS.
+_MIN_GAMES_PER_CLUB = 20
 _MAX_INJURY_SEVERITY = 3.0
 
 
@@ -503,12 +503,12 @@ def _parse_engine_settings(payload: dict) -> dict:
     except ValueError:
         raise ValueError(f"unknown postseason format '{payload.get('postseason_format')}'")
 
-    games_limit = payload.get('games_limit')
-    if games_limit is not None:
+    games_per_club = payload.get('games_per_club')
+    if games_per_club is not None:
         try:
-            games_limit = max(int(games_limit), _MIN_GAMES_LIMIT)
+            games_per_club = max(int(games_per_club), _MIN_GAMES_PER_CLUB)
         except (TypeError, ValueError):
-            raise ValueError('games_limit must be a number')
+            raise ValueError('games_per_club must be a number')
 
     pct_of_games = payload.get('pct_of_games')
     if pct_of_games is not None:
@@ -517,7 +517,20 @@ def _parse_engine_settings(payload: dict) -> dict:
         except (TypeError, ValueError):
             raise ValueError('pct_of_games must be a number')
 
-    injury_severity_multiplier = _clamp(float(payload.get('injury_severity_multiplier') or 1.0), 0.0, _MAX_INJURY_SEVERITY)
+    # 0 IS A REAL CHOICE (NO INJURIES), SO ONLY A MISSING VALUE GETS THE DEFAULT
+    raw_severity = payload.get('injury_severity_multiplier')
+    try:
+        injury_severity_multiplier = 1.0 if raw_severity is None else _clamp(float(raw_severity), 0.0, _MAX_INJURY_SEVERITY)
+    except (TypeError, ValueError):
+        raise ValueError('injury_severity_multiplier must be a number')
+
+    series_lengths = payload.get('postseason_series_lengths') or {}
+    if not isinstance(series_lengths, dict):
+        raise ValueError('postseason_series_lengths must be an object')
+    rounds = {round.value: round for round in PostseasonRound}
+    for round_name, length in series_lengths.items():
+        if round_name not in rounds or type(length) is not int or length not in (1, 3, 5, 7):
+            raise ValueError('postseason_series_lengths takes 1, 3, 5 or 7 games for WC, DIV, CS or WS')
 
     # REST-OF-SEASON PROJECTION. PRESENCE OF resume_as_of_date IS THE TOGGLE - AN EMPTY/NULL
     # VALUE MEANS A PLAIN FULL-SEASON SIM, THE DEFAULT.
@@ -542,6 +555,7 @@ def _parse_engine_settings(payload: dict) -> dict:
         raise ValueError(f"The {year} regular season isn't over yet, so there's no real postseason to resume from.")
     if resume_from_real_postseason:
         resume_from_real_season = True
+        series_lengths = {}  # ITS SERIES ARE ALREADY UNDER WAY AT THEIR REAL LENGTHS
 
     # ONLY MEANINGFUL ALONGSIDE resume_as_of_date - THE ENGINE ITSELF GATES ON BOTH
     # (`config.resume_from_real_season and config.merge_real_stats`), SO A STRAY
@@ -559,9 +573,12 @@ def _parse_engine_settings(payload: dict) -> dict:
 
     return {
         'year': year, 'showdown_set': showdown_set, 'postseason_format': postseason_format,
-        'games_limit': games_limit, 'pct_of_games': pct_of_games,
+        'games_per_club': games_per_club, 'pct_of_games': pct_of_games,
         'enable_injuries': bool(payload.get('enable_injuries')),
         'injury_severity_multiplier': injury_severity_multiplier,
+        'injure_built_teams': bool(payload.get('injure_built_teams')),
+        'varied_managers': bool(payload.get('varied_managers')),
+        'postseason_series_lengths': series_lengths,
         'seed': payload.get('seed'), 'simulate_postseason': payload.get('simulate_postseason', True),
         'resume_from_real_season': resume_from_real_season, 'resume_as_of_date': resume_as_of_date,
         'resume_from_real_postseason': resume_from_real_postseason,
@@ -581,8 +598,9 @@ def _settings_to_stored_config(settings: dict) -> dict:
     as their own columns.
     """
     return {
-        'seed': settings['seed'], 'games_limit': settings['games_limit'], 'pct_of_games': settings['pct_of_games'],
+        'seed': settings['seed'], 'games_per_club': settings['games_per_club'], 'pct_of_games': settings['pct_of_games'],
         'enable_injuries': settings['enable_injuries'], 'injury_severity_multiplier': settings['injury_severity_multiplier'],
+        'injure_built_teams': settings['injure_built_teams'], 'varied_managers': settings['varied_managers'], 'postseason_series_lengths': settings['postseason_series_lengths'],
         'simulate_postseason': settings['simulate_postseason'], 'postseason_format': settings['postseason_format'].value,
         'resume_from_real_season': settings['resume_from_real_season'],
         'resume_as_of_date': settings['resume_as_of_date'].isoformat() if settings['resume_as_of_date'] else None,
@@ -600,9 +618,12 @@ def _config_kwargs_from_stored(stored: dict) -> dict:
     `year`/`set`/`takeovers`, which the caller supplies separately) from a lobby's stored config."""
     resume_as_of_date = date.fromisoformat(stored['resume_as_of_date']) if stored.get('resume_as_of_date') else None
     return {
-        'seed': stored.get('seed'), 'games_limit': stored.get('games_limit'), 'pct_of_games': stored.get('pct_of_games'),
+        'seed': stored.get('seed'), 'games_per_club': stored.get('games_per_club'), 'pct_of_games': stored.get('pct_of_games'),
         'enable_injuries': bool(stored.get('enable_injuries')),
         'injury_severity_multiplier': stored.get('injury_severity_multiplier', 1.0),
+        'injure_built_teams': bool(stored.get('injure_built_teams')),
+        'varied_managers': bool(stored.get('varied_managers')),
+        'postseason_series_lengths': stored.get('postseason_series_lengths') or {},
         'simulate_postseason': stored.get('simulate_postseason', True),
         'postseason_format': PostseasonFormat(stored.get('postseason_format', PostseasonFormat.DYNAMIC.value)),
         'resume_from_real_season': bool(stored.get('resume_from_real_season')),
@@ -918,6 +939,10 @@ def _lobby_state_payload(db: PostgresDB, lobby: dict) -> dict:
             db.finish_sim_lobby(lobby['lobby_id'])
             lobby['status'] = 'finished'
     members = db.get_sim_lobby_members(lobby['lobby_id'])
+    viewer_id = optional_user_id()
+    for member in members:
+        if member['user_id'] != viewer_id:  # HOW A MEMBER MANAGES IS THEIRS TO KNOW
+            member['manager_preference'] = None
     return {'lobby': lobby, 'members': members, 'job': job}
 
 
@@ -999,6 +1024,12 @@ def claim_sim_lobby(lobby_id: str):
         if not club_abbr:
             return jsonify({'error': 'club_abbr is required'}), 400
         team_id = payload.get('team_id') or None
+        try:
+            manager = _parse_manager_preference(payload.get('manager'))
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        # ONLY A TAKEOVER HAS A CLUB TO MANAGE
+        manager_preference = manager.model_dump() if team_id and manager and not manager.is_neutral else None
 
         with PostgresDB() as db:
             lobby = db.get_sim_lobby(lobby_id)
@@ -1027,7 +1058,7 @@ def claim_sim_lobby(lobby_id: str):
         with PostgresDB() as db:
             # A FIRST CLAIM IS A JOIN; SWITCHING CLUBS AFTER ISN'T NEWS TO THE HOST
             was_member = any(m['user_id'] == g.user_id for m in db.get_sim_lobby_members(lobby_id))
-            claimed = db.claim_sim_lobby_club(lobby_id, g.user_id, resolved_abbr, team_id)
+            claimed = db.claim_sim_lobby_club(lobby_id, g.user_id, resolved_abbr, team_id, manager_preference)
             if not claimed:
                 return jsonify({'error': f"'{resolved_abbr}' is already claimed by another player."}), 409
             if not was_member:
@@ -1093,6 +1124,7 @@ def start_sim_lobby(lobby_id: str):
             # ITSELF DISAPPEAR) BETWEEN CLAIMING AND THE HOST PRESSING START.
             members = db.get_sim_lobby_members(lobby_id)
             takeover_teams: dict[str, BuilderTeam] = {}
+            manager_prefs: dict[str, ManagerPreference] = {}
             for member in members:
                 if not member['team_id']:
                     continue
@@ -1104,6 +1136,8 @@ def start_sim_lobby(lobby_id: str):
                 if roster_error:
                     return jsonify({'error': f"{member['club_abbr']} ({team.name}): {roster_error}"}), 422
                 takeover_teams[member['club_abbr']] = team
+                if member['manager_preference']:
+                    manager_prefs[member['club_abbr']] = ManagerPreference(**member['manager_preference'])
 
             if (lobby['config'] or {}).get('resume_from_real_postseason') and takeover_teams:
                 return jsonify({'error': "Resuming from the real postseason isn't available when a club has been taken over."}), 400
@@ -1112,6 +1146,7 @@ def start_sim_lobby(lobby_id: str):
             year=lobby['year'],
             set=Set(lobby['showdown_set']),
             takeovers=takeover_teams,
+            manager_preferences=manager_prefs,
             **_config_kwargs_from_stored(lobby['config'] or {}),
             include_game_logs=False,
             include_box_scores=False,
@@ -1823,6 +1858,11 @@ def start_game_sim(game_pk: int):
             except (TypeError, ValueError):
                 return jsonify({'error': 'seed must be an integer'}), 400
 
+        try:
+            rules = GameRules.from_request(payload.get('rules'), GameKind.SIMULATED)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+
         if not _sim_slots.acquire(blocking=False):
             return jsonify({'error': 'The simulator is busy right now. Try again in a minute.'}), 429
 
@@ -1839,7 +1879,7 @@ def start_game_sim(game_pk: int):
             except ValueError as exc:
                 return jsonify({'error': str(exc)}), 400
 
-            result = simulator.simulate(setup, seed=seed)
+            result = simulator.simulate(setup, seed=seed, rules=rules)
         finally:
             _sim_slots.release()
 
@@ -1990,7 +2030,7 @@ def start_faceoff():
         try:
             manager = _parse_manager_preference(payload.get('manager'))
             opponent_manager = _parse_manager_preference(payload.get('opponent_manager'))
-            rules = GameRules.from_request(payload.get('rules'))
+            rules = GameRules.from_request(payload.get('rules'), GameKind.TABLETOP if payload.get('play_live') else GameKind.SIMULATED)
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
 

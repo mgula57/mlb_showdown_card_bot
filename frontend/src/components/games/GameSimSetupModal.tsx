@@ -17,6 +17,9 @@ import { choiceClass } from '../shared/choiceStyles';
 import { CAPS_LABEL_CLASS } from '../shared/fieldStyles';
 import { Heading } from '../shared/Heading';
 import { useAsyncData } from '../../hooks/useAsyncData';
+import { useGameRulesForGame } from '../../hooks/useGameRules';
+import { useAuth } from '../auth/AuthContext';
+import { GameRulesForGame } from './rules/GameRulesForGame';
 
 function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
@@ -110,7 +113,7 @@ function TeamPanel({
                 </div>
             )}
 
-            <ManagerStyleFields title="Manager style" value={manager} onChange={onManagerChange} />
+            <ManagerStyleFields gameKind="simulated" title="Manager style" value={manager} onChange={onManagerChange} />
         </div>
     );
 }
@@ -131,6 +134,8 @@ type Props = {
  * lets the user opt a live game back into a full nine-inning replay with the original starters.
  */
 export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onStart }: Props) {
+    const { session } = useAuth();
+    const rules = useGameRulesForGame(session?.access_token, 'simulated');
     const [starting, setStarting] = useState(false);
     const [startError, setError] = useState<string | null>(null);
     const [managers, setManagers] = useState<{ away: ManagerPreference; home: ManagerPreference }>({
@@ -165,6 +170,7 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
                     starting_pitcher_id: setup.home.starting_pitcher_id,
                     manager: managerPayload(managers.home),
                 },
+                rules: rules.choices ?? undefined,
             });
         } catch (err: unknown) {
             setError(errorMessage(err));
@@ -201,7 +207,7 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
                         <button
                             type="button"
                             onClick={handleStart}
-                            disabled={!setup || starting || setup.is_final}
+                            disabled={!setup || starting || setup.is_final || !rules.isReady}
                             className={buttonClass('feature', 'sm')}
                         >
                             {starting ? <FaSpinner className="animate-spin text-[10px]" /> : <FaTerminal className="text-[15px]" />}
@@ -284,6 +290,8 @@ export default function GameSimSetupModal({ gamePk, showdownSet, onCancel, onSta
                                 onManagerChange={(next) => setManagers((m) => ({ ...m, home: next }))}
                             />
                         </div>
+
+                        <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
 
                         {setup.warnings.length > 0 && (
                             <ul className="space-y-1 text-xs text-(--secondary)">

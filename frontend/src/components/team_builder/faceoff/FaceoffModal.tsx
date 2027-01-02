@@ -45,8 +45,9 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
     const [opponentManager, setOpponentManager] = useState<ManagerPreference>(NEUTRAL_MANAGER);
     const [error, setError] = useState<string | null>(null);
     const [isStarting, setIsStarting] = useState(false);
-    const rules = useGameRulesForGame(token, 'tabletop');
     const hasLiveGames = useFeature('live_games');
+    // Both buttons share one editor, so it shows the live rules too when that's an option
+    const rules = useGameRulesForGame(token, hasLiveGames ? 'tabletop' : 'simulated');
 
     const challenger = isOwnTeam ? team : picked;
     const opponent = isOwnTeam ? picked : team;
@@ -166,9 +167,9 @@ export function FaceoffModal({ team, isOwnTeam, token, onBeforeStart, onClose, o
                                 />
                             )}
                         </div>
-                        <ManagerStyleFields title={`${challenger.abbreviation} manager`} description={MANAGER_DESCRIPTION} value={manager} onChange={setManager} />
+                        <ManagerStyleFields gameKind="simulated" title={`${challenger.abbreviation} manager`} description={MANAGER_DESCRIPTION} value={manager} onChange={setManager} />
                         {isOwnMatchup && (
-                            <ManagerStyleFields title={`${opponent.abbreviation} manager`} description={MANAGER_DESCRIPTION} value={opponentManager} onChange={setOpponentManager} />
+                            <ManagerStyleFields gameKind="simulated" title={`${opponent.abbreviation} manager`} description={MANAGER_DESCRIPTION} value={opponentManager} onChange={setOpponentManager} />
                         )}
                         <GameRulesForGame catalog={rules.catalog} choices={rules.choices} onChange={rules.setChoices} isSaved={rules.isSaved} error={rules.error} />
                     </>

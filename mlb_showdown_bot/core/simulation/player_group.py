@@ -1,11 +1,12 @@
 from datetime import date, timedelta
-from typing import ClassVar, Optional
+from typing import Callable, ClassVar, Optional
 
 from pydantic import BaseModel, Field
 
 from ..shared.player_position import Position, PositionSlot, PositionSlotParent
 from .inning import Inning
 from .player import SimPitcher, SimPlayer
+from .rules import SEASON_RULES, GameRules
 from .stats import PitchingLog
 
 
@@ -112,6 +113,18 @@ class Bullpen(PlayerGroup):
         recent_ip = self.pitching_log.recent_ip_by_pitcher(game_date=game_date, days_back=days_back)
         return sum(recent_ip.get(pitcher_id, 0) for pitcher_id in arms) / len(arms) if arms else 0.0
 
+    def rested_ids(self, game_date: date, rules: GameRules = SEASON_RULES) -> set[str]:
+        """The relievers rested enough to pitch on `game_date`: under the innings limit over the last few days
+        (today's first game of a doubleheader counts), and not coming off too many days in a row."""
+        tired: set[str] = set()
+        if rules.reliever_innings_limit:
+            tired |= set(self.pitching_log.pitcher_ids_with_recent_workload(
+                game_date=game_date, days_back=rules.reliever_innings_days, ip_cutoff=rules.reliever_innings_limit,
+            ))
+        if rules.reliever_days_in_a_row:
+            tired |= self.pitching_log.pitcher_ids_used_daily(game_date=game_date, days=rules.reliever_days_in_a_row)
+        return {p.id for p in self.players if p.id not in tired}
+
     def pitchers_available(self, game_date: date, reverse_sort = False, available_ids: Optional[set[str]] = None) -> list[SimPitcher]:
         """Ordered list of pitchers not used in game yet. Best pitchers first (lowest opponent OPS).
 
@@ -121,9 +134,7 @@ class Bullpen(PlayerGroup):
         """
 
         if available_ids is None:
-            # REMOVE PITCHERS USED RECENTLY
-            unavailable = self.pitching_log.pitcher_ids_with_recent_workload(game_date=game_date, days_back=2, ip_cutoff=2)
-            available_ids = {p.id for p in self.players if p.id not in unavailable}
+            available_ids = self.rested_ids(game_date)
 
         available = [pitcher for pitcher in self.players if (pitcher.start_inning is None and pitcher.id in available_ids)]
         # LAST-RESORT ARMS ONLY COME INTO PLAY ONCE THE REAL BULLPEN IS EXHAUSTED.
@@ -137,12 +148,14 @@ class Bullpen(PlayerGroup):
 
         return sorted(available, key=sort_key, reverse=reverse_sort)
 
-    def suggested_reliever(self, game_date: date, inning: Inning, runs_scored: int, runs_allowed: int, available_ids: Optional[set[str]] = None, closer_nonsave_fit_multiplier: float = 0.5, closer_save_inning: int = 9) -> Optional[SimPitcher]:
+    def suggested_reliever(self, game_date: date, inning: Inning, runs_scored: int, runs_allowed: int, available_ids: Optional[set[str]] = None, closer_nonsave_fit_multiplier: float = 0.5, closer_save_inning: int = 9, workload_scale: float = 1.0, matchup_fit: Optional[Callable[[SimPitcher], float]] = None) -> Optional[SimPitcher]:
         """ Uses context of the game situation to suggest which reliever is the best fit.
 
         Args:
           closer_nonsave_fit_multiplier / closer_save_inning: The pitching team's manager closer
             usage. Both default to the engine's original constants (0.5 and inning 9).
+          workload_scale: How much each arm's recent innings count against him (`FreshArmsRule`).
+          matchup_fit: Multiplies each arm's fit for the hitters due up (`SimTeam.platoon_fit`).
         """
 
         # CHECK IF THERE ARE AVAILABLE RELIEVERS
@@ -174,7 +187,8 @@ class Bullpen(PlayerGroup):
                     is_save_situation=is_save_situation, is_closer=closer is pitcher,
                     closer_nonsave_fit_multiplier=closer_nonsave_fit_multiplier,
                     season_games=season_games.get(pitcher.id, 0), season_games_avg=season_games_avg,
-                ),
+                    workload_scale=workload_scale,
+                ) * (matchup_fit(pitcher) if matchup_fit is not None else 1.0),
                 index,
                 pitcher,
             )
@@ -204,17 +218,27 @@ class Rotation(PlayerGroup):
 
     players: list[SimPitcher]
     pitcher_index: int = 0
+    # STARTERS WHO CAN'T PITCH RIGHT NOW (A BUILT TEAM'S INJURED, `BuiltRoster`), WHOSE TURN GOES TO THE NEXT MAN
+    unavailable_ids: set[str] = set()
 
     def __init__(self, **data) -> None:
         data['category'] = PositionSlotParent.ROTATION
         super().__init__(**data)
 
     def move_to_next_pitcher_index(self) -> None:
-        num_pitchers = len(self.players)
-        self.pitcher_index = 0 if self.pitcher_index == (num_pitchers - 1) else (self.pitcher_index + 1)
+        # FROM WHOEVER TOOK THIS TURN, WHICH ISN'T `pitcher_index`'S MAN WHEN HE'S UNAVAILABLE
+        index = self.index_for_id(self.current_pitcher.id) if self.unavailable_ids else self.pitcher_index
+        self.pitcher_index = 0 if index == (len(self.players) - 1) else (index + 1)
+
+    @property
+    def available_players(self) -> list[SimPitcher]:
+        return [p for p in self.players if p.id not in self.unavailable_ids] if self.unavailable_ids else self.players
 
     @property
     def current_pitcher(self) -> SimPitcher:
+        if self.unavailable_ids:
+            in_turn = self.players[self.pitcher_index:] + self.players[:self.pitcher_index]
+            return next((p for p in in_turn if p.id not in self.unavailable_ids), in_turn[0])
         return self.players[self.pitcher_index]
 
     def move_to_front(self, player_id: str) -> bool:
@@ -227,9 +251,9 @@ class Rotation(PlayerGroup):
         self.players.insert(0, pitcher)
         return True
 
-    # "4 DAYS REST" IN BASEBALL PARLANCE = 5 CALENDAR DAYS BETWEEN STARTS. USED ONLY FOR
-    # POSTSEASON STARTER SELECTION (`starter_for_date`) - THE REGULAR SEASON STILL USES THE PLAIN
-    # ROUND ROBIN ABOVE. THIS IS ALSO EXACTLY THE GAP A 5-MAN ROTATION PRODUCES ON A DAILY
+    # "4 DAYS REST" IN BASEBALL PARLANCE = 5 CALENDAR DAYS BETWEEN STARTS. USED FOR
+    # POSTSEASON STARTERS, AND EVERY STARTER UNDER `RotationRule.REST` (`starter_for_date`) -
+    # OTHERWISE THE REGULAR SEASON USES THE PLAIN ROUND ROBIN ABOVE. THIS IS ALSO EXACTLY THE GAP A 5-MAN ROTATION PRODUCES ON A DAILY
     # SCHEDULE, SO IT REPRODUCES THAT ROUND ROBIN WHENEVER THE SCHEDULE HAS NO OFF DAYS.
     MIN_DAYS_BETWEEN_STARTS: ClassVar[int] = 5
 
@@ -238,23 +262,23 @@ class Rotation(PlayerGroup):
             return None  # NEVER STARTED - TREATED AS FULLY RESTED BY `is_rested`
         return (game_date - pitcher.last_start_date).days
 
-    def is_rested(self, pitcher: SimPitcher, game_date: date) -> bool:
+    def is_rested(self, pitcher: SimPitcher, game_date: date, min_days: int = MIN_DAYS_BETWEEN_STARTS) -> bool:
         days = self.days_since_last_start(pitcher, game_date)
-        return days is None or days >= self.MIN_DAYS_BETWEEN_STARTS
+        return days is None or days >= min_days
 
-    def starter_for_date(self, game_date: date) -> SimPitcher:
-        """Postseason starter selection: best-ranked pitcher who is rested, else closest to ready.
+    def starter_for_date(self, game_date: date, min_days: int = MIN_DAYS_BETWEEN_STARTS) -> SimPitcher:
+        """Starter selection by rest: best-ranked pitcher who is rested, else closest to ready.
 
         A never-used back-of-rotation arm is trivially "rested" (no prior start to measure
         against), so simply skipping the unrested wouldn't stop him from getting his turn on
         schedule - picking the best-ranked pitcher among those actually rested is what lets a
         team's top starters cover a series without him.
         """
-        rested = [p for p in self.players if self.is_rested(p, game_date)]
+        rested = [p for p in self.available_players if self.is_rested(p, game_date, min_days)]
         if rested:
             return rested[0]  # `players` IS ALREADY RANKED BEST-TO-WORST (SEE `roster.py`)
         return max(
-            self.players,
+            self.available_players,
             key=lambda p: (self.days_since_last_start(p, game_date) or 0, -p.postseason_starts, -self.players.index(p)),
         )
 

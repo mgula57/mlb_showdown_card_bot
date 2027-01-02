@@ -5,8 +5,9 @@ game's controller (`controller.py`). Every game takes one: `Game.simulate(rules=
 its rules on `SeasonSimulationConfig.rules`, a league on `LeagueSettings.game_rules`, a live game on `LiveMatchSettings.rules`, a Faceoff on
 its result. So a rule added here reaches every kind of game without new plumbing.
 
-Games come in two kinds (`GameKind`), each with its preset: a season sim, and a tabletop game (a
-live game or Faceoff), whose dice are shown.
+Games come in three kinds (`GameKind`), each with its preset: a season sim, a live game people play,
+and a single game the sim plays for both clubs (a Faceoff or an MLB game sim). The last two show
+their dice, so both play the tabletop's rules.
 
 ADDING A RULE
   1. Add a field. Its default must be how every game played before it worked: games are stored
@@ -17,7 +18,8 @@ ADDING A RULE
   3. Set it in a preset (`season`, `tabletop`) if one of them plays by it.
   4. If players choose it, give the field `json_schema_extra=_choosable(...)`: its section
      (`RuleSection`, the editor's grouping), label, help line, a summary of a few words, options, and the kinds of game it's chosen for (leave a kind out when its games can't
-     use it, like a dice nudge the live board wouldn't show). That puts it in
+     use it, like a dice nudge the live board wouldn't show; `option_kinds` does the same for one
+     option). That puts it in
      `GameRules.catalog()`, which every rules editor (Account page, game and season setup) draws
      itself from, and in what a saved ruleset keeps (`saved_choices`). The client sends it in a
      game's `rules`, and `GameRules.from_request` takes it for the kinds it's chosen for.
@@ -37,7 +39,9 @@ class GameKind(str, Enum):
     # SEASON SIMS: OPEN SIMS, LOBBIES, A TEAM TAKING OVER A CLUB, AND LEAGUE SEASONS (WHOSE
     # COMMISSIONER CHOOSES, OVER `GameRules.league`)
     SEASON = 'season'
-    # LIVE GAMES AND FACEOFFS: THE DICE ARE SHOWN
+    # ONE GAME THE SIM PLAYS FOR BOTH CLUBS: FACEOFFS AND MLB GAME SIMS. THE DICE ARE SHOWN
+    SIMULATED = 'simulated'
+    # LIVE GAMES, A FACEOFF PLAYED LIVE INCLUDED: THE DICE ARE SHOWN, AND PEOPLE MAKE THE CALLS
     TABLETOP = 'tabletop'
 
 
@@ -45,7 +49,8 @@ class FatigueRule(str, Enum):
     """Whether a pitcher left in past his IP loses Control for it (`SimPitcher.fatigue_penalty`)."""
 
     # A CLUB A PERSON MANAGES PAYS IT. THE SIM'S MANAGER IS EXEMPT: IT PULLS TIRED PITCHERS ITSELF
-    # AND SOMETIMES LETS A DOMINANT STARTER RUN LONG ON PURPOSE.
+    # AND SOMETIMES LETS A DOMINANT STARTER RUN LONG ON PURPOSE. ONLY A LIVE GAME HAS SUCH A CLUB, SO
+    # IT'S ONLY OFFERED THERE: ANYWHERE ELSE IT'S THE SAME AS OFF.
     MANAGED = 'managed'
     ALWAYS = 'always'
     OFF = 'off'
@@ -60,11 +65,68 @@ class StarterHookRule(str, Enum):
     RUNS = 'runs'
 
 
+class StealRateRule(str, Enum):
+    """How often the sim's manager sends runners to steal (`PlateAppearance.steal_attempt_probability`)."""
+
+    # SCALED TO THE SEASON'S REAL STOLEN BASES (`league_steal_factor`)
+    ERA = 'era'
+    # THE SAME IN EVERY SEASON
+    FLAT = 'flat'
+    # ONLY WHAT THE CARDS GIVE: A 1B+'S FREE BASE, AND THE SB ICON
+    CARDS = 'cards'
+
+
+class RunnersSentRule(str, Enum):
+    """How many runners the sim's manager sends for an extra base on one hit."""
+
+    ONE = 'one'
+    # THE RULEBOOK'S: ANY NUMBER GO, THE DEFENSE THROWS AT ONE, AND THE REST ARE SAFE
+    ALL = 'all'
+
+
+class ExtraInningRunnerRule(str, Enum):
+    """Whether each half-inning from the 10th starts with a runner on 2nd. Never in the postseason."""
+
+    OFF = 'off'
+    ON = 'on'
+    # ONLY IN SEASONS THAT HAD HIM (`EXTRA_INNING_RUNNER_SINCE`)
+    ERA = 'era'
+
+
+class FreshArmsRule(str, Enum):
+    """How much a reliever's recent innings count against him when the sim picks who comes in."""
+
+    OFF = 'off'
+    STANDARD = 'standard'
+    STRONG = 'strong'
+
+    @property
+    def workload_scale(self) -> float:
+        """How heavily his recent innings weigh (`SimPitcher.situational_fit`)."""
+        return {FreshArmsRule.OFF: 0.0, FreshArmsRule.STANDARD: 1.0, FreshArmsRule.STRONG: 2.0}[self]
+
+
+class RotationRule(str, Enum):
+    """Who starts a regular-season game. The postseason always goes by rest."""
+
+    # THE NEXT MAN UP, HOWEVER MANY DAYS OFF THERE WERE
+    TURN = 'turn'
+    # THE HIGHEST IN THE ROTATION WHO'S RESTED (`Rotation.starter_for_date`), SO DAYS OFF SKIP THE BACK OF IT
+    REST = 'rest'
+
+
+# THE FIRST SEASON EXTRA INNINGS STARTED WITH A RUNNER ON 2ND, AND THE FIRST INNING HE'S THERE
+EXTRA_INNING_RUNNER_SINCE = 2020
+FIRST_EXTRA_INNING = 10
+
+
 class RuleSection(str, Enum):
     """The groups a rules editor shows the rules in, in this order."""
 
     CARDS = 'cards'
     PITCHING = 'pitching'
+    BULLPEN = 'bullpen'
+    BASES = 'bases'
     DICE = 'dice'
     SUBSTITUTIONS = 'substitutions'
 
@@ -73,6 +135,8 @@ class RuleSection(str, Enum):
         return {
             RuleSection.CARDS: 'Cards',
             RuleSection.PITCHING: 'Pitching',
+            RuleSection.BULLPEN: 'Bullpen Rest',
+            RuleSection.BASES: 'On the Bases',
             RuleSection.DICE: 'Dice Rolls',
             RuleSection.SUBSTITUTIONS: 'Substitutions',
         }[self]
@@ -86,6 +150,8 @@ class RuleSectionDescriptor(BaseModel):
 class RuleOption(BaseModel):
     value: Any
     label: str
+    # THE KINDS OF GAME IT'S OFFERED FOR
+    game_kinds: list[GameKind]
 
 
 class RuleDescriptor(BaseModel):
@@ -103,27 +169,36 @@ class RuleDescriptor(BaseModel):
     options: list[RuleOption] = []
     # THE KINDS OF GAME IT'S CHOSEN FOR. THE OTHERS PLAY THEIR PRESET'S VALUE.
     game_kinds: list[GameKind]
-    # THE VALUE A GAME GETS WHEN NOBODY CHOSE (ITS GAME KINDS' PRESET).
+    # THE VALUE EACH KIND OF GAME GETS WHEN NOBODY CHOSE (ITS PRESET)
+    defaults: dict[GameKind, Any]
+    # THE ONE A SAVED RULESET, WHICH COVERS EVERY KIND, STARTS FROM: A LIVE GAME'S IF IT'S CHOSEN FOR THOSE
     default: Any
 
 
 def _choosable(
     section: RuleSection, label: str, description: str, options: Optional[list[tuple[Any, str]]] = None,
     game_kinds: tuple[GameKind, ...] = tuple(GameKind), *, summary: str,
+    option_kinds: Optional[dict[Any, tuple[GameKind, ...]]] = None,
 ) -> dict:
-    """A field's metadata for the rules editor. Marks it as a rule players choose."""
+    """A field's metadata for the rules editor. Marks it as a rule players choose. `option_kinds` limits
+    an option to some of `game_kinds`."""
     return {
         'choosable': True,
         'section': section.value,
         'label': label,
         'description': description,
         'summary': summary,
-        'options': [{'value': value, 'label': text} for value, text in (options or [])],
+        'options': [
+            {'value': value, 'label': text, 'game_kinds': [kind.value for kind in (option_kinds or {}).get(value, game_kinds)]}
+            for value, text in (options or [])
+        ],
         'game_kinds': [kind.value for kind in game_kinds],
     }
 
 
 _INNINGS = range(1, 10)
+# GAMES THE SIM MANAGES FOR BOTH CLUBS, WHERE HOW IT MANAGES IS A RULE TO CHOOSE
+_SIM_MANAGED = (GameKind.SEASON, GameKind.SIMULATED)
 
 
 class GameRules(BaseModel):
@@ -147,6 +222,7 @@ class GameRules(BaseModel):
             (FatigueRule.OFF.value, 'Off'),
         ],
         summary='Tired pitchers lose Control',
+        option_kinds={FatigueRule.MANAGED.value: (GameKind.TABLETOP,)},
     ))
     # THE DEFAULT IS HOW GAMES PLAYED BEFORE THIS WAS A RULE. EVERY PRESET PLAYS BY THE SITUATION.
     starter_hook: StarterHookRule = Field(StarterHookRule.RUNS, json_schema_extra=_choosable(
@@ -158,6 +234,87 @@ class GameRules(BaseModel):
         ],
         summary='When the sim goes to the bullpen',
     ))
+    rotation: RotationRule = Field(RotationRule.TURN, json_schema_extra=_choosable(
+        RuleSection.PITCHING, 'Rotation on off days',
+        'In strict turn, the next starter pitches however many days off there were. By rest, the best starter with 4 days off pitches, so off days skip the back of the rotation. The postseason always goes by rest.',
+        [
+            (RotationRule.TURN.value, 'Strict turn'),
+            (RotationRule.REST.value, 'By rest'),
+        ],
+        summary='Who starts after a day off',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    # BULLPEN REST. WHO'S TOO TIRED TO PITCH IS SETTLED BEFORE THE GAME (`Bullpen.rested_ids`), BY HIS
+    # INNINGS OVER A FEW DAYS AND BY DAYS PITCHED IN A ROW. THE LAST ONE ONLY WEIGHS ON WHO COMES IN.
+    # 0 IS NO LIMIT. SEASONS ONLY: ONE GAME HAS NO DAYS BEFORE IT.
+    reliever_innings_limit: int = Field(2, ge=0, le=4, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Innings limit',
+        'A reliever who pitched this many innings over the last few days sits out today. A low limit can leave nobody rested some days, and then whoever is pitching stays in.',
+        [(0, 'No limit'), (1, '1 IP'), (2, '2 IP'), (3, '3 IP'), (4, '4 IP')],
+        summary='Innings that earn a reliever a day off',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    reliever_innings_days: int = Field(2, ge=1, le=3, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Innings counted over',
+        'How many days back the innings limit looks. More days means more rest.',
+        [(1, '1 day'), (2, '2 days'), (3, '3 days')],
+        summary='How far back the innings limit looks',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    reliever_days_in_a_row: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Days in a row',
+        'A reliever who pitched this many days in a row sits out the next one, however short his outings were. At 1, nobody pitches on back-to-back days.',
+        [(0, 'No limit'), (1, '1 day'), (2, '2 days'), (3, '3 days')],
+        summary='Days pitched in a row before a day off',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    reliever_fresh_arms: FreshArmsRule = Field(FreshArmsRule.STANDARD, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Favor fresh arms',
+        'How much recent innings count against a reliever when the sim picks between the ones who can pitch. Off, it goes by the situation alone. Closers still get their save chances.',
+        [(FreshArmsRule.OFF.value, 'Off'), (FreshArmsRule.STANDARD.value, 'Standard'), (FreshArmsRule.STRONG.value, 'Strong')],
+        summary='How much recent work counts',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    # BASERUNNING AND THE CALLS AROUND IT
+    steal_rate: StealRateRule = Field(StealRateRule.ERA, json_schema_extra=_choosable(
+        RuleSection.BASES, 'Stealing',
+        'By era, runners go as often as they did that season. At the same rate, every season runs alike. With cards only, the only steals are a 1B+ batter taking 2nd and the SB icon.',
+        [
+            (StealRateRule.ERA.value, 'By era'),
+            (StealRateRule.FLAT.value, 'Same rate'),
+            (StealRateRule.CARDS.value, 'Cards only'),
+        ],
+        summary='How often runners go',
+        game_kinds=_SIM_MANAGED,
+    ))
+    runners_sent: RunnersSentRule = Field(RunnersSentRule.ONE, json_schema_extra=_choosable(
+        RuleSection.BASES, 'Extra bases',
+        'How many runners the sim sends for an extra base on a hit or fly ball. With any number, the defense throws at one of them and the rest are safe, as the official rules have it.',
+        [
+            (RunnersSentRule.ONE.value, 'One runner'),
+            (RunnersSentRule.ALL.value, 'Any number'),
+        ],
+        summary='Runners sent on one hit',
+        game_kinds=_SIM_MANAGED,
+    ))
+    bunts_and_walks: bool = Field(False, json_schema_extra=_choosable(
+        RuleSection.BASES, 'Bunts and intentional walks',
+        'From the 7th inning of a close game, the sim bunts runners over with weak hitters and walks a great hitter to get to a weaker one.',
+        summary='Late-game small ball',
+        game_kinds=_SIM_MANAGED,
+    ))
+    # THE RUNNER IS UNEARNED: HE COUNTS FOR THE SCORE BUT IS CHARGED TO NO PITCHER (`SimTeam.place_extra_inning_runner`).
+    extra_inning_runner: ExtraInningRunnerRule = Field(ExtraInningRunnerRule.OFF, json_schema_extra=_choosable(
+        RuleSection.BASES, 'Extra-innings runner',
+        'Every half-inning from the 10th on starts with a runner on 2nd, the last batter of the inning before. He\'s unearned if he scores. Never in a season\'s postseason.',
+        [
+            (ExtraInningRunnerRule.OFF.value, 'Off'),
+            (ExtraInningRunnerRule.ON.value, 'On'),
+            (ExtraInningRunnerRule.ERA.value, f'From {EXTRA_INNING_RUNNER_SINCE}'),
+        ],
+        summary='Runner on 2nd from the 10th',
+        option_kinds={ExtraInningRunnerRule.ERA.value: (GameKind.SEASON,)},
+    ))
     # SMALL RANDOM +/- NUDGES ON THE PITCH AND SWING, A STAND-IN FOR STRATEGY CARDS
     # (`PlateAppearance.random_plus_or_minus_to_roll`). OFF WHEREVER THE DICE ARE SHOWN, SO THEY'RE
     # THE RAW D20S: CHOSEN FOR SEASONS ONLY.
@@ -167,12 +324,12 @@ class GameRules(BaseModel):
         summary='Some rolls shift by 1 to 3',
         game_kinds=(GameKind.SEASON,),
     ))
-    # HANDEDNESS: HOW MANY PIPS A SAME- OR OPPOSITE-HANDED MATCHUP SHIFTS THE PITCH AND SWING
-    # (`PlateAppearance._platoon_edge`). 0 IS OFF. SEASONS ONLY: THE LIVE BOARD DOESN'T SHOW IT.
+    # HANDEDNESS: HOW OFTEN A SAME- OR OPPOSITE-HANDED MATCHUP MOVES THE PITCH AND SWING A PIP
+    # (`PlateAppearance.PLATOON_NUDGE_CHANCE`, TIMES THIS). 0 IS OFF. SEASONS ONLY: THE LIVE BOARD DOESN'T SHOW IT.
     platoon_roll_adjustment: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
         RuleSection.DICE, 'Handedness',
-        'Same-handed matchups (RHP vs RHB, LHP vs LHB) move the pitch and swing rolls toward the pitcher; opposite-handed ones, including every switch hitter, toward the hitter. 1 is roughly real career platoon splits.',
-        [(0, 'Off'), (1, '1'), (2, '2'), (3, '3')],
+        'Same-handed matchups (RHP vs RHB, LHP vs LHB) move some pitch and swing rolls toward the pitcher; opposite-handed ones, including every switch hitter, toward the hitter. Real-life is a split of about 65 points of OPS.',
+        [(0, 'Off'), (1, 'Real-life'), (2, '2x'), (3, '3x')],
         summary='Roll edge for lefty/righty matchups',
         game_kinds=(GameKind.SEASON,),
     ))
@@ -190,11 +347,18 @@ class GameRules(BaseModel):
         summary='Regulars play as often as they really did',
         game_kinds=(GameKind.SEASON,),
     ))
+    sim_substitutions: bool = Field(False, json_schema_extra=_choosable(
+        RuleSection.SUBSTITUTIONS, 'In-game substitutions',
+        'Late in close games, the sim pinch hits for weak hitters, pinch runs for slow runners, and brings in better gloves to protect a lead.',
+        summary='The sim uses its bench mid-game',
+        game_kinds=_SIM_MANAGED,
+    ))
     # THE FIRST INNING A BACKUP (A BENCH PLAYER BOUGHT AT THE BENCH DISCOUNT) CAN TAKE THE FIELD OR
-    # PINCH HIT IN. THE HOME CLUB CAN PINCH HIT WITH ONE IN THE BOTTOM OF THE INNING BEFORE.
+    # PINCH HIT IN. THE HOME CLUB CAN PINCH HIT WITH ONE IN THE BOTTOM OF THE INNING BEFORE. WHERE THE
+    # SIM MANAGES, IT ONLY MATTERS WITH `sim_substitutions` ON, WHICH NEVER STARTS BEFORE THE 7TH.
     backup_inning: int = Field(7, ge=min(_INNINGS), le=max(_INNINGS), json_schema_extra=_choosable(
         RuleSection.SUBSTITUTIONS, 'Backups can come in',
-        'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before.',
+        'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before. In games the sim manages, this needs in-game substitutions, which start in the 7th.',
         [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
         summary='First inning bench players can enter',
     ))
@@ -205,23 +369,29 @@ class GameRules(BaseModel):
 
     @classmethod
     def season(cls, **overrides: Any) -> 'GameRules':
-        """Season and postseason games."""
-        return cls.model_validate({'starter_hook': StarterHookRule.SITUATION, **overrides})
+        """Season and postseason games. The sim manages every club, so none pays for fatigue by default."""
+        return cls.model_validate({'starter_hook': StarterHookRule.SITUATION, 'fatigue': FatigueRule.OFF, **overrides})
 
     @classmethod
     def league(cls, **overrides: Any) -> 'GameRules':
-        """League games. A `season` whose pitchers all tire: the sim's manager runs every club, so under
-        MANAGED nobody would."""
+        """League games. A `season` whose pitchers all tire."""
         return cls.season(**{'fatigue': FatigueRule.ALWAYS, **overrides})
 
     @classmethod
     def tabletop(cls, **overrides: Any) -> 'GameRules':
-        """A game whose dice are shown (a Faceoff, a live game, an MLB game sim): raw d20s."""
+        """A live game. Its dice are shown, so they're raw d20s."""
         return cls.model_validate({'random_roll_adjustments': False, 'starter_hook': StarterHookRule.SITUATION, **overrides})
 
     @classmethod
+    def simulated(cls, **overrides: Any) -> 'GameRules':
+        """One game the sim plays for both clubs (a Faceoff, an MLB game sim): the `tabletop`'s, except
+        that no club is a person's to pay for fatigue."""
+        return cls.tabletop(**{'fatigue': FatigueRule.OFF, **overrides})
+
+    @classmethod
     def preset(cls, game_kind: GameKind, **overrides: Any) -> 'GameRules':
-        return cls.season(**overrides) if game_kind == GameKind.SEASON else cls.tabletop(**overrides)
+        presets = {GameKind.SEASON: cls.season, GameKind.SIMULATED: cls.simulated, GameKind.TABLETOP: cls.tabletop}
+        return presets[game_kind](**overrides)
 
     @classmethod
     def from_request(
@@ -267,6 +437,7 @@ class GameRules(BaseModel):
             meta = cls.model_fields[key].json_schema_extra
             game_kinds = [GameKind(kind) for kind in meta['game_kinds']]
             section = RuleSection(meta['section'])
+            defaults = {kind: cls.preset(kind).choices()[key] for kind in game_kinds}
             descriptors.append(RuleDescriptor(
                 key=key,
                 section=RuleSectionDescriptor(key=section, label=section.label),
@@ -276,7 +447,8 @@ class GameRules(BaseModel):
                 kind='toggle' if cls.model_fields[key].annotation is bool else 'choice',
                 options=meta['options'],
                 game_kinds=game_kinds,
-                default=cls.preset(game_kinds[0]).choices()[key],
+                defaults=defaults,
+                default=defaults.get(GameKind.TABLETOP, defaults[game_kinds[0]]),
             ))
         section_order = list(RuleSection)
         return sorted(descriptors, key=lambda rule: section_order.index(rule.section.key))
@@ -305,6 +477,12 @@ class GameRules(BaseModel):
         if self.fatigue == FatigueRule.MANAGED:
             return managed_by_person
         return self.fatigue == FatigueRule.ALWAYS
+
+    def has_extra_inning_runner(self, year: int) -> bool:
+        """Whether extra innings start with a runner on 2nd in a game played in `year`."""
+        if self.extra_inning_runner == ExtraInningRunnerRule.ERA:
+            return year >= EXTRA_INNING_RUNNER_SINCE
+        return self.extra_inning_runner == ExtraInningRunnerRule.ON
 
     def backups_can_field(self, inning: int) -> bool:
         return inning >= self.backup_inning

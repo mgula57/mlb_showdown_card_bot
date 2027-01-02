@@ -17,8 +17,27 @@ export type GameRules = {
     fatigue: "managed" | "always" | "off";
     /** What the sim goes by to pull a starter who's giving up runs: the situation, or the runs alone. */
     starter_hook: "situation" | "runs";
+    /** Who starts: strictly the next man up, or the best one who's rested. */
+    rotation: "turn" | "rest";
+    /** Innings over the last `reliever_innings_days` days that sit a reliever. 0 is no limit. */
+    reliever_innings_limit: number;
+    reliever_innings_days: number;
+    /** Days pitched in a row that sit a reliever. 0 is no limit. */
+    reliever_days_in_a_row: number;
+    /** How much recent innings count against a reliever when the sim picks who comes in. */
+    reliever_fresh_arms: "off" | "standard" | "strong";
+    /** How often the sim's runners steal. */
+    steal_rate: "era" | "flat" | "cards";
+    /** How many runners the sim sends for an extra base on one hit. */
+    runners_sent: "one" | "all";
+    /** The sim bunts and walks hitters on purpose late in close games. */
+    bunts_and_walks: boolean;
+    /** Every half-inning from the 10th starts with a runner on 2nd. */
+    extra_inning_runner: "off" | "on" | "era";
     random_roll_adjustments: boolean;
     platoon_roll_adjustment: number;
+    /** The sim pinch hits, pinch runs and brings in gloves late in close games. */
+    sim_substitutions: boolean;
     /** The first inning a backup can take the field or pinch hit in. */
     backup_inning: number;
     /** How often a built team's regulars sit for the bench, as a percent of the usual. */
@@ -29,20 +48,21 @@ export type GameRules = {
 
 export type RuleValue = GameRules[keyof GameRules];
 
-/** The kinds of game a player sets rules for (`GameKind`): season sims, and live games and
- *  Faceoffs, whose dice are shown. */
-export type GameKind = "season" | "tabletop";
+/** The kinds of game a player sets rules for (`GameKind`): season sims, single games the sim plays
+ *  (Faceoffs and MLB game sims), and live games. */
+export type GameKind = "season" | "simulated" | "tabletop";
 
 const GAME_KIND_LABELS: Record<GameKind, string> = {
     season: "season sims",
-    tabletop: "live games and Faceoffs",
+    simulated: "Faceoffs and game sims",
+    tabletop: "live games",
 };
 
 /** The rules players choose, as a ruleset keeps them. Keyed by the catalog's `key`s. */
 export type RuleChoices = Record<string, RuleValue>;
 
 /** The groups an editor shows the rules in (`RuleSection`). */
-export type RuleSectionKey = "cards" | "pitching" | "dice" | "substitutions";
+export type RuleSectionKey = "cards" | "pitching" | "bullpen" | "bases" | "dice" | "substitutions";
 
 /** A rule players choose, as the editor shows it (`RuleDescriptor`). The catalog comes sorted by
  *  section. */
@@ -55,10 +75,12 @@ export type RuleDescriptor = {
     summary: string;
     /** `toggle` is on/off; `choice` picks one of `options`. */
     kind: "toggle" | "choice";
-    options: { value: RuleValue; label: string }[];
+    options: { value: RuleValue; label: string; game_kinds: GameKind[] }[];
     /** The kinds of game it's chosen for; the others play their own default. */
     game_kinds: GameKind[];
-    /** What a game gets when nobody chose. */
+    /** What each kind of game gets when nobody chose. */
+    defaults: Partial<Record<GameKind, RuleValue>>;
+    /** The one a saved ruleset, which covers every kind, starts from. */
     default: RuleValue;
 };
 
@@ -78,9 +100,18 @@ export type Ruleset = {
 export const defaultChoices = (catalog: RuleDescriptor[]): RuleChoices =>
     Object.fromEntries(catalog.map((rule) => [rule.key, rule.default]));
 
+/** A rule's value in `choices`, or its default when it has none or one that isn't offered here: a saved
+ *  ruleset covers every kind of game, and some options are only for one (`rulesForKinds`). */
+export function chosenRuleValue(rule: RuleDescriptor, choices: RuleChoices): RuleValue {
+    const value = choices[rule.key] ?? rule.default;
+    return rule.kind === "toggle" || rule.options.some((option) => option.value === value) ? value : rule.default;
+}
+
+export const isRuleChanged = (rule: RuleDescriptor, choices: RuleChoices): boolean => chosenRuleValue(rule, choices) !== rule.default;
+
 /** The keys in `choices` that differ from their default. */
 export const changedRuleKeys = (catalog: RuleDescriptor[], choices: RuleChoices): string[] =>
-    catalog.filter((rule) => choices[rule.key] !== rule.default).map((rule) => rule.key);
+    catalog.filter((rule) => isRuleChanged(rule, choices)).map((rule) => rule.key);
 
 /** The catalog's rules grouped by section, in the catalog's order. */
 export function rulesBySection(catalog: RuleDescriptor[]): { key: RuleSectionKey; label: string; rules: RuleDescriptor[] }[] {
@@ -93,16 +124,22 @@ export function rulesBySection(catalog: RuleDescriptor[]): { key: RuleSectionKey
     return sections;
 }
 
-/** The rules chosen for one kind of game. */
-export const rulesForKind = (catalog: RuleDescriptor[], gameKind: GameKind): RuleDescriptor[] =>
-    catalog.filter((rule) => rule.game_kinds.includes(gameKind));
+/** The rules chosen for any of `gameKinds`, with only the options those games offer. */
+export function rulesForKinds(catalog: RuleDescriptor[], gameKinds: GameKind[]): RuleDescriptor[] {
+    return catalog.flatMap((rule) => {
+        const kinds = gameKinds.filter((kind) => rule.game_kinds.includes(kind));
+        if (kinds.length === 0) return [];
+        return [{
+            ...rule,
+            options: rule.options.filter((option) => option.game_kinds.some((kind) => kinds.includes(kind))),
+            default: kinds.includes("tabletop") ? rule.default : rule.defaults[kinds[0]] ?? rule.default,
+        }];
+    });
+}
 
-/** The rules a league chooses: a season's, except that the sim runs every club, so fatigue is on for all of
- *  them or off. Matches `GameRules.league()`. */
+/** The rules a league chooses: a season's, with fatigue on by default. Matches `GameRules.league()`. */
 export const leagueRuleCatalog = (catalog: RuleDescriptor[]): RuleDescriptor[] =>
-    rulesForKind(catalog, "season").map((rule) => (rule.key === "fatigue"
-        ? { ...rule, default: "always", options: rule.options.filter((option) => option.value !== "managed") }
-        : rule));
+    rulesForKinds(catalog, ["season"]).map((rule) => (rule.key === "fatigue" ? { ...rule, default: "always" } : rule));
 
 /** "season sims only" for a rule some kinds of game don't use; null when every kind does. */
 export function ruleScopeLabel(rule: RuleDescriptor): string | null {

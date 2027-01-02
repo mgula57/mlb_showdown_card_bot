@@ -1,6 +1,6 @@
 from datetime import date
 from random import Random
-from typing import Optional
+from typing import Callable, Optional
 
 from ..card.showdown_player_card import ShowdownPlayerCard
 from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES, Team as BuilderTeam
@@ -8,10 +8,11 @@ from ..shared.player_position import PlayerSubType, PlayerType, Position, Positi
 from ..shared.team import Team as ShowdownTeam
 from .defense import DefenseAssignment, DefenseRules
 from .playing_time import PlayingTime
-from .rules import SEASON_RULES, GameRules, StarterHookRule
+from .rules import SEASON_RULES, GameRules, RotationRule, StarterHookRule
 from .game import Game
 from .inning import Inning
 from .models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity, TeamRecord, TeamStartState
+from .plate_appearance import PlateAppearance
 from .player import SimPitcher, SimPlayer
 from .player_group import Bullpen, PositionEligibility, Rotation
 from .roster import Roster
@@ -74,6 +75,13 @@ _LOPSIDED_MARGIN = 4
 _MAX_LOPSIDED_SLACK = 3
 _MAX_STARTER_SLACK = 4.0
 
+# WHAT A POINT OF PLATOON OPS IS WORTH IN A REAL CLUB'S LINEUP RATING, WHICH IS IN GAMES PLAYED: 20 AT THE MOST
+_GAMES_PER_PLATOON_OPS = 500
+# HITTERS DUE UP A RELIEVER IS MATCHED AGAINST
+_PLATOON_HITTERS = 3
+# INNINGS A START COSTS A PITCHER FOR EACH DAY SHORT OF USUAL REST HIS MANAGER CHOOSES TO START HIM ON
+_SHORT_REST_IP = 2
+
 
 class SimTeam:
 
@@ -99,9 +107,9 @@ class SimTeam:
         self.rotation = rotation
         self.bullpen = bullpen
 
-        # 40-MAN ROSTER / INJURIES. ONLY SET FOR REAL-SEASON TEAMS (`from_player_pool`) - BUILDER/
-        # TOURNAMENT TEAMS (`from_builder_team`) LEAVE THIS `None`, WHICH IS THE SCOPE GUARD EVERY
-        # ROSTER/INJURY HOOK CHECKS.
+        # 40-MAN ROSTER / INJURIES. ONLY SET FOR REAL-SEASON TEAMS (`from_player_pool`), AND FOR A
+        # TAKEOVER TEAM THAT CAN GET HURT (`BuiltRoster`). EVERY OTHER BUILDER/TOURNAMENT TEAM LEAVES THIS
+        # `None`, WHICH IS THE SCOPE GUARD EVERY ROSTER/INJURY HOOK CHECKS.
         self.roster: Optional[Roster] = None
         self._last_roster_date: Optional[date] = None
 
@@ -126,6 +134,9 @@ class SimTeam:
         self.catcher: Optional[SimPlayer] = None
         self.available_reliever_ids: set[str] = set()
 
+        # TONIGHT'S OTHER CLUB
+        self.opponent: Optional['SimTeam'] = None
+
         # GAMES
         self.lineup_index = 0
         self.stats = StatsGroup(year=year)
@@ -134,7 +145,7 @@ class SimTeam:
         # CONSECUTIVE GAMES STARTED PER PLAYER ID, MAINTAINED INCREMENTALLY FOR REST DECISIONS
         self.consecutive_starts: dict[str, int] = {}
         # WHO'S DUE A DAY OFF ON A TEAM WITH A SET LINEUP, WHICH DOESN'T GO BY THE ABOVE. NOBODY SITS IN THE POSTSEASON
-        self.playing_time = PlayingTime()
+        self.playing_time = PlayingTime(rest_factor=self.manager.rest_factor)
         self.is_postseason = False
         self.todays_lineup: dict[str, PositionSlot] = {}
         self.playoff_seeding = None
@@ -403,11 +414,14 @@ class SimTeam:
         player_games_since_last_rest = self.consecutive_starts
         excluded_players = list(current_lineup.keys())
 
+        platoon_ops = self.platoon_ops_tonight(game.date)
+
         def rating(p: SimPlayer) -> float:
             if self.todays_lineup:
                 return p.player_rest_rating(0) + (_PRESET_LINEUP_BONUS if self.todays_lineup.get(p.id) == position else 0.0)
             preset_bonus = _PRESET_LINEUP_BONUS if p.preset_position_slot == position else 0.0
-            return p.player_rest_rating(player_games_since_last_rest.get(p.id, 0)) + preset_bonus
+            platoon_bonus = platoon_ops(p) * _GAMES_PER_PLATOON_OPS if platoon_ops is not None else 0.0
+            return p.player_rest_rating(player_games_since_last_rest.get(p.id, 0) * self.manager.rest_factor) + preset_bonus + platoon_bonus
 
         eligible_players_list = self.filter_players_w_eligibility(player_list=self.position_players, position_slot=position, excluded_player_ids=excluded_players)
         if eligible_players_list:
@@ -438,7 +452,9 @@ class SimTeam:
 
     def fill_starting_position_players(self, game: Game) -> None:
 
-        self.todays_lineup = self.playing_time.lineup(self.position_players, self.rules, can_rest=not self.is_postseason)
+        self.todays_lineup = self.playing_time.lineup(
+            self.position_players, self.rules, can_rest=not self.is_postseason, platoon_ops=self.platoon_ops_tonight(game.date),
+        )
         current_lineup: dict[str, PositionSlot] = {} # KEY: PLAYER ID, VALUE: POSITION
         for _ in range(0,9):
 
@@ -553,17 +569,52 @@ class SimTeam:
         pitcher.opp_runs_at_entry = int(self.current_game_stats.stat(StatCategory.RUNS_ALLOWED))
         self._pitchers_used.append(pitcher)
 
-    def assign_postseason_starting_pitcher(self, game_date: date) -> SimPitcher:
-        """Pick the game's starter by rest and put him on the mound.
+    @property
+    def _goes_by_rest(self) -> bool:
+        """Whether tonight's starter is the best one who's rested, rather than the next man up: always in the postseason,
+        otherwise if his manager wants it (`ManagerPreference.ace_usage`) or leaves it to the rules (`RotationRule`)."""
+        by_rest = self.manager.rotation_by_rest
+        return self.is_postseason or (self.rules.rotation == RotationRule.REST if by_rest is None else by_rest)
 
-        Postseason only - the regular season still goes through `rotation.current_pitcher` in
-        `Game.setup`. `mark_pitcher_entered` is generic/shared with every reliever who follows, so
-        this is the only place `last_start_date`/`postseason_starts` gets written, keeping a
-        mid-game relief appearance from ever being counted as a start.
-        """
-        starter = self.rotation.starter_for_date(game_date=game_date)
-        starter.last_start_date = game_date
+    def probable_starter(self, game_date: date) -> SimPitcher:
+        """Who starts on `game_date`. Changes nothing, so the other club can set its lineup for him."""
+        if not self._goes_by_rest:
+            return self.rotation.current_pitcher
+        if not self.is_postseason:
+            self._find_last_starts()
+        return self.rotation.starter_for_date(game_date, min_days=self.manager.days_between_starts(self.is_postseason))
+
+    def _find_last_starts(self) -> None:
+        """Strict turn doesn't keep track of starts, so a club that changes to going by rest mid-season reads its
+        starters' last ones off the pitching log."""
+        appearances = self.bullpen.pitching_log.daily_appearances
+        for pitcher in self.rotation.players:
+            if pitcher.last_start_date is None:
+                pitcher.last_start_date = max((day for day, outings in appearances.items() if pitcher.id in outings), default=None)
+
+    def assign_postseason_starting_pitcher(self, game_date: date) -> SimPitcher:
+        """Pick a postseason game's starter by rest and put him on the mound."""
+        starter = self._start_by_rest(game_date)
         starter.postseason_starts += 1
+        return starter
+
+    def assign_starting_pitcher(self, game_date: date) -> SimPitcher:
+        """Put a regular-season game's starter on the mound: the next man up, or the best one who's rested."""
+        if self._goes_by_rest:
+            return self._start_by_rest(game_date)
+        starter = self.rotation.current_pitcher
+        self.mark_pitcher_entered(starter, 1)
+        return starter
+
+    def _start_by_rest(self, game_date: date) -> SimPitcher:
+        """`mark_pitcher_entered` is shared with every reliever who follows, so this is the only place
+        `last_start_date` gets written, keeping a relief appearance from ever counting as a start."""
+        starter = self.probable_starter(game_date)
+        usual, wanted = self.rotation.MIN_DAYS_BETWEEN_STARTS, self.manager.days_between_starts(self.is_postseason)
+        if wanted < usual:
+            days = self.rotation.days_since_last_start(starter, game_date)
+            starter.short_rest_ip = _SHORT_REST_IP * max(usual - days, 0) if days is not None else 0
+        starter.last_start_date = game_date
         self.mark_pitcher_entered(starter, 1)
         return starter
 
@@ -582,6 +633,7 @@ class SimTeam:
         return self.current_pitcher().is_tired(
             inning=inning, ip_adjustment=self.manager.hook_ip_adjustment, rng=rng, run_leash=self.manager.starter_run_leash,
             slack=self.starter_slack(runs_allowed) if self.rules.starter_hook == StarterHookRule.SITUATION else None,
+            dominant_start_chance=self.manager.dominant_start_chance,
         )
 
     def suggested_pitcher_change(self, game_date: date, inning: Inning, runs_allowed: int, rng: Optional[Random] = None) -> Optional[SimPitcher]:
@@ -599,7 +651,35 @@ class SimTeam:
             available_ids=self.available_reliever_ids,
             closer_nonsave_fit_multiplier=manager.closer_nonsave_fit_multiplier,
             closer_save_inning=manager.closer_save_inning,
+            workload_scale=self.rules.reliever_fresh_arms.workload_scale,
+            matchup_fit=self.platoon_fit if self._platoons else None,
         )
+
+    # ------------------------------------------------------------------
+    # PLATOONING. ONLY WHERE HANDS CHANGE THE DICE (`GameRules.platoon_roll_adjustment`)
+    # ------------------------------------------------------------------
+
+    @property
+    def _platoons(self) -> bool:
+        return self.rules.platoon_roll_adjustment > 0 and self.manager.platoon_ops > 0
+
+    def platoon_ops(self, hitter: SimPlayer, pitcher: SimPlayer) -> float:
+        """What the manager adds to a hitter's OPS against `pitcher` for his hand. 0 for one who doesn't platoon."""
+        return PlateAppearance.platoon_edge(hitter, pitcher) * self.manager.platoon_ops if self._platoons else 0.0
+
+    def platoon_ops_tonight(self, game_date: date) -> Optional[Callable[[SimPlayer], float]]:
+        """`platoon_ops` against the other club's starter, or None for a manager who doesn't platoon."""
+        if not self._platoons or self.opponent is None:
+            return None
+        starter = self.opponent.probable_starter(game_date)
+        return lambda hitter: self.platoon_ops(hitter, starter)
+
+    def platoon_fit(self, pitcher: SimPitcher) -> float:
+        """How much better (over 1) or worse a reliever fits the next hitters due up for their hands."""
+        order = self.opponent.batting_order
+        due_up = [order[(self.opponent.lineup_index + i) % len(order)] for i in range(_PLATOON_HITTERS)]
+        edge = sum(PlateAppearance.platoon_edge(hitter, pitcher) for hitter in due_up) / len(due_up)
+        return 1.0 - edge * self.manager.platoon_reliever_weight
 
     def available_relievers(self) -> list[SimPitcher]:
         """Relievers who haven't pitched in this game yet, in bullpen order."""
@@ -718,6 +798,7 @@ class SimTeam:
 
     def add_new_game(self, game: Game, opposing_team: 'SimTeam') -> None:
         self.lineup_index = 0
+        self.opponent = opposing_team
         self.reset_pitchers_used()
         self.stats = StatsGroup(year=game.date.year)
         self.current_game_stats = Stats(id=str(game.index))
@@ -729,10 +810,7 @@ class SimTeam:
         self.batting_slot_history: list[list[SimPlayer]] = [[player] for player in self.batting_order]
 
         # BULLPEN AVAILABILITY IS FIXED FOR THE GAME - THE PITCHING LOG IS ONLY WRITTEN POST-GAME.
-        unavailable = self.bullpen.pitching_log.pitcher_ids_with_recent_workload(
-            game_date=game.date, days_back=2, ip_cutoff=2,
-        )
-        self.available_reliever_ids = {p.id for p in self.bullpen.players if p.id not in unavailable}
+        self.available_reliever_ids = self.bullpen.rested_ids(game.date, self.rules)
         recent_ip = self.bullpen.recent_ip_per_arm(game_date=game.date, days_back=_BULLPEN_WORKLOAD_DAYS)
         self.bullpen_slack = min(max(recent_ip - _USUAL_BULLPEN_IP_PER_ARM, 0) * _SLACK_PER_BULLPEN_IP, _MAX_BULLPEN_SLACK)
 
@@ -821,6 +899,11 @@ class SimTeam:
         runners.runners[runners.runners.index(runner)] = sub.convert_to_runner(base=runner.base, pitcher_id=runner.pitcher_id)
         self.log_player_appearance(game=None, player_id=sub.id)
 
+    def place_extra_inning_runner(self, inning: Inning) -> None:
+        """Put the last batter of the inning before on 2nd (`GameRules.extra_inning_runner`). Charged to no pitcher."""
+        runner = self.batting_order[self.lineup_index - 1]
+        inning.runners.runners.append(runner.convert_to_runner(base=2, pitcher_id=''))
+
     def _substitute(self, sub: SimPlayer, for_player: SimPlayer) -> None:
         if sub not in self.bench_hitters():
             raise ValueError(f"{sub.name} is not on the bench")
@@ -851,6 +934,15 @@ class SimTeam:
     def can_be_pinch_hit_for(self, player: SimPlayer) -> bool:
         is_starter = any(slot[0] is player for slot in self.batting_slot_history)
         return not is_starter or self.has_batted(player)
+
+    def on_deck(self) -> SimPlayer:
+        """Who bats after the current hitter."""
+        return self.batting_order[(self.lineup_index + 1) % len(self.batting_order)]
+
+    @property
+    def lead(self) -> int:
+        """Runs ahead (behind, below 0) right now."""
+        return int(self.current_game_stats.stat(StatCategory.RUNS_SCORED) - self.current_game_stats.stat(StatCategory.RUNS_ALLOWED))
 
     @property
     def has_substituted(self) -> bool:
@@ -955,7 +1047,7 @@ class SimTeam:
             return self.points
         return sum(
             round(player.points * self.bench_pts_multiplier) if player.id in self.bench_player_ids else player.points
-            for player in self.active_players
+            for player in self.all_players
         )
 
     def as_record(self, division: str = None, games_back: float = None, apply_bench_multiplier: bool = False) -> TeamRecord:

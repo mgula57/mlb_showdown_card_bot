@@ -5,16 +5,16 @@
  * `FormEnabler`; a choice is a row of chips, or a dropdown when it has too many options for a row.
  */
 import type { ReactNode } from "react";
-import { FaBaseball, FaDiceD20, FaLayerGroup, FaRightLeft } from "react-icons/fa6";
+import { FaBaseball, FaBed, FaDiceD20, FaLayerGroup, FaPersonRunning, FaRightLeft } from "react-icons/fa6";
 
-import { ruleScopeLabel, rulesBySection, type RuleChoices, type RuleDescriptor, type RuleSectionKey, type RuleValue } from "../../../api/gameRules";
+import { chosenRuleValue, isRuleChanged, ruleScopeLabel, rulesBySection, type RuleChoices, type RuleDescriptor, type RuleSectionKey, type RuleValue } from "../../../api/gameRules";
 import FormEnabler from "../../customs/FormEnabler";
 import FormSection from "../../customs/FormSection";
 import { ChoiceRow } from "../../shared/ChoiceRow";
 import CustomSelect from "../../shared/CustomSelect";
 import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
 
-/** More options than this and a choice is a dropdown (the inning a backup comes in, how often the bench starts). */
+/** More options than this and a choice is a dropdown (the inning a backup comes in, a reliever's innings limit). */
 const MAX_CHIPS = 4;
 
 const HINT_CLASS = "text-[12px] text-(--text-secondary)";
@@ -22,6 +22,8 @@ const HINT_CLASS = "text-[12px] text-(--text-secondary)";
 const SECTION_ICONS: Record<RuleSectionKey, ReactNode> = {
     cards: <FaLayerGroup />,
     pitching: <FaBaseball />,
+    bullpen: <FaBed />,
+    bases: <FaPersonRunning />,
     dice: <FaDiceD20 />,
     substitutions: <FaRightLeft />,
 };
@@ -88,7 +90,7 @@ export function GameRuleList({ rules, value, onChange, showScope = false }: Rule
         <div key={rule.key} className="col-span-full">
             <RuleField
                 rule={rule}
-                value={value[rule.key] ?? rule.default}
+                value={chosenRuleValue(rule, value)}
                 onChange={(next) => onChange({ ...value, [rule.key]: next })}
                 showScope={showScope}
             />
@@ -100,7 +102,7 @@ export function GameRulesFields({ catalog, value, onChange, showScope = false }:
     return (
         <div className="flex flex-col gap-3">
             {rulesBySection(catalog).map((section) => {
-                const isChanged = section.rules.some((rule) => (value[rule.key] ?? rule.default) !== rule.default);
+                const isChanged = section.rules.some((rule) => isRuleChanged(rule, value));
                 return (
                     <FormSection
                         key={section.key}

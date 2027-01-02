@@ -11,10 +11,10 @@ from ..mlb_stats_api import MLBStatsAPI
 from ..offseason import UnsignedFreeAgents, UpcomingSeasonRosters
 from ..offseason.upcoming_rosters import RosterEntry
 from ..shared.player_position import PlayerType
-from .models import DeadlineTrade, OffseasonMove, PostseasonFormat, SeasonSimulationConfig, SeasonSimulationResult
+from .models import DeadlineTrade, ManagerPreference, OffseasonMove, PostseasonFormat, SeasonSimulationConfig, SeasonSimulationResult
 from .postseason import Postseason
 from .real_postseason import RealPostseasonBracket
-from .roster import RESERVE_MIN_IP_PITCHER, RESERVE_MIN_PA_POSITION
+from .roster import RESERVE_MIN_IP_PITCHER, RESERVE_MIN_PA_POSITION, BuiltRoster
 from .roster_gaps import RosterGapFiller
 from .schedule import Schedule, normalized_team_abbr
 from .standings import Standings
@@ -364,6 +364,7 @@ class Season:
                 year=config.year,
                 pct_limit=config.pct_of_games,
                 game_limit=config.games_limit,
+                games_per_club=config.games_per_club,
                 mlb_stats_api=self.mlb_stats_api,
                 # `resume_as_of_date` DEFAULTS TO TODAY WHEN UNSET - RESOLVED HERE RATHER THAN ON
                 # THE CONFIG SO A STORED/REPLAYED CONFIG NEVER SILENTLY PICKS A DIFFERENT "TODAY".
@@ -471,6 +472,7 @@ class Season:
                 rules=config.rules,
                 keep_innings=config.keep_game_innings,
                 real_bracket=real_bracket,
+                series_lengths=config.postseason_series_lengths,
             )
             self.postseason.simulate(rng=self.rng)
 
@@ -682,10 +684,18 @@ class Season:
 
         self.seeded_records = seed_records
 
+        if config.varied_managers:
+            for team_name, team in teams.items():
+                if team_name not in config.all_takeovers:
+                    # HIS OWN DICE, SO THE GAMES ROLL THE SAME ONES EITHER WAY
+                    team.manager = ManagerPreference.varied(Random(f'{config.seed}-{team_name}') if config.seed is not None else Random())
+
         if config.enable_injuries:
             for team in teams.values():
                 # A TAKEOVER TEAM HAS NO `Roster` (NO 40-MAN, NO RESERVES), WHICH IS THE SAME SCOPE
-                # GUARD EVERY OTHER ROSTER/INJURY HOOK USES. IT SIMPLY PLAYS THE SEASON INJURY-FREE.
+                # GUARD EVERY OTHER ROSTER/INJURY HOOK USES. IT PLAYS THE SEASON INJURY-FREE UNLESS ASKED NOT TO.
+                if team.roster is None and config.injure_built_teams:
+                    team.roster = BuiltRoster(team)
                 if team.roster is None:
                     continue
                 team.roster.build_profiles(

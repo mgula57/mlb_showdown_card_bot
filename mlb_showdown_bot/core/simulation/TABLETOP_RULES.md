@@ -76,7 +76,7 @@ runner or batter.**
 | Rule | Engine |
 |---|---|
 | After a 1B or 2B, a runner who ended on 2nd or 3rd may try for one more base. After a non-3rd-out FB, runners on 2nd and 3rd may try. | ✅ Advances happen only on FB, 1B, 1B+ and 2B (`Result.is_advanceable`). The batter is never sent. |
-| **Every runner may go. The defense throws at one; the rest are safe.** | 🎮 Live games: the offense sends (`SEND`) and the defense picks (`THROW_AT`, `PlateAppearance._run_on_one_throw`). ❗ Season sims and autopilot send at most one runner, trailing runner first. |
+| **Every runner may go. The defense throws at one; the rest are safe.** | 🎮 Live games: the offense sends (`SEND`) and the defense picks (`THROW_AT`, `PlateAppearance._run_on_one_throw`). ⚙️ `runners_sent` where the sim manages, default one runner (trailing runner first); `all` is this rule. An autopilot side in a live game always sends one. |
 | Target = runner's Speed, **+5 going home**, **+5 if there were 2 outs before the swing**. | ✅ |
 | The throw: d20 + **total OF Fielding**. Beating the target is an out. | ✅ |
 | A throw-out never cancels a run already scored on the play, even as the 3rd out. | ✅ |
@@ -88,7 +88,7 @@ runner or batter.**
 
 | Rule | Engine |
 |---|---|
-| Past his IP, a pitcher takes **−1 to the pitch total for each inning he has pitched in** beyond it (IP 6 in the 9th = −3). | ⚙️ `fatigue`. Default `managed`: only clubs a person plays pay it, since the sim's manager pulls tired pitchers itself. `always` / `off` also available. The entry inning counts. |
+| Past his IP, a pitcher takes **−1 to the pitch total for each inning he has pitched in** beyond it (IP 6 in the 9th = −3). | ⚙️ `fatigue`. Live games default to `managed`: only clubs a person plays pay it, since the sim's manager pulls tired pitchers itself. Games the sim plays choose `always` or `off` (the default, except in leagues). The entry inning counts. |
 | A pitcher who enters mid-inning is charged a full inning of IP. | ✅ |
 
 ### Advanced: substitutions
@@ -113,7 +113,7 @@ uses, `IconPolicy` calls them for autopilot sides).
 | G | Once per game, +10 to his Fielding. Pitchers never get it. | ✅ |
 | HR | Once per game, turn a 2B or 3B into an HR. | ✅ |
 | V (MVP) | **Twice** per game, reroll an out. | ✅ For hitters. A pitcher's V isn't built. |
-| SB | Once per game, steal an open base (not home) with no throw. | ✅ |
+| SB | Once per game, steal an open base (not home) with no throw. | ✅ The sim's manager takes 2nd with it at the first chance, or 3rd with under 2 outs. A live game's autopilot side never calls it. |
 | 20 | One pitch per inning, +3 Control, announced before the pitch. | ✅ |
 | CY | After any 1-2-3 inning, +1 IP, no limit. **An inning with a DP isn't 1-2-3.** | ✅ |
 | RP | Once per game, a reliever or closer gets +3 Control for one inning after the 6th. | ✅ |
@@ -125,12 +125,12 @@ uses, `IconPolicy` calls them for autopilot sides).
 | Rule | Engine |
 |---|---|
 | **Strategy deck**: 60 cards, at most 4 of a name. Draw 3 before the game, then each manager draws 1 whenever either team comes to bat. No two of one name in one at-bat. A card is discarded after the at-bat unless it says otherwise. No draws once the deck runs out. **The card wins any conflict with the rulebook.** Red cards on offense, blue on defense, utility either way; never between innings or between pitch and swing. | — Not built. The season sims' random roll nudges are a stand-in (⚙️ `random_roll_adjustments`, seasons only, on by default). |
-| **Steals** (cards only; never home): the catcher rolls d20 + Arm, **+5 for a steal of 3rd**; beating the runner's Speed is an out. With two runners going, the defense picks one. | ⛔ Season sims steal on their own every plate appearance, with a throw at each runner. 🎮 Live games: the offense calls `STEAL` and the defense picks the runner. |
+| **Steals** (cards only; never home): the catcher rolls d20 + Arm, **+5 for a steal of 3rd**; beating the runner's Speed is an out. With two runners going, the defense picks one. | ⛔ By default the sim steals on its own, with a throw at the runner. ⚙️ `steal_rate` `cards` leaves only the 1B+ and the SB icon, this rule's closest match. 🎮 Live games: the offense calls `STEAL` and the defense picks the runner. |
 | **Fielding check**: d20 + the named players' Fielding; 21 or more passes. | — Cards only. |
 | **Bats and throws** matter only to strategy cards; no platoon effect on the charts. A switch hitter bats opposite the pitcher. | ⚙️ `platoon_roll_adjustment`, seasons only, default 0 (off). |
 | **Expert IP**: a run is charged to whoever was pitching when that runner reached. **−1 IP per 3 runs charged**, right away, even mid-inning; IP can go below 0. | ✅ `SimPitcher.effective_ip` takes effect from the next pitch. |
-| A reliever who pitched in 2 games in a row starts the next at IP 0. One game off restores him. | ⛔ |
-| **IBB and sacrifice bunt**: the defense declares an IBB first, then the offense a bunt; either skips the pitch and swing. **2004 bunt: swing on the pitcher's chart. PU: the batter is out and runners hold. Anything else: the batter is out and every runner moves up 1.** No bunt with a runner on 3rd or after an IBB. (The glossary's older auto-success bunt is superseded.) | 🎮 Live-game calls (`Result.SAC`). The sim's AI never uses them. |
+| A reliever who pitched in 2 games in a row starts the next at IP 0. One game off restores him. | ⚙️ `reliever_days_in_a_row`, seasons only, default 0 (off). At 2 he sits the next day out, instead of pitching at IP 0, and it counts days, not games. |
+| **IBB and sacrifice bunt**: the defense declares an IBB first, then the offense a bunt; either skips the pitch and swing. **2004 bunt: swing on the pitcher's chart. PU: the batter is out and runners hold. Anything else: the batter is out and every runner moves up 1.** No bunt with a runner on 3rd or after an IBB. (The glossary's older auto-success bunt is superseded.) | 🎮 Live-game calls (`Result.SAC`). ⚙️ `bunts_and_walks` has the sim call them late in close games, default off. |
 | **1B out of position**: any non-pitcher may play 1B at **−1** Fielding, or **−2** with no position at all. | ✅ `SimPlayer.defense_for_position_slot`. Builders and the league drafter let any hitter fill 1B only (`getEligiblePositions`, `DraftCard.can_be_placed`). |
 | A pinch runner goes in before the next batter. Defensive changes happen on taking the field or at a pitching change. A double switch puts the new players in any batting spots. Lineup legality is checked only on defense. | ✅ (`PINCH_RUN`, queued defensive changes). Double switch skipped: with a universal DH it changes nothing. |
 
@@ -152,7 +152,7 @@ forth until both managers pass in a row.
 | Rule | Engine |
 |---|---|
 | Exactly **25 players**, at most **5,000 points**, **exactly 4 starters**, at least 9 hitters. No duplicates. Every position filled; the DH full cost. Bench vs bullpen split is free. | Team Builder enforces its own roster settings (see the DCI section for how tournaments vary these). |
-| **Backups**: extra hitters only (reliever prices already include the discount), at **1/5 cost**. **Before the 7th, a backup may only pinch hit for a pitcher and can't take the field; the home team may use one in the bottom of the 6th.** The glossary adds: no PH for the starter before the 5th. A backup may pinch run any time but still can't field early. | ⚙️ `backup_inning`, default 7. Backups are the bench players bought at a discount (`bench_pts_multiplier` < 1), all or none per team. The home club may pinch hit with one in the bottom of the inning before. |
+| **Backups**: extra hitters only (reliever prices already include the discount), at **1/5 cost**. **Before the 7th, a backup may only pinch hit for a pitcher and can't take the field; the home team may use one in the bottom of the 6th.** The glossary adds: no PH for the starter before the 5th. A backup may pinch run any time but still can't field early. | ⚙️ `backup_inning`, default 7. Where the sim manages, it only matters with `sim_substitutions` on (default off), which never starts before the 7th. Backups are the bench players bought at a discount (`bench_pts_multiplier` < 1), all or none per team. The home club may pinch hit with one in the bottom of the inning before. |
 | Rotation: a fixed order wrapping from #4 to #1, no relievers. | ✅ |
 
 ---
@@ -270,9 +270,11 @@ The floor rules also disagree with themselves:
 These are deliberate. Don't raise them as rule differences.
 
 - **No starter-removal limits.** Not the rulebook's, not DCI's.
-- **The sim steals on its own.** The rulebook allows steals only by card or the SB icon.
+- **The sim steals on its own** by default. The rulebook allows steals only by card or the SB icon (`steal_rate`).
 - **A DH in every game.** No NL rules, so pitchers never bat.
-- **No back-to-back reliever rest**, though DCI enforces it.
+- **Back-to-back reliever rest is a choice** (`reliever_days_in_a_row`), off by default, though DCI enforces it.
+- **The extra-innings runner is a choice** (`extra_inning_runner`), off by default. It isn't in the rulebook: it's MLB's
+  rule since 2020. He's charged to no pitcher, and a season's postseason never has him.
 - **Icons are optional** and off by default.
 - **Backups enter from an inning players choose** (above).
 - **Tournaments set their own min/max roster size.**
@@ -285,8 +287,8 @@ These are deliberate. Don't raise them as rule differences.
 - Should the home club still get to pinch hit with a backup in the bottom of the inning before
   `backup_inning`? The rulebook allows it; DCI's "after the 6th" reading doesn't.
 - A rainout called after exactly 5 innings: win or draw?
-- Season sims and autopilot still send one runner at a time (see extra bases). Bring them in line
-  with live games, or keep them?
+- Should `runners_sent` default to any number, as live games and the rulebook have it? And should a live game's
+  autopilot side follow it?
 - What a swing above 20 should do, when the 1B+ steal happens if a pitching change comes first,
   and whether a runner on 1st may tag on a fly ball. The rulebook is silent on all three.
 

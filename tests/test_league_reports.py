@@ -62,6 +62,7 @@ by_hand = MatchupOdds(GameRules.league(platoon_roll_adjustment=2))
 hitter.hand, ace.hand, scrub.hand = Hand.RIGHT, Hand.RIGHT, Hand.LEFT
 check("a same-handed pitcher has the edge", by_hand.against(hitter, [(ace, 1)])['hr'] < odds.against(hitter, [(ace, 1)])['hr'])
 check("an opposite-handed hitter does", by_hand.against(hitter, [(scrub, 1)])['hr'] > odds.against(hitter, [(scrub, 1)])['hr'])
+check("on the pitcher's chart too", by_hand.chart(scrub, PlateAppearance.platoon_nudge_odds(hitter, scrub, GameRules.league(platoon_roll_adjustment=2)))[Result('bb')] > odds.chart(scrub)[Result('bb')])
 check("handed odds still add up", abs(sum(by_hand.against(hitter, [(ace, 1), (scrub, 2)]).values()) - 1) < 1e-9)
 check("and both sides still agree", all(abs(by_hand.against(hitter, [(ace, 1)])[key] - by_hand.against(ace, [(hitter, 1)])[key]) < 1e-9 for key in ('hr', 'so', 'bb', 'gb')))
 

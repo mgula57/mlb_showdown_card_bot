@@ -101,7 +101,7 @@ export function SimTransactionsTab({ summary, teamKey }: Props) {
                                     const meta = TXN_META[t.type];
                                     const Icon = meta?.icon;
                                     const detail = t.type === 'IL'
-                                        ? [t.il_days != null ? `~${t.il_days}d` : null, t.related_player_name ? `${t.related_player_name} up` : null].filter(Boolean).join(' · ')
+                                        ? [t.il_days != null ? `~${t.il_days}d` : null, t.related_player_name ? `${t.related_player_name} up` : t.detail].filter(Boolean).join(' · ')
                                         : t.type === 'ACT'
                                             ? [t.games_missed != null ? `missed ${t.games_missed}` : null, t.related_player_name ? `${t.related_player_name} down` : null].filter(Boolean).join(' · ')
                                             : (t.related_player_name ? `for ${t.related_player_name}` : t.detail);

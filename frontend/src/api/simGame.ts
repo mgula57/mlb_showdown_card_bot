@@ -8,6 +8,7 @@
  * UI reads `is_takeover` rather than branching on which call it made.
  */
 import type { SimGameResultJson } from "../domain/adapters/fromSim";
+import type { GameRules, RuleChoices } from "./gameRules";
 import type { ManagerPreference } from "./manager";
 import type { MostRecentPlay } from "./mlbAPI";
 
@@ -98,6 +99,8 @@ export type SimGameResult = {
     game: SimGameResultJson;
     /** The real plate appearances from before the takeover, straight off the MLB feed. */
     real_plays: MostRecentPlay[];
+    /** Missing from games stored before the rules could be chosen. */
+    rules?: GameRules;
 };
 
 /** A stored simulation. `result` is only present on the detail fetch, not on list rows. */
@@ -142,6 +145,8 @@ export type StartGameSimPayload = {
     from_beginning?: boolean;
     away?: SimGameTeamOverride;
     home?: SimGameTeamOverride;
+    /** The rules left out keep their defaults. */
+    rules?: RuleChoices;
 };
 
 /**
