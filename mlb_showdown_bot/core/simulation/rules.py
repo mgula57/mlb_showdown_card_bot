@@ -213,6 +213,12 @@ class GameRules(BaseModel):
         'Play the icons on each card (V, K, HR, 20 and the rest), called by each manager as the advanced rules have them. Cards from sets before 2003 have none.',
         summary='Special abilities on the cards',
     ))
+    # NOT THE RULEBOOK'S: ITS V REROLLS OUTS ONLY, WHICH NEVER HELPS A PITCHER.
+    pitcher_v: bool = Field(False, json_schema_extra=_choosable(
+        RuleSection.CARDS, 'V icon for pitchers',
+        'Twice a game, a pitcher with the V icon can make the batter reroll a hit or a walk. Needs icons on. Off, only hitters use their V, to reroll an out, as in the official rules.',
+        summary='Pitchers can reroll a hit or walk',
+    ))
     fatigue: FatigueRule = Field(FatigueRule.MANAGED, json_schema_extra=_choosable(
         RuleSection.PITCHING, 'Pitcher fatigue',
         'A pitcher left in past his IP loses 1 Control for each inning over, and 1 IP for every 3 runs he allows.',

@@ -13,6 +13,8 @@ import { authHeaders, request } from "./http";
 export type GameRules = {
     /** The cards' icons are in play. */
     icons: boolean;
+    /** A pitcher's V icon rerolls a hit or a walk. Needs `icons`. */
+    pitcher_v: boolean;
     /** Who pays for a pitcher left in past his IP: a club a person manages, every club, or none. */
     fatigue: "managed" | "always" | "off";
     /** What the sim goes by to pull a starter who's giving up runs: the situation, or the runs alone. */

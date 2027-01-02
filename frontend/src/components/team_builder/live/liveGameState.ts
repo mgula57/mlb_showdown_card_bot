@@ -160,7 +160,7 @@ export const ICON_EFFECT: Record<IconCode, string> = {
     RP: "+3 Control the rest of this inning",
     G: "+10 on this throw",
     SB: "steal without a throw",
-    V: "reroll the out",
+    V: "reroll the swing",
     HR: "make it a home run",
     S: "make it a double",
     K: "make it a strikeout",

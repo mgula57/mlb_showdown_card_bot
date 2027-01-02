@@ -67,8 +67,11 @@ export type LeagueRuleRow = {
 export const PLAYERS_ALLOWED = 'Players allowed';
 const EDITIONS = 'Editions';
 
+/** Simulation settings about the cards' icons. */
+const ICON_RULES = ['icons', 'pitcher_v'];
+
 /** Whether a simulation setting does anything with a set's cards: icons need a set that has them. */
-export const isSimRuleInSet = (rule: RuleDescriptor, showdownSet: string): boolean => rule.key !== 'icons' || setHasIcons(showdownSet);
+export const isSimRuleInSet = (rule: RuleDescriptor, showdownSet: string): boolean => !ICON_RULES.includes(rule.key) || setHasIcons(showdownSet);
 
 /** Every rule as a label and its value, in the order they're shown. `simCatalog` is `useLeagueGameRules`'; the
  *  simulation settings are left out until it loads. */

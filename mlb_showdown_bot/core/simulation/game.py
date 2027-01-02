@@ -248,7 +248,7 @@ class Game:
         controller = controller or AUTO_CONTROLLER
         self.rules = rules
         self.home_team.rules = self.away_team.rules = rules
-        self.icons = IconBook() if rules.icons else None
+        self.icons = IconBook(pitcher_v=rules.pitcher_v) if rules.icons else None
         self._collect_box_score = collect_box_score
         self._keep_innings = keep_innings
         if collect_fielding:
@@ -445,21 +445,24 @@ class Game:
             return True
 
         def result_icons(pa: PlateAppearance) -> None:
-            # THE OFFENSE FIRST (A V CAN BE CALLED AGAIN ON ITS OWN REROLL), THEN THE DEFENSE'S K.
-            while options := book.offense_result_options(pa.hitter, pa.swing.result):
-                call = IconCall(IconMoment.RESULT, options, inning, pa.hitter, runners_on=pa.runners.count(), result=pa.swing.result)
-                icon = next((i for i in controller.choose_icons(team_hitting, call) if i in options), None)
-                if icon is None:
+            def call_icon(team, player, options: list[Icon]) -> Optional[Icon]:
+                """Plays the one `team` calls of `player`'s `options`, if any."""
+                if not options:
+                    return None
+                call = IconCall(IconMoment.RESULT, options, inning, player, runners_on=pa.runners.count(), result=pa.swing.result)
+                icon = next((i for i in controller.choose_icons(team, call) if i in options), None)
+                if icon is not None:
+                    book.use(player, icon)
+                    pa.play_result_icon(player, icon)
+                return icon
+
+            # THE OFFENSE FIRST (A V CAN BE CALLED AGAIN ON ITS OWN REROLL), THEN THE DEFENSE. A PITCHER'S V
+            # IS A NEW SWING, SO BOTH MAY ANSWER IT. V'S RUN OUT, SO THIS ENDS.
+            while True:
+                while call_icon(team_hitting, pa.hitter, book.offense_result_options(pa.hitter, pa.swing.result)) == Icon.V:
+                    pass
+                if call_icon(team_pitching, pa.pitcher, book.defense_result_options(pa.pitcher, pa.swing.result)) != Icon.V:
                     break
-                book.use(pa.hitter, icon)
-                pa.play_result_icon(pa.hitter, icon)
-                if icon != Icon.V:
-                    break
-            if options := book.defense_result_options(pa.pitcher, pa.swing.result):
-                call = IconCall(IconMoment.RESULT, options, inning, pa.pitcher, runners_on=pa.runners.count(), result=pa.swing.result)
-                if Icon.K in controller.choose_icons(team_pitching, call):
-                    book.use(pa.pitcher, Icon.K)
-                    pa.play_result_icon(pa.pitcher, Icon.K)
 
         pa.throw_bonus = gold_glove
         pa.steal_icon = stolen_base

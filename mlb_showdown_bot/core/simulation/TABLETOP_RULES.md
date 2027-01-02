@@ -43,10 +43,10 @@ runner or batter.**
 |---|---|
 | Pitch: d20 + Control (+ modifiers). **Greater than** the batter's On-Base gives the pitcher the advantage; tied or lower, the batter. | ✅ |
 | Swing: d20, read off the chart of whoever has the advantage. On-Base is not added. Below 1 counts as 1. | ✅ |
-| The rulebook doesn't say what a swing above 20 does. | The engine uses the chart's last (highest) result. |
+| The rulebook doesn't say what a swing above 20 does. | ✅ Our call: 2002–2005 and EXPANDED charts have their own slots above 20. 2000, 2001 and CLASSIC charts stop at 20, so anything higher is their last result (if 20 is an HR, so is 21). |
 | A batting pitcher gets no pitch roll and always swings on the opposing pitcher's chart. | ⛔ Every game uses a DH, so pitchers never bat. |
 | BB moves forced runners only. 1B: all runners +1. 2B: all +2. 3B and HR: everyone scores. PU, SO: runners hold. | ✅ |
-| 1B+: a single, then before the next pitch the batter takes 2nd without a throw if it's open. | ✅ |
+| 1B+: a single, then before the next pitch the batter takes 2nd without a throw if it's open. | ✅ Our call on timing: after any pitching change, right before the pitch. |
 | 2004 renamed the chart labels (Out(PU) → PU, Walk → BB, Single+ → 1B+, Homer → HR). They play the same. | ✅ |
 
 ### Advanced: setup and positions
@@ -68,7 +68,7 @@ runner or batter.**
 | GB with 1st empty: the batter is out, and runners on 2nd and 3rd move up one with no throw. | ✅ |
 | GB with a runner on 1st: that runner is out. Then d20 + **the four infielders' total Fielding**; if it beats the batter's Speed, a double play. | ✅ |
 | No run scores on a play that makes the 3rd out. | ✅ |
-| FB that isn't the 3rd out: runners on 2nd and 3rd may tag (extra-base rule). | ✅ Only 2nd and 3rd. The rulebook doesn't say whether a runner on 1st may tag. |
+| FB that isn't the 3rd out: runners on 2nd and 3rd may tag (extra-base rule). | ✅ Only 2nd and 3rd. The rulebook doesn't say whether a runner on 1st may tag; our call is that he can't. |
 | SO and PU are plain outs. | ✅ |
 
 ### Advanced: extra bases
@@ -112,7 +112,7 @@ uses, `IconPolicy` calls them for autopilot sides).
 | K | Once per game, turn any result into SO after the swing. | ✅ |
 | G | Once per game, +10 to his Fielding. Pitchers never get it. | ✅ |
 | HR | Once per game, turn a 2B or 3B into an HR. | ✅ |
-| V (MVP) | **Twice** per game, reroll an out. | ✅ For hitters. A pitcher's V isn't built. |
+| V (MVP) | **Twice** per game, a player with it may reroll any **out** result. | ✅ For hitters. Rerolling an out never helps a pitcher, so his does nothing by default. ⚙️ `pitcher_v` is a house rule: he makes the batter reroll a hit or a walk, and either club may answer the new result. |
 | SB | Once per game, steal an open base (not home) with no throw. | ✅ The sim's manager takes 2nd with it at the first chance, or 3rd with under 2 outs. A live game's autopilot side never calls it. |
 | 20 | One pitch per inning, +3 Control, announced before the pitch. | ✅ |
 | CY | After any 1-2-3 inning, +1 IP, no limit. **An inning with a DP isn't 1-2-3.** | ✅ |
@@ -263,7 +263,7 @@ The floor rules also disagree with themselves:
   of September 2003. **Decision:** tournaments let the organizer set a minimum and maximum roster
   size.
 - **Rainout length.** The leader wins after "at least five innings", yet it's a draw if "the sixth
-  inning was not reached". Undecided for a game called after exactly 5.
+  inning was not reached". **Decision:** 5 full innings are enough, so the leader wins. A tie is still a draw.
 
 ## Product decisions
 
@@ -275,22 +275,15 @@ These are deliberate. Don't raise them as rule differences.
 - **Back-to-back reliever rest is a choice** (`reliever_days_in_a_row`), off by default, though DCI enforces it.
 - **The extra-innings runner is a choice** (`extra_inning_runner`), off by default. It isn't in the rulebook: it's MLB's
   rule since 2020. He's charged to no pitcher, and a season's postseason never has him.
-- **Icons are optional** and off by default.
+- **Icons are optional** and off by default. A pitcher's V (`pitcher_v`) is a house rule, also off by default.
 - **Backups enter from an inning players choose** (above).
 - **Tournaments set their own min/max roster size.**
 - **Online rainout (planned, off by default):** a game is called when a player doesn't come back
   for a set number of real hours or days, not on a match clock. The score at that point settles
-  it, by the §518 innings rule.
-
-## Open questions
-
-- Should the home club still get to pinch hit with a backup in the bottom of the inning before
-  `backup_inning`? The rulebook allows it; DCI's "after the 6th" reading doesn't.
-- A rainout called after exactly 5 innings: win or draw?
-- Should `runners_sent` default to any number, as live games and the rulebook have it? And should a live game's
-  autopilot side follow it?
-- What a swing above 20 should do, when the 1B+ steal happens if a pitching change comes first,
-  and whether a runner on 1st may tag on a fly ball. The rulebook is silent on all three.
+  it, by the §518 innings rule: once 5 full innings are played, the game is over and the leader wins.
+- **`runners_sent` stays at one runner by default**, and a live game's autopilot side always sends one.
+- **The home club may pinch hit with a backup in the bottom of the inning before `backup_inning`**, as the rulebook
+  has it.
 
 ## Adding a tabletop rule
 

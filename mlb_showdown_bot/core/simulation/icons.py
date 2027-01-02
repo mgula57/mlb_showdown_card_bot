@@ -7,7 +7,8 @@ plays without them, and the engine never asks.
   - G: once a game, +10 to the throw he's part of (the catcher's arm on a steal, the outfield's
     throw on an extra base). The double play's turn isn't a throw a person rolls, so it's left out.
   - SB: once a game, steal an open base (never home) without a throw.
-  - V: twice a game, the batter rerolls an out.
+  - V: twice a game, the batter rerolls an out. With `GameRules.pitcher_v`, a pitcher's makes the
+    batter reroll a hit or a walk (a house rule).
   - HR: once a game, the batter turns a 2B or 3B into a HR.
   - S: once a game, the batter turns a 1B or 1B+ into a 2B.
   - K: once a game, the pitcher turns any result but a strikeout into one.
@@ -66,7 +67,9 @@ class IconCall:
 class IconBook:
     """What each player has left of his icons this game, and the icons in effect now."""
 
-    def __init__(self) -> None:
+    def __init__(self, pitcher_v: bool = False) -> None:
+        # WHETHER A PITCHER'S V DOES ANYTHING (`GameRules.pitcher_v`)
+        self._pitcher_v = pitcher_v
         self._used: dict[tuple[str, Icon], int] = {}
         # (PITCHER, HALF-INNING) A 20 WAS THROWN IN, AND THE HALF-INNING EACH RP IS ON FOR.
         self._twenty: set[tuple[str, tuple[int, bool]]] = set()
@@ -83,7 +86,7 @@ class IconBook:
 
     def left(self, player: SimPlayer, icon: Icon) -> int:
         """Uses of `icon` he has left this game (0 without it on his card)."""
-        if not player.has_icon(icon):
+        if not player.has_icon(icon) or (icon == Icon.V and isinstance(player, SimPitcher) and not self._pitcher_v):
             return 0
         return USES_PER_GAME.get(icon, 1) - self._used.get((player.id, icon), 0)
 
@@ -161,7 +164,12 @@ class IconBook:
         return options
 
     def defense_result_options(self, pitcher: SimPitcher, result: Result) -> list[Icon]:
-        return [Icon.K] if result != Result.SO and self.left(pitcher, Icon.K) > 0 else []
+        options = []
+        if not result.is_out and self.left(pitcher, Icon.V) > 0:
+            options.append(Icon.V)
+        if result != Result.SO and self.left(pitcher, Icon.K) > 0:
+            options.append(Icon.K)
+        return options
 
     # ------------------------------------------------------------------
     # CY: A 1-2-3 INNING
@@ -201,8 +209,11 @@ class IconPolicy:
                     return [Icon.HR]
                 if Icon.S in options:
                     return [Icon.S]
-                if Icon.V in options and (late or runners_on > 0):
-                    return [Icon.V]
-                if Icon.K in options and (result == Result.HOMERUN or (late and result is not None and result.is_hit and runners_on > 0)):
+                is_hit = result is not None and result.is_hit
+                if Icon.K in options and (result == Result.HOMERUN or (late and is_hit and runners_on > 0)):
                     return [Icon.K]
+                # A HITTER'S IS FOR AN OUT. A PITCHER'S ISN'T SPENT ON A WALK, SINCE THE REROLL COULD BE WORSE.
+                is_worth_rerolling = result is not None and (result.is_out or is_hit)
+                if Icon.V in options and is_worth_rerolling and (late or runners_on > 0 or result == Result.HOMERUN):
+                    return [Icon.V]
         return []

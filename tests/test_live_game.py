@@ -83,7 +83,7 @@ def frozen_cards(rows: list[dict]) -> dict[str, ShowdownPlayerCard]:
 
 
 def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand: bool = False, away: dict = CHALLENGER,
-          icons: bool = False, card_icons: dict | None = None) -> LiveMatch:
+          icons: bool = False, card_icons: dict | None = None, pitcher_v: bool = False) -> LiveMatch:
     """`card_icons` puts icons on cards by id (the stub cards are from a set without them)."""
     cards = {AWAY: frozen_cards(away["roster"]), HOME: frozen_cards(OPPONENT["roster"])}
     for side_cards in cards.values():
@@ -92,7 +92,7 @@ def match(seed: int = 7, sim_sides: frozenset = frozenset(), every_roll_by_hand:
                 side_cards[card_id].icons = card_icon_list
     return LiveMatch(
         clubs={AWAY: tf.entrant(away), HOME: tf.entrant(OPPONENT)}, cards=cards,
-        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand, rules=GameRules.tabletop(icons=icons),
+        seed=seed, sim_sides=sim_sides, every_roll_by_hand=every_roll_by_hand, rules=GameRules.tabletop(icons=icons, pitcher_v=pitcher_v),
     )
 
 
@@ -560,6 +560,36 @@ def test_icons() -> None:
     check("the sim plays a game with icons to the end", final.is_final and len(used) > 0, f"{len(used)} icon plays")
 
 
+def test_pitcher_v() -> None:
+    print("\nA PITCHER'S V")
+    K = LiveActionKind
+    outs = {"so", "gb", "fb", "pu"}
+    vees = {f"b{p}": [Icon.V] for p in ("SP1", "SP2", "SP3", "SP4", "SP5")}
+    home_icon = lambda s: s.pending is not None and s.pending.decision == K.ICON and s.pending.side == HOME
+    off = match(seed=5, sim_sides=frozenset({AWAY, HOME}), icons=True, card_icons=vees).replay([])
+    check("does nothing with the rule off", not any("V icon" in e.description for e in off.game.log) and not any(off.sides[HOME].icons_left.values()))
+
+    live, actions, state = first_state(home_icon, icons=True, card_icons=vees, pitcher_v=True)
+    pitcher_id = state.pending.icon_player_id
+    check("he's offered it on a hit or walk", state.pending.icon_options == [Icon.V] and state.pending.swing_result not in outs, str(state.pending))
+    check("with two to use", state.sides[HOME].icons_left[pitcher_id] == [Icon.V, Icon.V])
+    after, play = last_play(live, [*actions, LiveAction(side=HOME, kind=K.ICON, icons=[Icon.V])])
+    check("using it shows in the play", "V icon" in play.description, play.description)
+    check("and leaves one", after.sides[HOME].icons_left[pitcher_id] == [Icon.V])
+
+    # BOTH SIDES HAVE ONE: A HITTER CAN ANSWER THE PITCHER'S REROLL WITH HIS OWN.
+    both = {**vees, **{f"a{p}": [Icon.V] for p in tf.LINEUP_POSITIONS}}
+    logs = []
+    for seed in range(1, 13):
+        final = match(seed=seed, sim_sides=frozenset({AWAY, HOME}), icons=True, card_icons=both, pitcher_v=True).replay([])
+        logs.append(final.game.log if final.is_final else [])
+    check("the sim plays games with V's on both sides to the end", all(logs))
+    uses = [{name: sum(e.description.count(f"{name} uses his V") for e in log) for name in {e.pitcher for e in log}} for log in logs]
+    check("its pitchers use theirs, twice a game at most", any(sum(u.values()) for u in uses) and all(n <= 2 for u in uses for n in u.values()), str(uses))
+    check("a hitter can answer a pitcher's reroll", any(
+        0 <= e.description.find(f"{e.pitcher} uses his V") < e.description.rfind(f"{e.hitter} uses his V") for log in logs for e in log))
+
+
 def test_icon_book() -> None:
     print("\nICON BOOK")
     from mlb_showdown_bot.core.simulation.icons import IconBook
@@ -927,6 +957,7 @@ if __name__ == "__main__":
     test_defense_rules()
     test_calls()
     test_icons()
+    test_pitcher_v()
     test_icon_book()
     test_autopilot()
     test_api()
