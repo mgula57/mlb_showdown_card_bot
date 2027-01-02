@@ -106,6 +106,30 @@ class FreshArmsRule(str, Enum):
         return {FreshArmsRule.OFF: 0.0, FreshArmsRule.STANDARD: 1.0, FreshArmsRule.STRONG: 2.0}[self]
 
 
+class RelieverControlRule(str, Enum):
+    """Control a reliever loses for each inning past his IP. A starter always loses 1."""
+
+    ONE = 'one'
+    # 1 FOR THE FIRST, 2 FOR EACH ONE AFTER IT
+    RISING = 'rising'
+    TWO = 'two'
+    THREE = 'three'
+
+    def control_lost(self, innings_over: int) -> int:
+        """All he's lost by the time he's `innings_over` past his IP."""
+        if self == RelieverControlRule.RISING:
+            return max(2 * innings_over - 1, 0)
+        return {RelieverControlRule.ONE: 1, RelieverControlRule.TWO: 2, RelieverControlRule.THREE: 3}[self] * innings_over
+
+
+class TiredRelieverRule(str, Enum):
+    """What a reliever who's over the bullpen's rest limits can do today."""
+
+    SIT = 'sit'
+    # THE RULEBOOK'S: HE STARTS AT IP 0, SO HE'S PAST IT FROM HIS FIRST PITCH
+    PITCH = 'pitch'
+
+
 class RotationRule(str, Enum):
     """Who starts a regular-season game. The postseason always goes by rest."""
 
@@ -135,7 +159,7 @@ class RuleSection(str, Enum):
         return {
             RuleSection.CARDS: 'Cards',
             RuleSection.PITCHING: 'Pitching',
-            RuleSection.BULLPEN: 'Bullpen Rest',
+            RuleSection.BULLPEN: 'Bullpen',
             RuleSection.BASES: 'On the Bases',
             RuleSection.DICE: 'Dice Rolls',
             RuleSection.SUBSTITUTIONS: 'Substitutions',
@@ -221,7 +245,7 @@ class GameRules(BaseModel):
     ))
     fatigue: FatigueRule = Field(FatigueRule.MANAGED, json_schema_extra=_choosable(
         RuleSection.PITCHING, 'Pitcher fatigue',
-        'A pitcher left in past his IP loses 1 Control for each inning over, and 1 IP for every 3 runs he allows.',
+        'A pitcher left in past his IP loses 1 Control for each inning over, and 1 IP for every 3 runs he allows. The bullpen rules can cost relievers more.',
         [
             (FatigueRule.MANAGED.value, 'Clubs a person plays'),
             (FatigueRule.ALWAYS.value, 'Every club'),
@@ -250,8 +274,34 @@ class GameRules(BaseModel):
         summary='Who starts after a day off',
         game_kinds=(GameKind.SEASON,),
     ))
+    # A RELIEVER TIRING DURING A GAME. THE CONTROL IS ONLY LOST WHERE `fatigue` APPLIES; RUNS AND WALKS ALSO
+    # COUNT TOWARD WHEN THE SIM PULLS HIM (`SimPitcher.is_tired`).
+    reliever_control_loss: RelieverControlRule = Field(RelieverControlRule.ONE, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Control lost past his IP',
+        'What a reliever loses for each inning he pitches in past his IP. "-1, then -2" is 1 for the first and 2 more for each one after. Needs pitcher fatigue on. Starters always lose 1.',
+        [
+            (RelieverControlRule.ONE.value, '-1 each'),
+            (RelieverControlRule.RISING.value, '-1, then -2'),
+            (RelieverControlRule.TWO.value, '-2 each'),
+            (RelieverControlRule.THREE.value, '-3 each'),
+        ],
+        summary='How much a tired reliever loses',
+    ))
+    reliever_runs_per_ip: int = Field(3, ge=0, le=3, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Runs that tire a reliever',
+        'A reliever loses 1 IP each time he allows this many runs, so he tires sooner. It only lasts for that game. Starters always lose 1 for every 3.',
+        [(0, 'Never'), (1, 'Every run'), (2, 'Every 2'), (3, 'Every 3')],
+        summary='Runs that cost a reliever an inning',
+    ))
+    reliever_walks_per_ip: int = Field(0, ge=0, le=4, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Walks that tire a reliever',
+        'A reliever loses 1 IP each time he walks this many batters, on top of any runs. Intentional walks don\'t count. It only lasts for that game.',
+        [(0, 'Never'), (2, 'Every 2'), (3, 'Every 3'), (4, 'Every 4')],
+        summary='Walks that cost a reliever an inning',
+    ))
     # BULLPEN REST. WHO'S TOO TIRED TO PITCH IS SETTLED BEFORE THE GAME (`Bullpen.rested_ids`), BY HIS
-    # INNINGS OVER A FEW DAYS AND BY DAYS PITCHED IN A ROW. THE LAST ONE ONLY WEIGHS ON WHO COMES IN.
+    # INNINGS OVER A FEW DAYS, DAYS PITCHED IN A ROW AND GOING PAST HIS IP. `tired_relievers` SAYS WHAT THAT
+    # MEANS, AND `reliever_fresh_arms` ONLY WEIGHS ON WHO COMES IN.
     # 0 IS NO LIMIT. SEASONS ONLY: ONE GAME HAS NO DAYS BEFORE IT.
     reliever_innings_limit: int = Field(2, ge=0, le=4, json_schema_extra=_choosable(
         RuleSection.BULLPEN, 'Innings limit',
@@ -272,6 +322,20 @@ class GameRules(BaseModel):
         'A reliever who pitched this many days in a row sits out the next one, however short his outings were. At 1, nobody pitches on back-to-back days.',
         [(0, 'No limit'), (1, '1 day'), (2, '2 days'), (3, '3 days')],
         summary='Days pitched in a row before a day off',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    reliever_over_ip_rest: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Rest after going past his IP',
+        'How many days a reliever sits after throwing more innings in a day than his IP. Only the innings he threw count, not runs or walks.',
+        [(0, 'None'), (1, '1 day'), (2, '2 days'), (3, '3 days')],
+        summary='Days off for going past his IP',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    tired_relievers: TiredRelieverRule = Field(TiredRelieverRule.SIT, json_schema_extra=_choosable(
+        RuleSection.BULLPEN, 'Relievers who need rest',
+        'What happens to a reliever the rest rules above would sit. If he can pitch at IP 0, he comes in only when nobody rested is left, and loses Control from his first pitch if pitcher fatigue is on.',
+        [(TiredRelieverRule.SIT.value, 'Sit out'), (TiredRelieverRule.PITCH.value, 'Can pitch at IP 0')],
+        summary='Whether a tired reliever can pitch',
         game_kinds=(GameKind.SEASON,),
     ))
     reliever_fresh_arms: FreshArmsRule = Field(FreshArmsRule.STANDARD, json_schema_extra=_choosable(

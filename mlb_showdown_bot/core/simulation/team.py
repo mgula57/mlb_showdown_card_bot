@@ -8,7 +8,7 @@ from ..shared.player_position import PlayerSubType, PlayerType, Position, Positi
 from ..shared.team import Team as ShowdownTeam
 from .defense import DefenseAssignment, DefenseRules
 from .playing_time import PlayingTime
-from .rules import SEASON_RULES, GameRules, RotationRule, StarterHookRule
+from .rules import SEASON_RULES, GameRules, RotationRule, StarterHookRule, TiredRelieverRule
 from .game import Game
 from .inning import Inning
 from .models import NEUTRAL_MANAGER, ManagerPreference, SimTeamIdentity, TeamRecord, TeamStartState
@@ -633,7 +633,7 @@ class SimTeam:
         return self.current_pitcher().is_tired(
             inning=inning, ip_adjustment=self.manager.hook_ip_adjustment, rng=rng, run_leash=self.manager.starter_run_leash,
             slack=self.starter_slack(runs_allowed) if self.rules.starter_hook == StarterHookRule.SITUATION else None,
-            dominant_start_chance=self.manager.dominant_start_chance,
+            dominant_start_chance=self.manager.dominant_start_chance, rules=self.rules,
         )
 
     def suggested_pitcher_change(self, game_date: date, inning: Inning, runs_allowed: int, rng: Optional[Random] = None) -> Optional[SimPitcher]:
@@ -810,7 +810,11 @@ class SimTeam:
         self.batting_slot_history: list[list[SimPlayer]] = [[player] for player in self.batting_order]
 
         # BULLPEN AVAILABILITY IS FIXED FOR THE GAME - THE PITCHING LOG IS ONLY WRITTEN POST-GAME.
-        self.available_reliever_ids = self.bullpen.rested_ids(game.date, self.rules)
+        rested_ids = self.bullpen.rested_ids(game.date, self.rules)
+        can_pitch_tired = self.rules.tired_relievers == TiredRelieverRule.PITCH
+        for pitcher in self.bullpen.players:
+            pitcher.is_short_of_rest = can_pitch_tired and pitcher.id not in rested_ids
+        self.available_reliever_ids = {p.id for p in self.bullpen.players} if can_pitch_tired else rested_ids
         recent_ip = self.bullpen.recent_ip_per_arm(game_date=game.date, days_back=_BULLPEN_WORKLOAD_DAYS)
         self.bullpen_slack = min(max(recent_ip - _USUAL_BULLPEN_IP_PER_ARM, 0) * _SLACK_PER_BULLPEN_IP, _MAX_BULLPEN_SLACK)
 
@@ -844,6 +848,7 @@ class SimTeam:
             self.mark_pitcher_entered(pitcher, appearance.start_inning)
             pitcher.end_inning = appearance.end_inning
             pitcher.runs_allowed = appearance.runs_allowed
+            pitcher.walks_allowed = appearance.walks
             self.available_reliever_ids.discard(pitcher.id)
             self.stats.update_individual_stats(id=pitcher.id, stats=Stats(id=pitcher.id, totals={
                 StatCategory.IP.value: appearance.innings_pitched,

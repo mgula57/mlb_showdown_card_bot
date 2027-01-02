@@ -11,6 +11,7 @@ from ..shared.hand import Hand
 from ..shared.icon import Icon
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from .result import Result
+from .rules import SEASON_RULES, GameRules
 from .runners import Runner
 
 #-------------------------------------------------------
@@ -219,7 +220,7 @@ _SHELLED_MIN_RUNS_FOR_RATE = 2      # SO A SHORT LEASH NEVER CALLS A RUN OR NONE
 
 # UNDER `StarterHookRule.SITUATION`, WHERE EVERY RUN OF SLACK (`SimTeam.starter_slack`) ALSO STRETCHES A START'S INNINGS:
 # 3 RUNS TO AN INNING, THE RATE RUNS SHORTEN ONE AT.
-_RUNS_PER_INNING = 3.0
+_RUNS_PER_INNING = 3
 
 # A STARTER WHO'S REACHED HIS IP ALLOWANCE WITH A CLEAN-ISH LINE GETS A CHANCE EACH PA TO STAY
 # IN RATHER THAN COMING OUT RIGHT ON SCHEDULE, SIMULATING A MANAGER LETTING A GUY WHO'S DEALING
@@ -243,6 +244,10 @@ class SimPitcher(SimPlayer):
     start_inning: Union[int, float, None] = None
     end_inning: Union[int, float, None] = None
     runs_allowed: int = 0
+    # BATTERS WALKED THIS GAME, INTENTIONAL WALKS ASIDE. ONLY `GameRules.reliever_walks_per_ip` READS IT
+    walks_allowed: int = 0
+    # A RELIEVER WHO NEEDED REST BUT CAN PITCH ANYWAY, AT IP 0 (`TiredRelieverRule.PITCH`). SET BEFORE EACH GAME
+    is_short_of_rest: bool = False
 
     # THIS PITCHER'S TEAM'S / THE OPPONENT'S RUN TOTAL THE MOMENT HE ENTERED (SNAPSHOTTED IN
     # `SimTeam.mark_pitcher_entered`). THE ONLY LEAD-STATE HISTORY THE ENGINE KEEPS - `Game`
@@ -269,32 +274,42 @@ class SimPitcher(SimPlayer):
     def innings_pitched(self, inning) -> float:
         return (self.end_inning or inning.inning_num_full) - (self.start_inning or 0)
 
-    def fatigue_penalty(self, inning) -> int:
+    def fatigue_penalty(self, inning, rules: GameRules = SEASON_RULES) -> int:
         """Taken off the pitch total for fatigue: 1 for each inning he has pitched in past his IP,
         as the tabletop rulebook plays it. The inning he's pitching now counts, and so does the
         inning he entered, however many outs it already had (an IP 6 starter is at -3 in the 9th;
-        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). Who pays it is the
+        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). A reliever can lose
+        more an inning (`GameRules.reliever_control_loss`). Who pays it is the
         game's rules (`GameRules.fatigue`, `Game.pitcher_fatigue`): by default only a club a person
         manages, since the sim's own manager pulls a tired pitcher before it matters."""
         # THE EPSILON KEEPS A TAKEOVER'S DERIVED START (`inning_num_full - real IP`, SEE models.py)
         # LIKE 2.9999999 FROM FLOORING INTO THE INNING BEFORE.
         entry_inning = int(self.start_inning + 1e-6) if self.start_inning else 1
         innings_pitched_in = inning.inning - entry_inning + 1
-        return max(0, innings_pitched_in - self.effective_ip)
+        innings_over = max(0, innings_pitched_in - self.effective_ip(rules))
+        return innings_over if self.is_starter else rules.reliever_control_loss.control_lost(innings_over)
 
-    @property
-    def effective_ip(self) -> int:
+    def effective_ip(self, rules: GameRules = SEASON_RULES) -> int:
         """His IP less 1 for every 3 runs charged to him (the rulebook's expert innings pitched),
         from the pitch after the third run. Can go below 0. An IP 7 pitcher who has given up 12
-        runs pitches as an IP 3, so he's at -2 in the 5th. Plus any innings his CY icon has earned."""
-        return self.ip - self.short_rest_ip - self.runs_allowed // 3 + self.icon_bonus_ip
+        runs pitches as an IP 3, so he's at -2 in the 5th. Plus any innings his CY icon has earned. For a reliever, the rules
+        set what runs and walks cost, and one short of rest starts at 0."""
+        ip = 0 if self.is_short_of_rest and not self.is_starter else self.ip - self.short_rest_ip
+        return ip - self._ip_lost(rules) + self.icon_bonus_ip
+
+    def _ip_lost(self, rules: GameRules, run_leash: int = 0) -> int:
+        """Innings of IP his runs (past any `run_leash`) and walks have cost him this game."""
+        runs, runs_per_ip, walks_per_ip = max(0, self.runs_allowed - run_leash), _RUNS_PER_INNING, 0
+        if not self.is_starter:
+            runs_per_ip, walks_per_ip = rules.reliever_runs_per_ip, rules.reliever_walks_per_ip
+        return (runs // runs_per_ip if runs_per_ip else 0) + (self.walks_allowed // walks_per_ip if walks_per_ip else 0)
 
     @property
     def is_starter(self) -> bool:
         """Whether he started this game. The tolerance is for a takeover's derived start (see `fatigue_penalty`)."""
         return self.start_inning is not None and abs(self.start_inning - 1) < 1e-6
 
-    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None, run_leash: int = 0, slack: Optional[float] = None, dominant_start_chance: float = 0.35) -> bool:
+    def is_tired(self, inning, ip_adjustment: float = 0.0, rng: Optional[Random] = None, run_leash: int = 0, slack: Optional[float] = None, dominant_start_chance: float = 0.35, rules: GameRules = SEASON_RULES) -> bool:
         """Args:
           ip_adjustment: Innings added to the fatigue threshold by the manager's bullpen hook.
             Negative pulls a starter sooner; 0.0 (a neutral manager) is the original behavior.
@@ -305,6 +320,8 @@ class SimPitcher(SimPlayer):
           slack: Extra runs the situation earns a starter (`SimTeam.starter_slack`). None judges him
             by his runs alone. Neither this nor `run_leash` means anything for a reliever.
           dominant_start_chance: The chance each batter that a starter who's dealing stays in past his IP.
+          rules: What runs and walks cost a reliever. One short of rest still pitches to his card's IP,
+            or he'd be pulled as soon as he came in.
         """
         ip_pitched = self.innings_pitched(inning)
         if not self.is_starter:
@@ -320,7 +337,7 @@ class SimPitcher(SimPlayer):
 
         threshold = self.ip - self.short_rest_ip + ip_adjustment + (slack or 0) / _RUNS_PER_INNING
         if ip_pitched < threshold:
-            return (ip_pitched + int(max(0, self.runs_allowed - run_leash) / _RUNS_PER_INNING)) >= threshold
+            return (ip_pitched + self._ip_lost(rules, run_leash)) >= threshold
 
         # DEALING: a starter who's reached his allowance with a clean-ish line earns a per-PA
         # chance to stay in rather than coming out right on schedule.
@@ -374,6 +391,7 @@ class SimPitcher(SimPlayer):
         self.start_inning = None
         self.end_inning = None
         self.runs_allowed = 0
+        self.walks_allowed = 0
         self.icon_bonus_ip = 0
         self.short_rest_ip = 0
         self.team_runs_at_entry = 0

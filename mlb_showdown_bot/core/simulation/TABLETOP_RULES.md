@@ -88,7 +88,7 @@ runner or batter.**
 
 | Rule | Engine |
 |---|---|
-| Past his IP, a pitcher takes **−1 to the pitch total for each inning he has pitched in** beyond it (IP 6 in the 9th = −3). | ⚙️ `fatigue`. Live games default to `managed`: only clubs a person plays pay it, since the sim's manager pulls tired pitchers itself. Games the sim plays choose `always` or `off` (the default, except in leagues). The entry inning counts. |
+| Past his IP, a pitcher takes **−1 to the pitch total for each inning he has pitched in** beyond it (IP 6 in the 9th = −3). | ⚙️ `fatigue`. Live games default to `managed`: only clubs a person plays pay it, since the sim's manager pulls tired pitchers itself. Games the sim plays choose `always` or `off` (the default, except in leagues). The entry inning counts. House rule: ⚙️ `reliever_control_loss` can take more from relievers (−1 then −2, −2 or −3 an inning), default −1. |
 | A pitcher who enters mid-inning is charged a full inning of IP. | ✅ |
 
 ### Advanced: substitutions
@@ -128,8 +128,8 @@ uses, `IconPolicy` calls them for autopilot sides).
 | **Steals** (cards only; never home): the catcher rolls d20 + Arm, **+5 for a steal of 3rd**; beating the runner's Speed is an out. With two runners going, the defense picks one. | ⛔ By default the sim steals on its own, with a throw at the runner. ⚙️ `steal_rate` `cards` leaves only the 1B+ and the SB icon, this rule's closest match. 🎮 Live games: the offense calls `STEAL` and the defense picks the runner. |
 | **Fielding check**: d20 + the named players' Fielding; 21 or more passes. | — Cards only. |
 | **Bats and throws** matter only to strategy cards; no platoon effect on the charts. A switch hitter bats opposite the pitcher. | ⚙️ `platoon_roll_adjustment`, seasons only, default 0 (off). |
-| **Expert IP**: a run is charged to whoever was pitching when that runner reached. **−1 IP per 3 runs charged**, right away, even mid-inning; IP can go below 0. | ✅ `SimPitcher.effective_ip` takes effect from the next pitch. |
-| A reliever who pitched in 2 games in a row starts the next at IP 0. One game off restores him. | ⚙️ `reliever_days_in_a_row`, seasons only, default 0 (off). At 2 he sits the next day out, instead of pitching at IP 0, and it counts days, not games. |
+| **Expert IP**: a run is charged to whoever was pitching when that runner reached. **−1 IP per 3 runs charged**, right away, even mid-inning; IP can go below 0. | ✅ `SimPitcher.effective_ip` takes effect from the next pitch. House rules for relievers: ⚙️ `reliever_runs_per_ip` (default 3) and `reliever_walks_per_ip` (default never). |
+| A reliever who pitched in 2 games in a row starts the next at IP 0. One game off restores him. | ⚙️ `reliever_days_in_a_row`, seasons only, default 0 (off). At 2 he sits the next day out; with `tired_relievers` at `pitch` he can pitch at IP 0 as here, once nobody rested is left. It counts days, not games. House rule: ⚙️ `reliever_over_ip_rest` sits him after going past his IP. |
 | **IBB and sacrifice bunt**: the defense declares an IBB first, then the offense a bunt; either skips the pitch and swing. **2004 bunt: swing on the pitcher's chart. PU: the batter is out and runners hold. Anything else: the batter is out and every runner moves up 1.** No bunt with a runner on 3rd or after an IBB. (The glossary's older auto-success bunt is superseded.) | 🎮 Live-game calls (`Result.SAC`). ⚙️ `bunts_and_walks` has the sim call them late in close games, default off. |
 | **1B out of position**: any non-pitcher may play 1B at **−1** Fielding, or **−2** with no position at all. | ✅ `SimPlayer.defense_for_position_slot`. Builders and the league drafter let any hitter fill 1B only (`getEligiblePositions`, `DraftCard.can_be_placed`). |
 | A pinch runner goes in before the next batter. Defensive changes happen on taking the field or at a pitching change. A double switch puts the new players in any batting spots. Lineup legality is checked only on defense. | ✅ (`PINCH_RUN`, queued defensive changes). Double switch skipped: with a universal DH it changes nothing. |
@@ -273,6 +273,8 @@ These are deliberate. Don't raise them as rule differences.
 - **The sim steals on its own** by default. The rulebook allows steals only by card or the SB icon (`steal_rate`).
 - **A DH in every game.** No NL rules, so pitchers never bat.
 - **Back-to-back reliever rest is a choice** (`reliever_days_in_a_row`), off by default, though DCI enforces it.
+- **Reliever rest counts days, not games**, so a team's day off rests its bullpen. In a round-robin league with an even
+  number of teams everyone plays every day, so the two come out the same.
 - **The extra-innings runner is a choice** (`extra_inning_runner`), off by default. It isn't in the rulebook: it's MLB's
   rule since 2020. He's charged to no pitcher, and a season's postseason never has him.
 - **Icons are optional** and off by default. A pitcher's V (`pitcher_v`) is a house rule, also off by default.

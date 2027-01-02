@@ -605,7 +605,7 @@ def test_icon_book() -> None:
     for _ in range(3):
         book.record_plate_appearance(first, pitcher, reached=False, double_play=False)
     book.end_half_inning(first, pitcher)
-    check("a 1-2-3 inning earns CY an inning", pitcher.icon_bonus_ip == 1 and pitcher.effective_ip == pitcher.ip + 1)
+    check("a 1-2-3 inning earns CY an inning", pitcher.icon_bonus_ip == 1 and pitcher.effective_ip() == pitcher.ip + 1)
     second = Inning(inning=2, is_top=True)
     book.record_plate_appearance(second, pitcher, reached=False, double_play=True)
     book.record_plate_appearance(second, pitcher, reached=False, double_play=False)

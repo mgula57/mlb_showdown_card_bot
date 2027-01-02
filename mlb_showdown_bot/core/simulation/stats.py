@@ -647,6 +647,17 @@ class PitchingLog(BaseModel):
         totals = self.recent_ip_by_pitcher(game_date=game_date, days_back=days_back)
         return {pid: ip for pid, ip in totals.items() if ip >= ip_cutoff}
 
+    def pitcher_ids_past_ip(self, game_date: date, days_back: int, ip_by_pitcher: dict[str, int]) -> set[str]:
+        """Pitchers who threw more innings than their IP on any one of the last `days_back` days (today's first
+        game of a doubleheader counts)."""
+        return {
+            pitcher_id
+            for offset in range(days_back + 1)
+            for pitcher_id, ip in self.daily_appearances.get(game_date - timedelta(days=offset), {}).items()
+            # INNINGS ARE THIRDS ADDED UP, SO ALLOW FOR ROUNDING
+            if pitcher_id in ip_by_pitcher and ip > ip_by_pitcher[pitcher_id] + 0.01
+        }
+
     def pitcher_ids_used_daily(self, game_date: date, days: int) -> set[str]:
         """Pitchers who appeared on every one of the `days` days before `game_date`."""
         by_day = [set(self.daily_appearances.get(game_date - timedelta(days=offset), {})) for offset in range(1, days + 1)]

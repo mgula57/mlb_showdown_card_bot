@@ -152,9 +152,9 @@ his own separate penalty — his fit score is cut in half outside of a 9th-innin
 situation — so he's naturally kept fresh for when a real save chance shows up. (Exactly what counts
 as a "save situation" in the sim is covered in Part 3.)
 
-**Bullpen rest is adjustable.** The numbers above are the defaults. Four rules change them: how many innings earn
+**Bullpen rest is adjustable.** The numbers above are the defaults. Six rules change them: how many innings earn
 a day off (or no limit), how many days back they're counted, how many days in a row a reliever can pitch,
-and how much recent work counts when the sim picks between the arms who are available. Strict limits can leave
+how many days he sits after going past his IP, whether a tired reliever sits or can still pitch at IP 0, and how much recent work counts when the sim picks between the arms who are available. Strict limits can leave
 nobody rested some days, and then whoever is on the mound stays in.
 
 **User built teams skip the roster machinery, not the daily rest system.** There's no 40-man, no
@@ -392,6 +392,11 @@ more times the 35% has to hit in a row, so it's not indefinite.
 **A pitcher getting hammered comes out early, no matter his innings rating.** If he's allowed 5 or
 more runs, or he's been in for at least an inning and allowed 1.5 or more runs per inning pitched,
 he's pulled right away.
+
+**Relievers can tire faster if you want them to.** With *Pitcher fatigue* on, a reliever loses 1 Control for each
+inning past his IP. The Bullpen rules can make that 2, 3, or 1 and then 2 for each one after. They also set how many
+runs, and how many walks, cost him an inning of IP. Runs and walks count toward when the sim pulls him too, with
+fatigue on or off. Starters always play by the usual numbers.
 
 A few more rules that shape the bullpen inside a game:
 

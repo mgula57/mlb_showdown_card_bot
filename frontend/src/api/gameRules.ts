@@ -21,11 +21,20 @@ export type GameRules = {
     starter_hook: "situation" | "runs";
     /** Who starts: strictly the next man up, or the best one who's rested. */
     rotation: "turn" | "rest";
+    /** Control a reliever loses for each inning past his IP. `rising` is 1, then 2 for each one after. */
+    reliever_control_loss: "one" | "rising" | "two" | "three";
+    /** Runs, and walks, that each cost a reliever 1 IP for the game. 0 is never. */
+    reliever_runs_per_ip: number;
+    reliever_walks_per_ip: number;
     /** Innings over the last `reliever_innings_days` days that sit a reliever. 0 is no limit. */
     reliever_innings_limit: number;
     reliever_innings_days: number;
     /** Days pitched in a row that sit a reliever. 0 is no limit. */
     reliever_days_in_a_row: number;
+    /** Days a reliever sits after throwing more innings than his IP. 0 is none. */
+    reliever_over_ip_rest: number;
+    /** Whether a reliever who needs rest sits out, or can pitch at IP 0. */
+    tired_relievers: "sit" | "pitch";
     /** How much recent innings count against a reliever when the sim picks who comes in. */
     reliever_fresh_arms: "off" | "standard" | "strong";
     /** How often the sim's runners steal. */

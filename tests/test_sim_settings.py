@@ -68,7 +68,7 @@ def test_rules_by_kind() -> None:
     check("only a live game has clubs a person plays", set(offered(GameKind.TABLETOP)) == {"managed", "always", "off"})
     check("the rest choose on or off", all(set(offered(kind)) == {"always", "off"} for kind in (GameKind.SEASON, GameKind.SIMULATED)))
     check("fatigue's default is offered for every kind", all(default in offered(kind) for kind, default in fatigue.defaults.items()), str(fatigue.defaults))
-    sim_only = {"rotation", "reliever_innings_limit", "reliever_innings_days", "reliever_days_in_a_row", "reliever_fresh_arms"}
+    sim_only = {"rotation", "reliever_innings_limit", "reliever_innings_days", "reliever_days_in_a_row", "reliever_over_ip_rest", "tired_relievers", "reliever_fresh_arms"}
     check("bullpen rest and the rotation are a season's", all(rules[key].game_kinds == [GameKind.SEASON] for key in sim_only))
     check("how the sim manages isn't a live game's to set", all(
         GameKind.TABLETOP not in rules[key].game_kinds for key in ("steal_rate", "runners_sent", "bunts_and_walks", "sim_substitutions")
@@ -199,6 +199,66 @@ def test_bullpen_rest() -> None:
     check("a lower limit sits the rest", out(reliever_innings_limit=1) == {short} and out(reliever_innings_limit=1, reliever_innings_days=3) == {short, long, daily})
     check("no limit sits nobody", out(reliever_innings_limit=0, reliever_innings_days=3) == set())
     check("days in a row count however short", [out(reliever_days_in_a_row=days) for days in (1, 2, 3)] == [{short, daily}, {daily}, {daily}])
+    outings = {1: {short: 1, daily: 4 / 3}, 2: {long: 2}}
+    pen.pitching_log.daily_appearances = {DAY - timedelta(days=ago): day for ago, day in outings.items()}
+    for pitcher in pen.players:
+        pitcher.card.ip = 1
+    past = lambda days: out(reliever_innings_limit=0, reliever_over_ip_rest=days)
+    check("going past his IP sits him the days chosen, and reaching it doesn't", [past(days) for days in (0, 1, 2)] == [set(), {daily}, {daily, long}])
+
+
+def test_tired_relievers() -> None:
+    print("\nTIRED RELIEVERS")
+    from mlb_showdown_bot.core.simulation.inning import Inning
+    from mlb_showdown_bot.core.simulation.player import SimPitcher
+
+    def reliever(runs: int = 0, walks: int = 0, entered: float = 7, **state) -> SimPitcher:
+        pitcher = club(tf.CHALLENGER, "AWAY").bullpen.players[0]
+        pitcher.card.ip = 1
+        pitcher.start_inning, pitcher.runs_allowed, pitcher.walks_allowed = entered, runs, walks
+        pitcher.is_short_of_rest = state.get("is_short_of_rest", False)
+        return pitcher
+
+    def lost(pitcher: SimPitcher, innings=(7, 8, 9, 10), **rules) -> list[int]:
+        return [pitcher.fatigue_penalty(Inning(inning=n, is_top=True), GameRules.league(**rules)) for n in innings]
+
+    check("by default he loses 1 an inning past his IP", lost(reliever()) == [0, 1, 2, 3])
+    ladder = {"rising": [0, 1, 3, 5], "two": [0, 2, 4, 6], "three": [0, 3, 6, 9]}
+    check("or what the rules charge", all(lost(reliever(), reliever_control_loss=key) == steps for key, steps in ladder.items()))
+    check("a starter still loses 1", lost(reliever(entered=1), innings=(1, 2, 3), reliever_control_loss="three", reliever_runs_per_ip=1) == [0, 1, 2])
+    two_runs = lambda per: lost(reliever(runs=2), innings=(7,), reliever_runs_per_ip=per)
+    check("runs tire him by the rules", [two_runs(per) for per in (0, 1, 2, 3)] == [[0], [2], [1], [0]])
+    check("walks only when chosen", lost(reliever(walks=3), innings=(7,)) == [0] and lost(reliever(walks=3), innings=(7,), reliever_walks_per_ip=3) == [1])
+    check("and add to his runs", lost(reliever(runs=2, walks=2), innings=(7,), reliever_runs_per_ip=2, reliever_walks_per_ip=2) == [2])
+    check("short of rest he's tired from the start", lost(reliever(is_short_of_rest=True), innings=(7, 8)) == [1, 2])
+
+    # THE SIM'S MANAGER PULLS HIM SOONER FOR THEM, BUT NOT JUST FOR BEING SHORT OF REST.
+    opening = Inning(inning=7, is_top=True, outs=1)
+    tired = lambda pitcher, **rules: pitcher.is_tired(opening, rules=GameRules.league(**rules))
+    check("the sim pulls him sooner for walks", not tired(reliever(walks=2)) and tired(reliever(walks=2), reliever_walks_per_ip=2))
+    check("one short of rest gets his inning", not tired(reliever(is_short_of_rest=True)))
+
+    # WHO CAN PITCH, AND WHO'S PICKED
+    def ready(rule: str, tired_count: int) -> tuple[SimTeam, set[str]]:
+        team = club(tf.CHALLENGER, "AWAY")
+        worn = {p.id for p in team.bullpen.players[:tired_count]}
+        team.bullpen.pitching_log.daily_appearances = {DAY - timedelta(days=1): {pid: 3 for pid in worn}}
+        game = Game(index=0, date=DAY, home_team_name="HOME", away_team_name="AWAY", home_team_game_number=1, away_team_game_number=1)
+        game.setup(home_team=club(tf.OPPONENT, "HOME"), away_team=team, rules=GameRules.league(tired_relievers=rule))
+        return team, worn
+    team, worn = ready("sit", 2)
+    check("a tired reliever sits by default", not worn & team.available_reliever_ids)
+    team, worn = ready("pitch", 2)
+    options = team.bullpen.pitchers_available(DAY, available_ids=team.available_reliever_ids)
+    check("or can pitch, after everyone who's rested", worn <= team.available_reliever_ids and not worn & {p.id for p in options})
+    team, worn = ready("pitch", len(club(tf.CHALLENGER, "AWAY").bullpen.players))
+    check("and does when nobody is", len(team.bullpen.pitchers_available(DAY, available_ids=team.available_reliever_ids)) == len(worn))
+
+    # A WHOLE GAME COUNTS THE WALKS IT'S GIVEN UP
+    game = played(GameRules.league(reliever_walks_per_ip=2), seed=3)
+    walks = {p.id: p.walks_allowed for team in (game.home_team, game.away_team) for p in team._pitchers_used}
+    logged = {pid: sum(e.pitcher_id == pid and e.swing_result == "bb" and e.event != "Intent Walk" for e in game.logs) for pid in walks}
+    check("a game keeps count of walks", walks == logged and sum(walks.values()) > 0, f"{walks} {logged}")
 
 
 def test_rotation() -> None:
@@ -441,7 +501,7 @@ def test_manager_styles() -> None:
     for day in range(5):
         team.reset_pitchers_used()
         ace = team.assign_starting_pitcher(game_date=DAY + timedelta(days=day))
-    check("short rest costs him innings", ace.short_rest_ip == 2 and ace.effective_ip == ace.ip - 2)
+    check("short rest costs him innings", ace.short_rest_ip == 2 and ace.effective_ip() == ace.ip - 2)
     team, _ = styled(ace_usage=4)
     ace = team.rotation.players[0]
     team.bullpen.pitching_log.daily_appearances = {DAY - timedelta(days=1): {ace.id: 6}}
@@ -593,6 +653,7 @@ if __name__ == "__main__":
     test_game_sims()
     test_lobbies()
     test_bullpen_rest()
+    test_tired_relievers()
     test_rotation()
     test_extra_inning_runner()
     test_bases()

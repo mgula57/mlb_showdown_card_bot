@@ -235,7 +235,7 @@ class LiveSideState(BaseModel):
     side: LiveSide
     autopilot: bool
     pitcher_id: str
-    # TAKEN OFF THE NEXT PITCH FOR FATIGUE: INNINGS PAST HIS IP, LESS 1 IP PER 3 RUNS (`SimPitcher.fatigue_penalty`).
+    # TAKEN OFF THE NEXT PITCH FOR FATIGUE: INNINGS PAST HIS IP, AT WHAT THE RULES CHARGE (`SimPitcher.fatigue_penalty`).
     pitcher_fatigue: int = 0
     # WHETHER THE SIM'S MANAGER WOULD PULL HIM NOW. A HINT, NEVER FORCED ON A PERSON.
     pitcher_is_tired: bool = False

@@ -115,7 +115,7 @@ class Bullpen(PlayerGroup):
 
     def rested_ids(self, game_date: date, rules: GameRules = SEASON_RULES) -> set[str]:
         """The relievers rested enough to pitch on `game_date`: under the innings limit over the last few days
-        (today's first game of a doubleheader counts), and not coming off too many days in a row."""
+        (today's first game of a doubleheader counts), and not coming off too many days in a row or a day past his IP."""
         tired: set[str] = set()
         if rules.reliever_innings_limit:
             tired |= set(self.pitching_log.pitcher_ids_with_recent_workload(
@@ -123,6 +123,10 @@ class Bullpen(PlayerGroup):
             ))
         if rules.reliever_days_in_a_row:
             tired |= self.pitching_log.pitcher_ids_used_daily(game_date=game_date, days=rules.reliever_days_in_a_row)
+        if rules.reliever_over_ip_rest:
+            tired |= self.pitching_log.pitcher_ids_past_ip(
+                game_date=game_date, days_back=rules.reliever_over_ip_rest, ip_by_pitcher={p.id: p.ip for p in self.players},
+            )
         return {p.id for p in self.players if p.id not in tired}
 
     def pitchers_available(self, game_date: date, reverse_sort = False, available_ids: Optional[set[str]] = None) -> list[SimPitcher]:
@@ -137,6 +141,8 @@ class Bullpen(PlayerGroup):
             available_ids = self.rested_ids(game_date)
 
         available = [pitcher for pitcher in self.players if (pitcher.start_inning is None and pitcher.id in available_ids)]
+        # ONE SHORT OF REST ONLY PITCHES WHEN NOBODY RESTED IS LEFT
+        available = [pitcher for pitcher in available if not pitcher.is_short_of_rest] or available
         # LAST-RESORT ARMS ONLY COME INTO PLAY ONCE THE REAL BULLPEN IS EXHAUSTED.
         if self.last_resort_ids:
             available = [pitcher for pitcher in available if pitcher.id not in self.last_resort_ids] or available

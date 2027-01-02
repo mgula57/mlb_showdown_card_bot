@@ -375,6 +375,8 @@ class Game:
             team_pitching.stats.update_stats_for_player(player=pitcher, additional_stats=plate_appearance.pitcher_stats)
             team_pitching.stats.merge_stats_dict(stats_dict=plate_appearance.prior_pitcher_stats_dict())
             team_pitching.update_pitcher_runs_allowed(plate_appearance.pitcher_runs_allowed)
+            if plate_appearance.swing.result == Result.BB and not is_walk:
+                pitcher.walks_allowed += 1
             team_pitching.stats.merge_stats_dict(stats_dict=plate_appearance.double_play_stats_dict(is_pitcher=True))
             home_score, away_score = self.score(self.home_team), self.score(self.away_team)
 
@@ -519,7 +521,7 @@ class Game:
         when the rules make this club pay it (`GameRules.applies_fatigue`)."""
         if not self.rules.applies_fatigue(controller.is_managed_by_person(team)):
             return 0
-        return team.current_pitcher().fatigue_penalty(self.innings[-1])
+        return team.current_pitcher().fatigue_penalty(self.innings[-1], self.rules)
 
     def next_pitch_steal_options(self) -> list:
         """The runners who can steal on the next pitch (`PlateAppearance.steal_options`), as the
