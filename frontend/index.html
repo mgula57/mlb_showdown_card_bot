@@ -6,6 +6,13 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
+    <script>
+      // iOS zooms in on a focused field with text under 16px. This stops that, and iOS Safari still allows pinching.
+      // Only there: Android doesn't zoom on focus, and would stop pinching too.
+      if (window.CSS && CSS.supports('-webkit-touch-callout', 'none')) {
+        document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1';
+      }
+    </script>
     <meta name="theme-color" content="#0d1116" id="theme-color-meta">
     <title>Showdown Bot</title>
     <script>

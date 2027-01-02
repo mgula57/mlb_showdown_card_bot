@@ -35,7 +35,7 @@ export function SideDrawer({ isOpen, onClose, title, subtitle, headerContent, fo
             aria-hidden={!isOpen}
             inert={!isOpen}
             className={`
-                hidden lg:flex flex-col fixed ${topClass} bottom-0 right-0 z-30 w-96
+                hidden lg:flex flex-col fixed ${topClass} bottom-(--keyboard-bottom) right-0 z-30 w-96
                 bg-(--background-primary) border-l border-(--divider)
                 transition-[translate,box-shadow] motion-reduce:duration-[1ms]
                 ${isOpen

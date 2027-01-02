@@ -16,7 +16,7 @@ export function FullScreenPage({ children }: { children: ReactNode }) {
     return createPortal(
         <>
             <UnderToolbarFill zIndex={55} className="left-0 w-full bg-(--background-primary)" />
-            <div className="fixed inset-0 z-55 flex flex-col overflow-y-auto bg-(--background-primary) text-(--text-primary)">
+            <div className="fixed inset-x-0 top-(--keyboard-top) bottom-(--keyboard-bottom) z-55 flex flex-col overflow-y-auto bg-(--background-primary) text-(--text-primary)">
                 {children}
             </div>
         </>,

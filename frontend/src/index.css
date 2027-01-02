@@ -9,6 +9,13 @@
 @custom-variant tall (@media (height >= 45rem));
 @custom-variant short (@media (height < 45rem)); /* mirrored by SHORT_SCREEN_QUERY in hooks/useMediaQuery.ts */
 
+/* How much of the screen the on-screen keyboard takes, kept by functions/keyboardInsets.ts. Full-screen
+   overlays inset themselves by these. See DESIGN.md. */
+:root {
+    --keyboard-top: 0px;
+    --keyboard-bottom: 0px;
+}
+
 @theme {
     --container-field-split: 600px;
     --breakpoint-xs: 30rem; /* or 480px */

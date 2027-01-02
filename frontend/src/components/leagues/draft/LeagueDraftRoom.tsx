@@ -234,7 +234,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     const shownMainTab = mainTab === 'chat' && !showChatTab ? 'pool' : mainTab;
     const chatTab = { id: 'chat' as const, label: chatUnreadCount > 0 ? `Chat ${chatUnreadCount > 99 ? '99+' : chatUnreadCount}` : 'Chat', icon: <FaComments /> };
     const chatPanel = (
-        <div className="h-[calc(100dvh-13rem)] min-h-80 border-y border-(--divider)">{renderChat(true)}</div>
+        <div className="h-[calc(100dvh-13rem-var(--keyboard-top)-var(--keyboard-bottom))] min-h-64 border-y border-(--divider)">{renderChat(true)}</div>
     );
 
     const poolPanel = (

@@ -319,7 +319,7 @@ export function BottomSheet({ isOpen, onClose, title, children, dismissible = tr
                     swipe anywhere on the sheet — not just the tiny handle — opens it. */}
                 <div
                     ref={contentRef}
-                    className={`flex-1 min-h-0 ${
+                    className={`flex-1 min-h-0 pb-(--keyboard-bottom) ${
                         snapState === 'expanded' ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden touch-none select-none'
                     }`}
                     {...(snapState !== 'expanded' ? { onMouseDown: handleMouseDown } : {})}

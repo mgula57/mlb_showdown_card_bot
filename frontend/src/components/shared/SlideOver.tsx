@@ -57,10 +57,10 @@ export function SlideOver({ isOpen, onClose, title, children, handleContent, dis
             <div
                 className={`
                     lg:hidden fixed z-49
-                    bg-(--background-primary) flex flex-col
+                    bg-(--background-primary) flex flex-col pb-(--keyboard-bottom)
                     transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]
                     ${fromRight
-                        ? `top-0 right-0 w-[88vw] max-w-md pt-[env(safe-area-inset-top)] shadow-overlay border-l border-(--divider)
+                        ? `top-0 right-0 w-[88vw] max-w-md pt-[calc(env(safe-area-inset-top)+var(--keyboard-top))] shadow-overlay border-l border-(--divider)
                            ${isOpen ? 'translate-x-0 pointer-events-auto' : 'translate-x-full pointer-events-none'}`
                         : `bottom-0 left-0 right-0 rounded-t-card shadow-sheet border-t border-(--divider)
                            ${isOpen ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'}`}

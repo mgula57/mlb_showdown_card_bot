@@ -165,8 +165,8 @@ export function Modal({ children, onClose, title, subtitle, footer, size = 'lg',
         >
             {/* The scrim covers the large viewport (lvh), but the panel is centered in and sized to the
                 visible one (dvh). On mobile Safari vh equals lvh, so sizing with it pushes the pinned
-                footer buttons under the toolbar. */}
-            <div className="h-dvh flex items-center justify-center p-4" onClick={handleBackdropClick}>
+                footer buttons under the toolbar. The padding keeps it clear of an on-screen keyboard. */}
+            <div className="h-dvh flex items-center justify-center px-4 pt-[calc(1rem+var(--keyboard-top))] pb-[calc(1rem+var(--keyboard-bottom))]" onClick={handleBackdropClick}>
             {/* Modal container with responsive sizing and theming. flex-col so the header and
                 footer stay pinned while only the body scrolls. */}
             <div
@@ -177,7 +177,7 @@ export function Modal({ children, onClose, title, subtitle, footer, size = 'lg',
                     shadow-overlay
                     w-full
                     ${sizeClasses[size]}
-                    max-h-[85dvh]
+                    max-h-[min(85dvh,100%)]
                     flex flex-col
                     overflow-hidden
                     cursor-default
