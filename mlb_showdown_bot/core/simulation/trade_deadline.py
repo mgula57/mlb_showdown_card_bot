@@ -3,12 +3,12 @@ from datetime import date
 from typing import TYPE_CHECKING, Optional
 
 from .models import DeadlineTrade, SeasonSimulationConfig
+from .standings import Standings
 from .stats import real_card_id
 
 if TYPE_CHECKING:
     from .schedule import Schedule
     from .season import SeasonCardPool
-    from .standings import Standings
     from .team import SimTeam
 
 
@@ -126,7 +126,7 @@ class TradeDeadline:
     # APPLYING
     # ------------------------------------------------------------------
 
-    def apply(self, standings: 'Standings', teams: dict[str, 'SimTeam'], game_date: date) -> list[DeadlineTrade]:
+    def apply(self, standings: Standings, teams: dict[str, 'SimTeam'], game_date: date) -> list[DeadlineTrade]:
         """Perform every scheduled move whose selling club isn't held back by the standings gate.
         Idempotent - `applied` is set on the first call and callers check it before invoking."""
         self.applied = True
@@ -162,7 +162,7 @@ class TradeDeadline:
 
         return trades
 
-    def _is_contending(self, standings: 'Standings', abbr: str, threshold: float = _CONTENTION_GB) -> bool:
+    def _is_contending(self, standings: Standings, abbr: str, threshold: float = _CONTENTION_GB) -> bool:
         """Within `threshold` games of the best record in the club's own league - a deliberately
         simple proxy for "still in a race". Being the league's best is `games_back` 0, i.e.
         contending. A club with no resolvable league is compared against the whole field."""
@@ -177,5 +177,4 @@ class TradeDeadline:
         ] or list(standings.teams.values())
 
         leader = max(league_clubs, key=lambda t: (t.win_pct, t.wins))
-        games_back = (abs(leader.wins - team.wins) + abs(leader.losses - team.losses)) / 2.0
-        return games_back <= threshold
+        return Standings.games_behind(team, leader) <= threshold

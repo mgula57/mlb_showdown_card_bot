@@ -143,6 +143,11 @@ class Standings:
 
         return [division for division in self.divisions_dict.keys() if division[0:2] in leagues]
 
+    @staticmethod
+    def games_behind(team: SimTeam, leader: SimTeam) -> float:
+        """Games `team` trails `leader` by. Signed, not absolute: mid-season, teams can have played different numbers of games."""
+        return ((leader.wins - team.wins) + (team.losses - leader.losses)) / 2.0
+
     def as_result(self, apply_bench_multiplier: bool = False) -> StandingsResult:
         divisions: dict[str, list[TeamRecord]] = {}
         for division, teams_dict in self.divisions_dict.items():
@@ -150,8 +155,7 @@ class Standings:
             top_team = teams_sorted[0][1]
             records: list[TeamRecord] = []
             for team_name, team in teams_sorted:
-                # SIGNED, NOT ABSOLUTE - TEAMS MID-SEASON CAN HAVE PLAYED DIFFERENT NUMBERS OF GAMES
-                gap = ((top_team.wins - team.wins) + (team.losses - top_team.losses)) / 2.0
+                gap = self.games_behind(team, top_team)
                 games_back = gap if gap > 0 else None
                 records.append(team.as_record(division=division, games_back=games_back, apply_bench_multiplier=apply_bench_multiplier))
             divisions[division] = records

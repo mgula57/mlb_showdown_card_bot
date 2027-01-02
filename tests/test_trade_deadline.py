@@ -256,6 +256,10 @@ check("gate on, seller buried: trade happens", len(trades) == 1 and "AAA-CF" in 
 teams, trades, _ = run_apply(respect_standings=True, origin_record=(78, 27))
 check("gate on, seller contending: player held", len(trades) == 0 and "AAA-CF" in {p.id for p in teams["AAA"].active_players})
 
+# More wins than the leader in more games: 7 back, not the 11 the two gaps add up to.
+teams, trades, _ = run_apply(respect_standings=True, origin_record=(84, 43))
+check("gate on, uneven games played: contender held", len(trades) == 0)
+
 # apply() takes no rng and repeats identically.
 t1, r1, _ = run_apply(respect_standings=False)
 t2, r2, _ = run_apply(respect_standings=False)
