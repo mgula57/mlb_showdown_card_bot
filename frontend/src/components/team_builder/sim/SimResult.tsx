@@ -18,8 +18,8 @@ import { SimStandingsTab } from './SimStandingsTab';
 import { SimScheduleTab } from './SimScheduleTab';
 import { SimTransactionsTab } from './SimTransactionsTab';
 import { SimOffseasonMovesTab } from './SimOffseasonMovesTab';
-import { SimStatsTable } from './SimStatsTable';
-import { HITTER_COLUMNS, PITCHER_COLUMNS, buildLeagueStatsKpis } from './simStatColumns';
+import { SimLeadersTab } from './SimLeadersTab';
+import { buildLeagueStatsKpis } from './simStatColumns';
 import { SimRealLifeComparison } from './SimRealLifeComparison';
 import { SimRecordComparison } from './SimRecordComparison';
 import { SimOutliers } from './SimOutliers';
@@ -207,19 +207,8 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
                 </Tabs.Content>
 
                 {/* League leaders */}
-                <Tabs.Content value="leaders" className="focus:outline-none px-4 pt-3 flex flex-col gap-4">
-                    <div className="flex flex-col gap-2 min-w-0">
-                        <p className="text-[12px] font-bold text-(--text-primary)">Top Hitters (OPS)</p>
-                        <SimStatsTable rows={summary.top_players?.position_player ?? []} columns={HITTER_COLUMNS} emptyLabel="No qualified hitters." cardsEnabled identities={summary.identities} managers={managers} />
-                    </div>
-                    <div className="flex flex-col gap-2 min-w-0">
-                        <p className="text-[12px] font-bold text-(--text-primary)">Top Starting Pitchers (ERA)</p>
-                        <SimStatsTable rows={summary.top_players?.starting_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified starters." cardsEnabled identities={summary.identities} managers={managers} />
-                    </div>
-                    <div className="flex flex-col gap-2 min-w-0">
-                        <p className="text-[12px] font-bold text-(--text-primary)">Top Relief Pitchers (ERA)</p>
-                        <SimStatsTable rows={summary.top_players?.relief_pitcher ?? []} columns={PITCHER_COLUMNS} emptyLabel="No qualified relievers." cardsEnabled identities={summary.identities} managers={managers} />
-                    </div>
+                <Tabs.Content value="leaders" className="focus:outline-none px-4 pt-3">
+                    <SimLeadersTab summary={summary} teamKey={teamKey} managers={managers} />
                 </Tabs.Content>
 
                 {/* Transactions */}

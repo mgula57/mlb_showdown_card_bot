@@ -9,9 +9,6 @@ from ..simulation.stats import SimStatLine, StatCategory, Stats
 
 class LeaguePlayerLines:
 
-    # ON TOP OF WHAT THE SEASON TABLES SHOW
-    EXTRA_CATEGORIES = {PlayerType.HITTER: [StatCategory.HITS], PlayerType.PITCHER: [StatCategory.SO]}
-
     IDENTITY = ('card_id', 'card_source', 'player_id', 'player_type', 'name', 'card_year', 'card_team', 'points', 'command')
 
     @classmethod
@@ -40,7 +37,7 @@ class LeaguePlayerLines:
     @classmethod
     def values(cls, stats: Stats, league: Optional[Stats] = None, weights: Optional[dict[str, float]] = None) -> dict[str, float]:
         """Every stat shown for a player, rates included. OPS+ and wRC+ need the league's totals, and are left out without them."""
-        categories = [*(HITTER_CATEGORIES if stats.player_type == PlayerType.HITTER else PITCHER_CATEGORIES), *cls.EXTRA_CATEGORIES[stats.player_type]]
+        categories = HITTER_CATEGORIES if stats.player_type == PlayerType.HITTER else PITCHER_CATEGORIES
         if league is None:
             categories = [category for category in categories if category not in (StatCategory.OPS_PLUS, StatCategory.wRC_PLUS)]
         return SimStatLine.build(stats, categories, league_stats=league, woba_weights=weights or {}).stats

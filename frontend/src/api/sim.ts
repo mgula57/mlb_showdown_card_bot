@@ -265,6 +265,9 @@ export type SeasonSimSummary = {
     /** Schedule key -> branding, for every club in the league. */
     identities: Record<string, SimTeamIdentity>;
     top_players: Record<PlayerSubType, SimStatLine[]>;
+    /** Everyone in the league's top five in any stat, for a takeover/challenge run, whose `players` are only its own
+     *  team's. Empty for an open sim, absent on older summaries. */
+    stat_leaders?: SimStatLine[];
     league_totals: Record<string, SimStatLine>;
     real_league_averages: Record<string, SimStatLine>;
     /** Keyed by PlayerType value ('Hitter'/'Pitcher'). Empty for a tournament (no real-life

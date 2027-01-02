@@ -197,6 +197,10 @@ A season's Postseason tab (`SimBracket`, `team_builder/sim/`) goes champion, bra
 
 A season's Standings tab (`SimStandingsTab`, `team_builder/sim/`) groups its tables by league: on a wide screen the divisions stack on the left with the wild card race beside them, and without a wild card they go two across. Each is a `SimStandingsTable` in a `SectionCard`, the same table as the Summary's standings tile: team chips rather than team-color rows, the page's own team in the bracket's navy tint, and a red line under the last playoff spot. Columns that don't fit a narrow table are marked `isWideOnly` and go by the table's own width, not the screen's. A row opens that team in Team Performance.
 
+### Season leaders
+
+A season's League Leaders tab (`SimLeadersTab`, `team_builder/sim/`) picks one view at a time with choice chips. Hitting and Pitching are a `SectionCard` per stat, each a `LeaderList` of five that opens up to ten, with the leader in bigger type. The page's own team gets the bracket's navy tint, and level players share a rank. Averages are ranked apart for starters and relievers. A league also gets Lowlights, the stats nobody wants to lead. Top Performers is the ten best hitters, starters and relievers in full `SimStatsTable`s. A league's all-time boards (`LeagueLeaders`) use the same `LeaderList` without the bigger leader.
+
 ### Season awards
 
 A season's Awards tab (`SimAwardsList`, `team_builder/sim/`) has a `SectionCard` each for MVP, Cy Young and Rookie of the Year side by side, then the postseason MVPs, then the Silver Sluggers on a `FieldView` per league. Each winner is a full `CardItem` with the simulated stats, under its league or round, its team and what won it. The page's own team gets the bracket's navy tint. How an award is decided goes in the section's `info`. Silver Sluggers carry their OPS in the card's corner (`seasonBadge`), which takes the command's place on a phone's narrow cards.

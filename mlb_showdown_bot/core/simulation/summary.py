@@ -40,6 +40,22 @@ _LEADERBOARD_STATS: dict[PlayerSubType, tuple[str, bool]] = {
     PlayerSubType.RELIEF_PITCHER: ('era', False),
 }
 
+# THE LEAGUE LEADERS TAB'S STAT TILES (`leaderBoards.ts`), AND WHETHER EACH NEEDS ENOUGH PLAYING TIME TO COUNT. ONLY
+# USED FOR A TEAM'S OWN RUN, WHERE THE CLIENT DOESN'T HAVE EVERY PLAYER TO RANK ITSELF.
+_STAT_LEADERS_LIMIT = 5
+_STAT_LEADERS: dict[PlayerType, dict[StatCategory, bool]] = {
+    PlayerType.HITTER: {
+        StatCategory.HOMERUNS: False, StatCategory.RBI: False, StatCategory.BA: True, StatCategory.OPS: True,
+        StatCategory.SB: False, StatCategory.HITS: False, StatCategory.RUNS: False, StatCategory.DOUBLES: False,
+        StatCategory.TRIPLES: False, StatCategory.BB: False, StatCategory.OBP: True, StatCategory.wRC_PLUS: True,
+    },
+    PlayerType.PITCHER: {
+        StatCategory.WINS: False, StatCategory.ERA: True, StatCategory.SO: False, StatCategory.SAVES: False,
+        StatCategory.WHIP: True, StatCategory.IP: False, StatCategory.SO9: True,
+    },
+}
+_LOW_IS_BEST = {StatCategory.ERA, StatCategory.WHIP}
+
 
 class SimGameLine(BaseModel):
     """One of the team's games, trimmed to what a schedule/streak view needs.
@@ -253,6 +269,10 @@ class SeasonSimSummary(BaseModel):
     # KEYED BY PlayerSubType.value ('position_player' / 'starting_pitcher' / 'relief_pitcher').
     top_players: dict[str, list[SimStatLine]] = {}
 
+    # EVERYONE IN THE LEAGUE'S TOP FIVE IN ANY OF `_STAT_LEADERS`, ONCE EACH. EMPTY IN OPEN-SIM MODE, WHERE `players`
+    # ALREADY HAS EVERYONE, AND ON SUMMARIES PERSISTED BEFORE THIS FIELD EXISTED.
+    stat_leaders: list[SimStatLine] = []
+
     # SIM vs REAL LEAGUE AVERAGES. EMPTY WHEN THE SEASON HAS NO REAL BASELINE.
     league_totals: dict[str, SimStatLine] = {}
     real_league_averages: dict[str, SimStatLine] = {}
@@ -319,6 +339,7 @@ class SeasonSummaryBuilder:
             identities=self._build_identities(),
             champion=result.postseason.world_series_winner if result.postseason else None,
             top_players={sub_type.value: self._leaderboard(sub_type) for sub_type in PlayerSubType},
+            stat_leaders=[] if is_open_sim else self._stat_leaders(),
             league_totals=self._league_lines(result.league_totals),
             real_league_averages=self._league_lines(result.real_league_averages),
             outliers=self._outliers(),
@@ -554,22 +575,31 @@ class SeasonSummaryBuilder:
 
         Otherwise, unchanged: only the focus team's own players, `team` left as reported.
         """
-        is_open_sim = self.team_abbr is None
         selected = self._selected_stats()
-        card_id_to_abbr = {
-            card_id: abbr
-            for abbr, card_ids in self.roster_player_ids.items()
-            for card_id in card_ids
-        } if is_open_sim else {}
-
-        lines: list[SimStatLine] = []
-        for stats in selected:
-            line = self._line(stats, stats.player_type)
-            resolved_abbr = card_id_to_abbr.get(stats.id)
-            if resolved_abbr is not None and resolved_abbr != line.team:
-                line = line.model_copy(update={'team': resolved_abbr})
-            lines.append(line)
+        lines = self._lines_by_schedule_key(selected) if self.team_abbr is None else [self._line(stats, stats.player_type) for stats in selected]
         return sorted(lines, key=lambda line: (line.player_type or '', -line.points))
+
+    def _lines_by_schedule_key(self, selected: list[Stats]) -> list[SimStatLine]:
+        """Statlines whose `team` is the schedule key, for takeover rosters too."""
+        abbr_by_id = {sim_id: abbr for abbr, sim_ids in self.roster_player_ids.items() for sim_id in sim_ids}
+        lines = [(stats, self._line(stats, stats.player_type)) for stats in selected]
+        return [line.model_copy(update={'team': abbr_by_id.get(stats.id, line.team)}) for stats, line in lines]
+
+    def _stat_leaders(self) -> list[SimStatLine]:
+        """The league's top few in each stat, as one list without repeats."""
+        leaders: dict[tuple[str, PlayerType], Stats] = {}
+        for player_type, boards in _STAT_LEADERS.items():
+            sub_types = [sub_type for sub_type in PlayerSubType if sub_type.parent_type == player_type]
+            for category, is_rate in boards.items():
+                # AN AVERAGE IS RANKED SEPARATELY FOR STARTERS AND RELIEVERS
+                for sub_type in (sub_types if is_rate else [None]):
+                    min_pa, min_ip = self._qualifying_minimums(sub_type) if sub_type else (0, 0)
+                    for stats in self.result.top_players(
+                        player_type=player_type.value, stat=category.value, limit=_STAT_LEADERS_LIMIT,
+                        is_desc=category not in _LOW_IS_BEST, min_pa=min_pa, min_ip=min_ip, player_sub_type=sub_type,
+                    ):
+                        leaders[(stats.id, player_type)] = stats
+        return self._lines_by_schedule_key(list(leaders.values()))
 
     def _selected_stats(self) -> list[Stats]:
         """The statlines `players` covers: every player in an open sim, else the focus club's own."""
@@ -602,21 +632,21 @@ class SeasonSummaryBuilder:
             ).build()
         return rosters
 
+    def _qualifying_minimums(self, player_sub_type: PlayerSubType) -> tuple[int, int]:
+        """(PA, IP) it takes to rank, stiffer than the per-team tables' floor: the batting title's for a hitter, and
+        the pitching equivalent for each kind of pitcher."""
+        match player_sub_type:
+            case PlayerSubType.POSITION_PLAYER:
+                return round(self.result.stats_min_pa * _FULL_SEASON_QUALIFIED_PA / _FULL_SEASON_MIN_PA), 0
+            case PlayerSubType.RELIEF_PITCHER:
+                return 0, round(self.result.stats_min_ip_rp * _FULL_SEASON_QUALIFIED_IP_RP / _FULL_SEASON_MIN_IP_RP)
+            case _:
+                return 0, round(self.result.stats_min_ip * _FULL_SEASON_QUALIFIED_IP / _FULL_SEASON_MIN_IP)
+
     def _leaderboard(self, player_sub_type: PlayerSubType) -> list[SimStatLine]:
         player_type = player_sub_type.parent_type
         stat, is_desc = _LEADERBOARD_STATS[player_sub_type]
-        min_ip = 0
-        if player_type == PlayerType.PITCHER:
-            # ONLY QUALIFIED ARMS, NOT EVERYONE PAST THE PER-TEAM-TABLE FLOOR - THE PITCHING
-            # ANALOGUE OF THE min_pa GATE BELOW.
-            if player_sub_type == PlayerSubType.RELIEF_PITCHER:
-                min_ip = round(self.result.stats_min_ip_rp * _FULL_SEASON_QUALIFIED_IP_RP / _FULL_SEASON_MIN_IP_RP)
-            else:
-                min_ip = round(self.result.stats_min_ip * _FULL_SEASON_QUALIFIED_IP / _FULL_SEASON_MIN_IP)
-        min_pa = 0
-        if player_type == PlayerType.HITTER:
-            # ONLY BATTING-TITLE-QUALIFIED HITTERS, NOT EVERYONE PAST THE PER-TEAM-TABLE FLOOR.
-            min_pa = round(self.result.stats_min_pa * _FULL_SEASON_QUALIFIED_PA / _FULL_SEASON_MIN_PA)
+        min_pa, min_ip = self._qualifying_minimums(player_sub_type)
         leaders = self.result.top_players(
             player_type=player_type.value, stat=stat, limit=_LEADERBOARD_LIMIT, is_desc=is_desc,
             min_pa=min_pa, min_ip=min_ip, player_sub_type=player_sub_type,

@@ -24,9 +24,11 @@ from mlb_showdown_bot.core.card.team_builder.team import Team as BuilderTeam, Te
 from mlb_showdown_bot.core.league import BracketConfig, LeagueBracket, LeagueRecap, LeagueSchedule, LeagueSeasonRunner, MlbLeagueSchedule, SeasonConfig
 from mlb_showdown_bot.core.league.season import SimTarget
 from mlb_showdown_bot.core.simulation.game import Game
-from mlb_showdown_bot.core.simulation.models import SeasonSimulationConfig
+from mlb_showdown_bot.core.shared.player_position import PlayerSubType, PlayerType
+from mlb_showdown_bot.core.simulation.models import SeasonSimulationConfig, SeasonSimulationResult
 from mlb_showdown_bot.core.simulation.rules import GameRules
 from mlb_showdown_bot.core.simulation.standings import Standings
+from mlb_showdown_bot.core.simulation.stats import Stats, builder_sim_id
 from mlb_showdown_bot.core.simulation.summary import SeasonSummaryBuilder
 
 with contextlib.redirect_stdout(io.StringIO()):
@@ -249,6 +251,26 @@ for abbr in (None, light[0].home_team):
     lines = builder._build_season_games() if abbr is None else builder._build_games()
     ids = [(line.home_starter_id, line.away_starter_id) if abbr is None else (line.starter_id, line.opponent_starter_id) for line in lines]
     check(f"games point at their starters ({abbr or 'whole league'})", all(i in starters and starters[i].card_source for pair in ids[:2] for i in pair) and ids[2] == (None, None), ids)
+
+# ----------------------------------------------------------
+print("Stat leaders")
+
+
+def hitter(index: int, homers: int, pa: int = 600, sim_id: str | None = None) -> Stats:
+    return Stats(id=sim_id or f'hitter-{index}', name=f'Hitter {index}', team='CCC', player_type=PlayerType.HITTER, player_sub_type=PlayerSubType.POSITION_PLAYER,
+                 totals={'pa': pa, 'ab': pa, 'h': homers, 'hr': homers})
+
+
+lines = [hitter(i, homers=i) for i in range(1, 9)] + [hitter(9, homers=5, pa=5), hitter(10, homers=50, sim_id=builder_sim_id('AAA', 'AAA-card'))]
+leader_result = SimpleNamespace(
+    config=SimpleNamespace(all_takeovers={'AAA': league_teams[0]}, card_sources={}), player_stats=lines, league_totals={}, woba_weights={},
+    stats_min_pa=250, stats_min_ip=60, stats_min_ip_rp=30,
+)
+leader_result.top_players = lambda **kwargs: SeasonSimulationResult.top_players(leader_result, **kwargs)
+leaders = {line.name: line for line in SeasonSummaryBuilder(result=leader_result, team_abbr='AAA')._stat_leaders()}
+check("a team's run keeps the rest of the league's leaders, once each", {'Hitter 10', 'Hitter 8', 'Hitter 7', 'Hitter 6'} <= set(leaders), list(leaders))
+check("an average needs enough playing time", 'Hitter 9' not in leaders, list(leaders))
+check("leaders go by schedule key", leaders['Hitter 10'].team == 'AAA' and leaders['Hitter 8'].team == 'CCC')
 
 # ----------------------------------------------------------
 print("Standings")

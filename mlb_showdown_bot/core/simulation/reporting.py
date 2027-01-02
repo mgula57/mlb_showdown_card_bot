@@ -20,7 +20,7 @@ HITTER_CATEGORIES = [
 PITCHER_CATEGORIES = [
     StatCategory.G, StatCategory.WINS, StatCategory.LOSSES, StatCategory.SAVES, StatCategory.BLOWN_SAVES,
     StatCategory.ERA, StatCategory.WHIP, StatCategory.IP, StatCategory.EARNED_RUNS,
-    StatCategory.HOMERUNS, StatCategory.HR_OWN_CHART, StatCategory.SO9, StatCategory.GDP, StatCategory.GDPa,
+    StatCategory.HOMERUNS, StatCategory.HR_OWN_CHART, StatCategory.SO, StatCategory.SO9, StatCategory.GDP, StatCategory.GDPa,
     StatCategory.ADVANTAGE_PCT, StatCategory.OWN_CHART_OUT_PCT,
     # SAME RAW GAME-ENGINE ROLL COUNTS AS HITTER_CATEGORIES - SEE COMMENT THERE. StatCategory.PA IS
     # ALREADY ACCUMULATED PER PITCHER (SEE `PlateAppearance.pitcher_stats`), JUST NOT PREVIOUSLY EXPOSED.
