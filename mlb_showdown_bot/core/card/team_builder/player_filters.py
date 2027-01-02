@@ -24,6 +24,17 @@ ROSTER_RULE_KEYS = {REQUIRED_PLAYERS_KEY, *TEAM_DEFENSE_KEYS, *TEAM_DEFENSE_MAX_
 _TEAM_DEFENSE_LABELS = {PositionSlotParent.INFIELD: 'infield', PositionSlotParent.OUTFIELD: 'outfield'}
 
 
+# FILTERS ONLY SOME CARD SOURCES CAN ANSWER: ONLY WOTC CARDS CAME OUT IN EXPANSIONS, AND THEY HAVE NO REAL STATS BEHIND THEM
+_WOTC_ONLY_KEYS = {'set_expansion', 'edition'}
+_NOT_WOTC_KEYS = {'include_small_sample_size'}
+
+
+def filters_for_source(filters: dict, source: str) -> dict:
+    """`filters` without the ones that mean nothing for a card source, for pools that mix them."""
+    skipped = _NOT_WOTC_KEYS if source.upper() == 'WOTC' else _WOTC_ONLY_KEYS
+    return {key: value for key, value in filters.items() if key not in skipped}
+
+
 def _chart_slot_count(range_str: str | None) -> int:
     """Number of chart slots (out of 20) a `chart_ranges` entry (e.g. "12–17", "20+", "—")
     covers. Mirrors `PostgresDB._card_list_filter_clauses`'s SQL parsing of the same field, so a

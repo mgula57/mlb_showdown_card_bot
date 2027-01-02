@@ -14,7 +14,8 @@ import { SoftNotice } from '../shared/SoftNotice';
 import { TeamChip } from '../shared/TeamChip';
 import { buttonClass } from '../shared/buttonStyles';
 import { TeamCard } from '../team_builder/TeamCard';
-import { errorMessage, leaguePoolSource, leagueTeamIdentity } from './leagueUi';
+import { errorMessage, leaguePoolSources, leagueTeamIdentity } from './leagueUi';
+import { leagueSets, leagueSetsBySource } from './ruleHelpers';
 
 const SECONDARY_SM = buttonClass('secondary', 'sm');
 
@@ -91,8 +92,7 @@ export function LeagueTeamEntry({ league, slotId, title, allowedCardTeams, needs
 
     /** Start a Team Builder team already set to the league's rules. */
     const buildTeam = () => run('new', async () => {
-        const { settings, showdown_set: showdownSet } = league;
-        const source = leaguePoolSource(settings);
+        const { settings } = league;
         const leagueFilters = cleanPlayerFilters(settings.player_filters);
         const playerFilters = allowedCardTeams
             ? { ...leagueFilters, team: leagueFilters.team?.filter(team => allowedCardTeams.includes(team)) ?? allowedCardTeams }
@@ -100,7 +100,7 @@ export function LeagueTeamEntry({ league, slotId, title, allowedCardTeams, needs
         const baseName = `${displayName} - ${league.name}`;
         const team = await createTeam(buildDefaultTeamPayload({
             displayName,
-            showdownSet,
+            showdownSet: league.showdown_set,
             defaultPrimaryColor: userSettings?.default_primary_color,
             defaultSecondaryColor: userSettings?.default_secondary_color,
             overrides: {
@@ -110,9 +110,9 @@ export function LeagueTeamEntry({ league, slotId, title, allowedCardTeams, needs
                 num_starters: settings.num_starters,
                 min_bench: settings.min_bench,
                 min_bullpen: settings.min_bullpen,
-                allowed_card_sources: [source],
-                allowed_sets: [showdownSet],
-                allowed_sets_by_source: { [source]: [showdownSet] },
+                allowed_card_sources: leaguePoolSources(settings),
+                allowed_sets: leagueSets(league),
+                allowed_sets_by_source: leagueSetsBySource(league),
                 player_filters: Object.keys(playerFilters).length ? playerFilters : null,
                 creation_source: 'new_team',
             },

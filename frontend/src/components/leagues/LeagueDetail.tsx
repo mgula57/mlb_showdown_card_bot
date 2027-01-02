@@ -254,7 +254,7 @@ export function LeagueDetail({ leagueId, tab, pastSeasonNumber, cardId, tabPath,
                             onLeft={onBack}
                         />
                     ))}
-                    {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} />}
+                    {activeTab === 'rules' && <LeagueRulesTab state={state} token={token} onStateChange={setData} view={tabPath[0]} onViewChange={view => onNavigate(`${base}/rules/${view}`, true)} />}
                     {activeTab === 'season' && season && (
                         <LeagueSeasonTab key={season.season_number} {...currentSeason(season)} />
                     )}

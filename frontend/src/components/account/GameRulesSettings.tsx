@@ -59,7 +59,7 @@ export default function GameRulesSettings() {
             {error ? (
                 <RetryableError onRetry={() => setReloadKey((key) => key + 1)}>{error}</RetryableError>
             ) : !catalog || !draft ? (
-                <GameRulesFieldsSkeleton rows={5} />
+                <GameRulesFieldsSkeleton />
             ) : (
                 <div className="flex flex-col gap-5">
                     <GameRulesFields showScope catalog={rulesForKinds(catalog, gameKinds)} value={draft} onChange={(next) => { setEdited(next); setStatus("idle"); }} />

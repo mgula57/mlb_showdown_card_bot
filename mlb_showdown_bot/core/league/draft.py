@@ -87,6 +87,7 @@ class DraftCard:
     positions: set[Position]
     is_small_sample: bool = False
     player_id: Optional[str] = None  # BREF ID - TIES A TWO-WAY PLAYER'S HITTING AND PITCHING CARDS
+    card_source: Optional[str] = None  # ONLY ON CARDS READ FROM THE POOL
 
     @classmethod
     def from_row(cls, row: dict) -> 'DraftCard':
@@ -105,6 +106,7 @@ class DraftCard:
             positions=positions,
             is_small_sample=bool(row.get('is_small_sample_size')),
             player_id=row.get('bref_id'),
+            card_source=row.get('card_source'),
         )
 
     @property
@@ -864,7 +866,7 @@ class LeagueDraft:
             slot_id=team['slot_id'],
             team_id=team['team_id'],
             release_card_id=card.release_card_id,
-            card_source=self.settings.pool_source,
+            card_source=card.card_source,
             roster_position=slot,
             is_auto=is_auto,
             # The owner may move players between positions mid-draft; the pick was checked against these
@@ -879,6 +881,7 @@ class LeagueDraft:
             'slot_id': team['slot_id'],
             'release_card_id': card.release_card_id,
             'source_card_id': card.source_card_id,
+            'card_source': card.card_source,
             'name': card.name,
             'points': card.points,
             'player_type': 'PITCHER' if card.is_pitcher else 'HITTER',

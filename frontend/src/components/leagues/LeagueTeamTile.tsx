@@ -38,7 +38,7 @@ type LeagueTeamTileProps = {
     onVisible: (preview: LeagueTeamPreview) => void;
     /** Who the manager is to the league: "Commissioner". */
     role: string;
-    /** What the team is waiting on, e.g. "No team yet". */
+    /** What the team is waiting on or doing, e.g. "No team yet" or "Drafting". Goes over the cards until they have images. */
     status?: string;
     /** Its club, division and card limit. */
     placement: string[];
@@ -75,7 +75,9 @@ export function LeagueTeamTile({
     }, [preview, onVisible]);
 
     const topCards = preview?.top_cards ?? [];
-    const hand = topCards.length > 0 ? topCards.map(card => ({ ...card, key: card.card_id })) : BLANK_HAND;
+    // Cards get images once the roster is full. Until then the tile says what the team is up to over a blank hand
+    const hasImages = topCards.some(card => card.thumbnail_path);
+    const hand = hasImages ? topCards.map(card => ({ ...card, key: card.card_id })) : BLANK_HAND;
     const field = (
         <>
             <TeamFieldBackdrop primary={primary} />
@@ -86,11 +88,18 @@ export function LeagueTeamTile({
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                         {preview && preview.points > 0 && <Plate variant="onField" size="sm">{preview.points.toLocaleString()} PT.</Plate>}
-                        {status && <Plate variant="onField" size="sm">{status}</Plate>}
+                        {status && hasImages && <Plate variant="onField" size="sm">{status}</Plate>}
                     </div>
                 </div>
-                <div className={`relative w-full aspect-5/4 ${topCards.length > 0 ? '' : 'opacity-40'}`}>
-                    <CardFan images={hand} blankColor={primary} />
+                <div className="relative w-full aspect-5/4">
+                    <div className={`absolute inset-0 ${hasImages ? '' : 'opacity-40'}`}>
+                        <CardFan images={hand} blankColor={primary} />
+                    </div>
+                    {!hasImages && status && (
+                        <div className="absolute inset-0 z-10 flex items-center justify-center">
+                            <span className="max-w-full truncate px-3 py-2 rounded-plate bg-(--field-ink) text-white font-display-upright uppercase text-[20px] leading-none">{status}</span>
+                        </div>
+                    )}
                 </div>
             </div>
             <div className="relative z-10 mt-auto h-6 flex items-center justify-center px-2 bg-(--field-ink) text-white text-[11px] font-semibold">

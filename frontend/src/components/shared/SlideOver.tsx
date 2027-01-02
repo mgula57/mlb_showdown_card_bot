@@ -1,5 +1,5 @@
 import { FaCaretDown } from 'react-icons/fa6';
-import { FloatingActionButton, type FloatingSide } from './FloatingActionButton';
+import { FloatingActionButton } from './FloatingActionButton';
 import { Heading } from './Heading';
 import { PanelHeader } from './PanelHeader';
 import { useBackgroundPointerLock } from '../../hooks/useBackgroundPointerLock';
@@ -16,11 +16,9 @@ type SlideOverProps = {
      * (not part of the scrollable content).
      */
     handleContent?: React.ReactNode;
-    /** Corner for a bottom sheet's floating dismiss button - match the button that opened the panel. */
-    dismissSide?: FloatingSide;
     /** Edge it slides in from: `bottom` (default, a ~90% tall sheet) or `right` (a full-height panel
      *  that leaves a strip of the page showing, for side content like comments). A panel from the right is
-     *  closed by the X in its header, and a bottom sheet by the floating button, near the thumb that opened it. */
+     *  closed by the X in its header, and a bottom sheet by the floating button, near the thumb. */
     side?: 'bottom' | 'right';
 };
 
@@ -29,9 +27,9 @@ type SlideOverProps = {
  * bottom (or in from the right with `side="right"`) over a flat scrim. Unlike BottomSheet there's no drag
  * gesture or peek snap point — it's either open (~90% of the screen) or closed.
  * Dismiss via the backdrop, and the X in the header (`side="right"`) or a floating circular button
- * in a bottom corner (right unless `dismissSide` says otherwise). Hidden on lg+ (use the desktop panel instead).
+ * in the bottom-right corner. Hidden on lg+ (use the desktop panel instead).
  */
-export function SlideOver({ isOpen, onClose, title, children, handleContent, dismissSide = 'right', side = 'bottom' }: SlideOverProps) {
+export function SlideOver({ isOpen, onClose, title, children, handleContent, side = 'bottom' }: SlideOverProps) {
     const fromRight = side === 'right';
     // Lock the background while open: overflow lock for scrolling, plus cutting pointer-events to
     // the page except the panel/backdrop themselves.
@@ -85,9 +83,9 @@ export function SlideOver({ isOpen, onClose, title, children, handleContent, dis
                 </div>
             </div>
 
-            {/* Floating circular dismiss button, in the same corner as the button that opened the panel */}
+            {/* Floating circular dismiss button */}
             {isOpen && !fromRight && (
-                <FloatingActionButton side={dismissSide}>
+                <FloatingActionButton>
                     <button
                         type="button"
                         onClick={onClose}

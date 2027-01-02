@@ -4,13 +4,14 @@ import { FaRightToBracket, FaSpinner } from 'react-icons/fa6';
 import { RightPanel } from '../shared/RightPanel';
 import FormInput from '../customs/FormInput';
 import { joinLeague, previewLeague, withdrawLeagueRequest, type LeagueJoinTarget, type LeaguePreview, type LeagueState } from '../../api/leagues';
-import { COMMISSIONER_ROLE_LABEL, POOL_SOURCE_LABEL, errorMessage, leaguePoolSource, setName } from './leagueUi';
+import { COMMISSIONER_ROLE_LABEL, POOL_SOURCE_LABEL, errorMessage } from './leagueUi';
+import { leagueSets, leagueSetsBySource, setNames } from './ruleHelpers';
 import { LeagueMark } from './LeagueLook';
 import { LeagueRules } from './LeagueRules';
 import { Heading } from '../shared/Heading';
 import { InlineError } from '../shared/InlineError';
 import { SeatAvatar } from './SeatAvatar';
-import { SetBadge } from '../shared/SetBadge';
+import { SetBadgeRow } from '../shared/SetBadge';
 import { buttonClass } from '../shared/buttonStyles';
 
 const JOIN_CODE_LENGTH = 6;
@@ -127,7 +128,9 @@ function JoinLeagueForm({ token, leagueId, initialCode = '', onJoined, onRequest
 /** The league's card pool, managers and rules. */
 function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
     const { slots, editions, settings } = preview;
-    const poolSource = leaguePoolSource(settings);
+    const sets = leagueSets(preview);
+    // Releases are listed by edition
+    const { RELEASE: _releaseSets, ...setsBySource } = leagueSetsBySource(preview);
     const openSeats = Math.max(0, settings.team_count - slots.length);
     return (
         <>
@@ -141,10 +144,10 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
                 <LeagueMark league={preview} />
                 <div className="flex-1 min-w-0">
                     <Heading level="section" as="h3" fit>{preview.name}</Heading>
-                    <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-(--text-secondary)">
-                        <SetBadge set={preview.showdown_set} size="sm" />
+                    <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-(--text-secondary)">
+                        <SetBadgeRow sets={sets} className="flex" />
                         {preview.commissioner_name && `Run by ${preview.commissioner_name}`}
-                    </p>
+                    </div>
                 </div>
             </div>
 
@@ -168,9 +171,11 @@ function LeaguePreviewDetails({ preview }: { preview: LeaguePreview }) {
 
             <section className="flex flex-col gap-1.5">
                 <Heading level="panel" as="h4">Card pool</Heading>
-                {poolSource !== 'RELEASE' && (
-                    <p className="text-[13px] text-(--text-secondary)">{POOL_SOURCE_LABEL[poolSource]} cards from the {setName(preview.showdown_set)} set</p>
-                )}
+                {(Object.keys(setsBySource) as (keyof typeof setsBySource)[]).map(source => (
+                    <p key={source} className="text-[13px] text-(--text-secondary)">
+                        {POOL_SOURCE_LABEL[source]} cards from the {setNames(setsBySource[source]!)} set{setsBySource[source]!.length === 1 ? '' : 's'}
+                    </p>
+                ))}
                 <ul className="flex flex-col gap-0.5 text-[13px] text-(--text-secondary)">
                     {editions.map(edition => (
                         <li key={edition.edition_id} className="flex justify-between gap-3">

@@ -6,7 +6,7 @@ import { ModeBannerButton } from '../shared/ModeBanner';
 import { PageSubtitle } from '../shared/PageSubtitle';
 import LiveIcon from '../shared/icons/LiveIcon';
 import { Plate } from '../shared/Plate';
-import { SetBadge } from '../shared/SetBadge';
+import { SetBadgeRow } from '../shared/SetBadge';
 import { bannerTokens, NEUTRAL_TEAM_COLOR, NEUTRAL_TEAM_COLOR_SECONDARY, type BannerTokens } from '../../functions/colors';
 import type { LeagueState } from '../../api/leagues';
 import type { LeagueActionsProps } from './LeagueActions';
@@ -16,6 +16,7 @@ import { ManagerStyleModal } from './ManagerStyleModal';
 import { MyLeagueTeam } from './MyLeagueTeam';
 import { leaguePhase, progressPercent, type LeaguePhase } from './leaguePhase';
 import { isDraftLeague } from './leagueUi';
+import { leagueSets } from './ruleHelpers';
 
 /** The viewer's team on the left, the status and actions on the right, growing to half of a wide screen. Stacked below lg. */
 const HEADER_GRID_CLASS = 'grid gap-4 lg:gap-8 lg:items-center lg:grid-cols-[minmax(0,1fr)_minmax(26rem,min(50%,56rem))]';
@@ -77,7 +78,7 @@ function LeagueStrip({ league, showsName = false, phase, onBack, onOpenDraft, ch
                             <Heading level="panel" as="h1" fit title={league.name} style={{ color: tokens.fill }}>{league.name}</Heading>
                         </>
                     )}
-                    <SetBadge set={league.showdown_set} size="sm" onField={hasColors} />
+                    <SetBadgeRow sets={leagueSets(league)} onField={hasColors} className="flex shrink-0" />
                 </div>
             )}
             {phase && <StripPhase phase={phase} ink={tokens.fill} />}

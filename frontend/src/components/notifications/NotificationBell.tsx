@@ -13,6 +13,7 @@ import { RightPanel } from '../shared/RightPanel';
 import { Tabs, type TabItem } from '../shared/Tabs';
 import { CommentSkeleton } from '../shared/comments/CommentItem';
 import { requestOpenComments } from '../shared/comments/openRequest';
+import { NotificationBanners } from './NotificationBanners';
 import { NotificationItem } from './NotificationItem';
 import { useNotifications } from './useNotifications';
 
@@ -22,7 +23,7 @@ const STATUS_TABS: TabItem<NotificationStatus>[] = [
 ];
 
 /** The header bell for signed-in users: the unread count on the button, and the notifications in a
- *  `RightPanel`, tabbed between open (unread) and cleared (read). Choosing one clears it and opens what it's about (with its comments, for a comment). */
+ *  `RightPanel`, tabbed between open (unread) and cleared (read). New ones arriving also get a banner. Choosing one clears it and opens what it's about (with its comments, for a comment). */
 export function NotificationBell() {
     const { session } = useAuth();
     const token = session?.access_token;
@@ -115,6 +116,7 @@ export function NotificationBell() {
                 </RightPanel>,
                 document.body,
             )}
+            <NotificationBanners arrivals={inbox.arrivals} onSelect={handleSelect} onDismiss={inbox.dismissArrival} />
         </>
     );
 }

@@ -32,7 +32,7 @@ class LeagueTeamPreviews:
         """Every roster slot with its card's fields: as kept for the season, or as the card is now for a team that
         isn't in one. Leaves out cards that no longer exist."""
         slots = self.db.get_league_preview_slots(team_ids)
-        unkept = list(dict.fromkeys(slot['card_id'] for slot in slots if not slot['is_kept'] and slot['card_source'] == self.card_pool.source))
+        unkept = list(dict.fromkeys(slot['card_id'] for slot in slots if not slot['is_kept'] and slot['card_source'] in self.card_pool.sources))
         current = {row['release_card_id']: row for row in self.db.fetch_league_cards(self.card_pool, unkept)} if unkept else {}
         priced = [slot if slot['is_kept'] else {**slot, **current[slot['card_id']]} for slot in slots if slot['is_kept'] or slot['card_id'] in current]
         return [{**slot, 'release_card_id': slot['card_id']} for slot in priced]

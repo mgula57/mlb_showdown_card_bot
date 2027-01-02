@@ -8,7 +8,9 @@ import { SetBadge } from '../shared/SetBadge';
 import { showdownSets } from '../../functions/showdownSets';
 import FormSection from '../customs/FormSection';
 import { PlayerRestrictionFields } from './PlayerRestrictionFields';
-import { HAND_OPTIONS, type PlayerFilters } from '../../domain/playerFilters';
+import { WotcReleaseFields } from './WotcReleaseFields';
+import { keepWotcReleasesIn, wotcReleaseLabels } from '../../domain/wotcReleases';
+import { HAND_OPTIONS, cleanPlayerFilters, type PlayerFilters } from '../../domain/playerFilters';
 import {
     TEAM_CARD_SOURCES, activeSources, allowedSetsForSource, isSingleSetSource,
     normalizeSetSettings, setOptionsForSource, toggleSetForSource,
@@ -171,8 +173,18 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
         (pf.league ?? []).forEach(l => items.push({ label: 'League', value: l }));
         (pf.team ?? []).forEach(t => items.push({ label: 'Team', value: t }));
         (pf.hand ?? []).forEach(h => items.push({ label: 'Bats', value: HAND_OPTIONS.find(o => o.value === h)?.label ?? h }));
+        wotcReleaseLabels(pf).forEach(value => items.push({ value }));
         return items;
     })();
+    const changePlayerFilters = (filters: PlayerFilters) => onChange({ player_filters: Object.keys(filters).length ? filters : null });
+    const wotcSets = allowedSetsForSource(team, CardSource.WOTC);
+    /** Dropping a WOTC set drops what was picked for it. */
+    const toggleSet = (source: CardSource, set: string) => {
+        const changes = toggleSetForSource(team, source, set);
+        const sets = changes.allowed_sets_by_source[CardSource.WOTC] ?? [];
+        const filters = cleanPlayerFilters(sets.length ? keepWotcReleasesIn(sets, pf) : pf);
+        onChange({ ...changes, ...(source === CardSource.WOTC && { player_filters: Object.keys(filters).length ? filters : null }) });
+    };
 
     return (
         <div className="flex flex-col lg:grid lg:grid-cols-2 gap-6 p-4">
@@ -392,9 +404,12 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
                         hint={isSingleSetSource(source) ? 'Pick one' : 'Combine any'}
                         options={setOptionsForSource(source)}
                         selected={allowedSetsForSource(team, source)}
-                        onToggle={set => onChange(toggleSetForSource(team, source, set))}
+                        onToggle={set => toggleSet(source, set)}
                     />
                 ))}
+                {activeSources(team).includes(CardSource.WOTC) && (
+                    <WotcReleaseFields sets={setOptionsForSource(CardSource.WOTC).filter(set => wotcSets.includes(set))} filters={pf} onChange={changePlayerFilters} />
+                )}
             </FormSection>
 
             <FormSection
@@ -406,7 +421,7 @@ export function TeamSettingsForm({ team, onChange, onArchive, archiving = false,
             >
                 <PlayerRestrictionFields
                     filters={pf}
-                    onChange={filters => onChange({ player_filters: Object.keys(filters).length ? filters : null })}
+                    onChange={changePlayerFilters}
                 />
             </FormSection>
 

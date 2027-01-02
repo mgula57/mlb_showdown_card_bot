@@ -1,17 +1,19 @@
 /**
  * @fileoverview The rules editor: one field per rule in the server's catalog (`GameRules.catalog()`),
- * so a rule added on the server shows up here on its own. Rules are grouped in a `FormSection` per
- * section (open to start, with a reset when any of its rules is changed). A toggle is a
- * `FormEnabler`; a choice is a row of chips, or a dropdown when it has too many options for a row.
+ * so a rule added on the server shows up here on its own. Each section is a `FormSection`, closed to
+ * start (unless it's the only one) with how many of its rules are changed (and a reset when any are), under a heading for the part
+ * it's in (one game, between games, sim only). A toggle is a `FormEnabler`; a choice is a row of chips, or a dropdown when it has too many options for a row.
  */
 import type { ReactNode } from "react";
-import { FaBaseball, FaBed, FaDiceD20, FaLayerGroup, FaPersonRunning, FaRightLeft } from "react-icons/fa6";
+import { FaArrowsRotate, FaBaseball, FaBed, FaCalendarDays, FaDiceD20, FaLayerGroup, FaPersonRunning, FaRightLeft, FaUserTie } from "react-icons/fa6";
 
-import { chosenRuleValue, isRuleChanged, ruleScopeLabel, rulesBySection, type RuleChoices, type RuleDescriptor, type RuleSectionKey, type RuleValue } from "../../../api/gameRules";
+import { chosenRuleValue, isRuleChanged, ruleScopeLabel, sectionsByPart, type RuleChoices, type RuleDescriptor, type RuleSection, type RuleSectionKey, type RuleValue } from "../../../api/gameRules";
 import FormEnabler from "../../customs/FormEnabler";
 import FormSection from "../../customs/FormSection";
+import { formSectionSummary } from "../../customs/FormSectionSummary";
 import { ChoiceRow } from "../../shared/ChoiceRow";
 import CustomSelect from "../../shared/CustomSelect";
+import { Eyebrow } from "../../shared/Eyebrow";
 import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
 
 /** More options than this and a choice is a dropdown (the inning a backup comes in, a reliever's innings limit). */
@@ -22,10 +24,13 @@ const HINT_CLASS = "text-[12px] text-(--text-secondary)";
 const SECTION_ICONS: Record<RuleSectionKey, ReactNode> = {
     cards: <FaLayerGroup />,
     pitching: <FaBaseball />,
-    bullpen: <FaBed />,
     bases: <FaPersonRunning />,
-    dice: <FaDiceD20 />,
     substitutions: <FaRightLeft />,
+    rotation: <FaArrowsRotate />,
+    bullpen_rest: <FaBed />,
+    days_off: <FaCalendarDays />,
+    managing: <FaUserTie />,
+    dice: <FaDiceD20 />,
 };
 
 type Props = {
@@ -36,7 +41,7 @@ type Props = {
     showScope?: boolean;
 };
 
-type RuleListProps = Omit<Props, "catalog"> & { rules: RuleDescriptor[] };
+type SectionProps = Required<Omit<Props, "catalog">> & { section: RuleSection; isOpenByDefault: boolean };
 
 type RuleFieldProps = { rule: RuleDescriptor; value: RuleValue; onChange: (value: RuleValue) => void; showScope: boolean };
 
@@ -84,52 +89,69 @@ function RuleField({ rule, value, onChange, showScope }: RuleFieldProps) {
     );
 }
 
-/** A field per rule, for a `FormSection` to hold. */
-export function GameRuleList({ rules, value, onChange, showScope = false }: RuleListProps) {
-    return rules.map((rule) => (
-        <div key={rule.key} className="col-span-full">
-            <RuleField
-                rule={rule}
-                value={chosenRuleValue(rule, value)}
-                onChange={(next) => onChange({ ...value, [rule.key]: next })}
-                showScope={showScope}
-            />
-        </div>
-    ));
+/** A section's rules, a field each. */
+function RuleSectionFields({ section, value, onChange, showScope, isOpenByDefault }: SectionProps) {
+    const changedCount = section.rules.filter((rule) => isRuleChanged(rule, value)).length;
+    return (
+        <FormSection
+            title={section.label}
+            icon={SECTION_ICONS[section.key]}
+            isOpenByDefault={isOpenByDefault}
+            childrenWhenClosed={formSectionSummary([{ value: changedCount > 0 ? `${changedCount} changed` : "Standard" }])}
+            onReset={changedCount > 0
+                ? () => onChange({ ...value, ...Object.fromEntries(section.rules.map((rule) => [rule.key, rule.default])) })
+                : undefined}
+        >
+            {section.rules.map((rule) => (
+                <div key={rule.key} className="col-span-full">
+                    <RuleField
+                        rule={rule}
+                        value={chosenRuleValue(rule, value)}
+                        onChange={(next) => onChange({ ...value, [rule.key]: next })}
+                        showScope={showScope}
+                    />
+                </div>
+            ))}
+        </FormSection>
+    );
 }
 
 export function GameRulesFields({ catalog, value, onChange, showScope = false }: Props) {
+    const parts = sectionsByPart(catalog);
     return (
-        <div className="flex flex-col gap-3">
-            {rulesBySection(catalog).map((section) => {
-                const isChanged = section.rules.some((rule) => isRuleChanged(rule, value));
+        <div className="flex flex-col gap-5">
+            {parts.map(({ part, sections }) => {
+                // A part only some games use says so once, not on each rule
+                const scopes = new Set(sections.flatMap((section) => section.rules.map(ruleScopeLabel)));
+                const partScope = showScope && scopes.size === 1 ? [...scopes][0] : null;
                 return (
-                    <FormSection
-                        key={section.key}
-                        title={section.label}
-                        icon={SECTION_ICONS[section.key]}
-                        isOpenByDefault
-                        onReset={isChanged
-                            ? () => onChange({ ...value, ...Object.fromEntries(section.rules.map((rule) => [rule.key, rule.default])) })
-                            : undefined}
-                    >
-                        <GameRuleList rules={section.rules} value={value} onChange={onChange} showScope={showScope} />
-                    </FormSection>
+                    <div key={part.key} className="flex flex-col gap-3">
+                        {parts.length > 1 && (
+                            <div className="flex flex-wrap items-baseline gap-x-2">
+                                <Eyebrow>{part.label}</Eyebrow>
+                                {partScope && <span className={HINT_CLASS}>({partScope})</span>}
+                            </div>
+                        )}
+                        {sections.map((section) => (
+                            <RuleSectionFields key={section.key} section={section} value={value} onChange={onChange} showScope={showScope && !partScope} isOpenByDefault={parts.length === 1 && sections.length === 1} />
+                        ))}
+                    </div>
                 );
             })}
         </div>
     );
 }
 
-/** Stands in for `GameRulesFields` while the catalog loads: one field and its help line per rule. */
-export function GameRulesFieldsSkeleton({ rows = 3 }: { rows?: number }) {
+/** One game's sections, which every editor has. */
+const SKELETON_SECTIONS = 5;
+
+/** Stands in for `GameRulesFields` while the catalog loads: its closed sections. */
+export function GameRulesFieldsSkeleton() {
     return (
         <div className="flex flex-col gap-3 animate-pulse" aria-label="Loading game rules">
-            {Array.from({ length: rows }, (_, index) => (
-                <div key={index} className="flex flex-col gap-2 px-3 py-2.5 border border-form-element rounded-card bg-secondary">
+            {Array.from({ length: SKELETON_SECTIONS }, (_, index) => (
+                <div key={index} className="flex items-center px-3 py-2.5 h-12 border border-form-element rounded-card bg-secondary">
                     <div className="h-4 w-28 rounded-plate bg-(--background-tertiary)" />
-                    <div className="h-8 w-64 rounded-plate bg-(--background-tertiary)" />
-                    <div className="h-3 w-full max-w-md rounded-plate bg-(--background-tertiary)" />
                 </div>
             ))}
         </div>

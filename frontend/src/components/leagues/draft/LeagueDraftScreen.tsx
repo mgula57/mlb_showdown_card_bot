@@ -3,9 +3,10 @@ import { buttonClass } from '../../shared/buttonStyles';
 import { CornerCount } from '../../shared/CornerCount';
 import { FullScreenPage } from '../../shared/FullScreenPage';
 import { Heading } from '../../shared/Heading';
-import { SetBadge } from '../../shared/SetBadge';
+import { SetBadgeRow } from '../../shared/SetBadge';
 import type { LeagueState } from '../../../api/leagues';
 import { SEASON_STATUS_LABEL, seasonName } from '../leagueUi';
+import { leagueSets } from '../ruleHelpers';
 import { LeagueChatPanel } from '../chat/LeagueChatPanel';
 import { DraftTopBar } from './DraftHeader';
 import { LeagueDraftRoom } from './LeagueDraftRoom';
@@ -32,10 +33,10 @@ export function LeagueDraftScreen({ state, token, userId, onChatRead, isChatOpen
     const topBarLeading = (
         <>
             <Heading level="panel" as="h1" fit>{`${league.name} Draft`}</Heading>
-            <p className="flex items-center gap-2 text-[11px] text-(--text-secondary)">
-                <SetBadge set={league.showdown_set} size="sm" />
+            <div className="flex items-center gap-2 text-[11px] text-(--text-secondary)">
+                <SetBadgeRow sets={leagueSets(league)} className="flex shrink-0" />
                 {season && <span className="truncate">{seasonName(season)} · {SEASON_STATUS_LABEL[season.status]}</span>}
-            </p>
+            </div>
         </>
     );
 
@@ -65,7 +66,6 @@ export function LeagueDraftScreen({ state, token, userId, onChatRead, isChatOpen
                     isCommissioner={isCommissioner}
                     topBarLeading={topBarLeading}
                     topBarActions={chatButton}
-                    isCovered={isChatOpen}
                     onClose={onClose}
                     onOpenBigBoard={onOpenBigBoard}
                     onComplete={onComplete}

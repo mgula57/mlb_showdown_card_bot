@@ -37,8 +37,8 @@ class LeagueTeamCheck:
         self.cards([slot for team in teams for slot in team.get('roster') or []])
 
     def cards(self, slots: list[dict]) -> list[dict]:
-        """The league's version of each card on these roster slots, leaving out any from another card source."""
-        card_ids = list(dict.fromkeys(slot['card_id'] for slot in slots if slot['card_source'] == self.card_pool.source))
+        """The league's version of each card on these roster slots, leaving out any from a card source it doesn't use."""
+        card_ids = list(dict.fromkeys(slot['card_id'] for slot in slots if slot['card_source'] in self.card_pool.sources))
         unread = [card_id for card_id in card_ids if card_id not in self._cards_by_id]
         if unread:
             found = {row['release_card_id']: row for row in self.db.fetch_league_cards(self.card_pool, unread)}
@@ -58,10 +58,10 @@ class LeagueTeamCheck:
         problems = [problem for problem in [self.roster_size_problem(len(slots))] if problem]
         problems += self._shape_problems([str(slot['roster_position']).upper() for slot in slots])
 
-        source = self.card_pool.source
-        other_sources = sum(1 for slot in slots if slot['card_source'] != source)
+        sources = self.card_pool.sources
+        other_sources = sum(1 for slot in slots if slot['card_source'] not in sources)
         if other_sources:
-            problems.append(f"{other_sources} card{' is' if other_sources == 1 else 's are'} not from the league's {self.SOURCE_LABELS[source]} card pool")
+            problems.append(f"{other_sources} card{' is' if other_sources == 1 else 's are'} not from the league's {' and '.join(self.SOURCE_LABELS[source] for source in sources)} card pool")
         rows = {row['release_card_id']: row for row in self.cards(slots)}
         outside = [self._card_name(row) for row in rows.values() if not row['is_in_pool']]
         if outside:
@@ -95,16 +95,20 @@ class LeagueTeamCheck:
         more = f" and {len(names) - cls.MAX_NAMED_CARDS} more" if len(names) > cls.MAX_NAMED_CARDS else ''
         return f"{', '.join(names[:cls.MAX_NAMED_CARDS])}{more}"
 
-    @staticmethod
-    def _repeated_player_problems(rows: list[dict]) -> list[str]:
-        years: dict[str, set[str]] = defaultdict(set)
-        names: dict[str, str] = {}
+    @classmethod
+    def _repeated_player_problems(cls, rows: list[dict]) -> list[str]:
+        by_player: dict[str, list[dict]] = defaultdict(list)
         for row in rows:
             if row.get('bref_id'):
-                years[row['bref_id']].add(str(row.get('year')))
-                names[row['bref_id']] = row['name']
-        repeated = [f"{names[player]} ({', '.join(sorted(seasons))})" for player, seasons in years.items() if len(seasons) > 1]
-        return [f"More than one season of {', '.join(repeated)}"] if repeated else []
+                by_player[row['bref_id']].append(row)
+        repeated, doubled = [], []
+        for cards in by_player.values():
+            seasons = sorted({str(card.get('year')) for card in cards})
+            if len(seasons) > 1:
+                repeated.append(f"{cards[0]['name']} ({', '.join(seasons)})")
+            elif len({card['player_type'] for card in cards}) < len(cards):  # NOT HIS HITTING AND PITCHING CARDS
+                doubled.append(cls._card_name(cards[0]))
+        return [f"More than one {what} {', '.join(names)}" for what, names in (('season of', repeated), ('card of', doubled)) if names]
 
     def claims(self, slots: list[dict]) -> dict[tuple, str]:
         """What a roster keeps other teams from using under `team_overlap`, each with the name to show for it.
@@ -191,12 +195,12 @@ class LeagueTeamEntries:
         rules. None for a league that drafts."""
         if self.settings.is_draft:
             return None
-        source, showdown_set = self.team_check.card_pool.source, self.league['showdown_set']
+        sets_by_source = self.team_check.card_pool.sets_by_source
         return {
             **LeagueDraft.team_rules(self.league, self.settings),
-            'allowed_card_sources': [source],
-            'allowed_sets': [showdown_set],
-            'allowed_sets_by_source': {source: [showdown_set]},
+            'allowed_card_sources': list(sets_by_source),
+            'allowed_sets': sorted({showdown_set for sets in sets_by_source.values() for showdown_set in sets}),
+            'allowed_sets_by_source': sets_by_source,
             'player_filters': self.team_check.card_pool.filters or {},
         }
 
@@ -538,7 +542,7 @@ class LeagueTeamEntries:
                     raise DraftError("The CPU couldn't build a team under the points cap. Raise the cap or widen the card pool.")
                 pools = without(card)
         return [
-            [{'card_id': card.release_card_id, 'card_source': card_pool.source, 'roster_position': position}
+            [{'card_id': card.release_card_id, 'card_source': card.card_source, 'roster_position': position}
              for card, position in zip(roster.cards, roster.positions)]
             for roster in rosters
         ]

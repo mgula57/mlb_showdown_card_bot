@@ -14,7 +14,7 @@ import { useLeagueDraft } from '../../../hooks/useLeagueDraft';
 import { useCardMap } from '../../../hooks/useCardMap';
 import { useDraftQueue } from '../../../hooks/useDraftQueue';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
-import { errorMessage, leaguePoolSource } from '../leagueUi';
+import { POOL_SOURCE_LABEL, errorMessage, leaguePoolSources } from '../leagueUi';
 import { InlineError } from '../../shared/InlineError';
 import { SoftNotice } from '../../shared/SoftNotice';
 import { buttonClass } from '../../shared/buttonStyles';
@@ -22,20 +22,23 @@ import { DraftBoard, DraftBoardSkeleton } from './DraftBoard';
 import { DraftClock, DraftClockSkeleton, DraftPickStrip, DraftPickStripSkeleton, DraftTopBar } from './DraftHeader';
 import { DraftHistory } from './DraftHistory';
 import { DraftQueuePanel } from './DraftQueuePanel';
-import { DraftTeamFab } from './DraftTeamFab';
+import { DraftTeamBanner, DraftTeamBannerSkeleton } from './DraftTeamBanner';
 import { DraftTeamPanel } from './DraftTeamPanel';
+import { StepAwayButton } from './StepAwayButton';
 import { cardPoolFilters, draftView, legalDraftSlots, pickCardRef, poolCardId, rosterPoints } from './draftView';
 
 // The pool leads with the best cards, not a release's card-number order
 const POOL_DEFAULT_SORT = { sort_by: 'points', sort_direction: 'desc' };
-const CONTENT_CLASS = 'flex-1 w-full max-w-450 mx-auto py-3 md:py-0 flex flex-col gap-3';
-// Desktop drops the content's vertical padding so the team column runs flush top to bottom; the rest re-adds it
-const DESKTOP_PY_CLASS = 'md:py-3';
+const CONTENT_CLASS = 'flex-1 w-full max-w-450 mx-auto flex flex-col gap-3';
+// No vertical padding on the content: the tabs sit right under the phone's team banner, and desktop's team column
+// runs flush top to bottom.
 // Side gutter, applied per element so the team's field view can run to the screen edge
 const GUTTER_CLASS = 'px-4 sm:px-6';
+// The tabs and pool run edge to edge. The search has its own 12px inset, which the queue, picks and board match.
+const LIST_GUTTER_CLASS = 'px-3';
 
 // One "picks" view everywhere: the grid on desktop (it needs the width), the newest-first list on phones.
-// Phones keep the teams in a sheet opened from a floating button rather than a tab.
+// Phones keep the teams in a sheet opened from a banner above the tabs rather than a tab.
 type MainTab = 'pool' | 'queue' | 'board';
 type MobileTab = 'pool' | 'queue' | 'picks';
 
@@ -50,8 +53,6 @@ type Props = {
     topBarLeading: ReactNode;
     /** At the end of the top bar, before the X. */
     topBarActions?: ReactNode;
-    /** A panel is open over the room, which on a phone covers the corner the teams button floats in. */
-    isCovered?: boolean;
     onClose: () => void;
     onOpenBigBoard: () => void;
     /** The draft just finished - the league page moves on to season setup. */
@@ -64,9 +65,9 @@ type Props = {
  * main 2/3 toggles Player Pool / Draft Board with the drafter's team pinned beside it, so a slot
  * clicked on the team filters the pool right next to it. On phones Pool / Queue / Picks are tabs,
  * with picks as a list since the grid is too wide for a phone, and the teams slide up in a sheet
- * from a floating button so they can be checked without leaving the pool.
+ * from a banner pinned above the tabs so they can be checked without leaving the pool.
  */
-export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, topBarActions, isCovered = false, onClose, onOpenBigBoard, onComplete }: Props) {
+export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isCommissioner, topBarLeading, topBarActions, onClose, onOpenBigBoard, onComplete }: Props) {
     const isDesktop = useMediaQuery('(min-width: 768px)');
     const [mobileTab, setMobileTab] = useState<MobileTab>('pool');
     const [isTeamSheetOpen, setIsTeamSheetOpen] = useState(false);
@@ -82,7 +83,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
 
     const { data, setData, error, refresh } = useLeagueDraft(token, league.league_id, seasonNumber, isLive);
     const draft = data?.draft ?? null;
-    const view = useMemo(() => (draft ? draftView(draft, mySlotIds) : null), [draft, mySlotIds]);
+    const view = useMemo(() => (draft ? draftView(draft, mySlotIds, league.showdown_set) : null), [draft, mySlotIds, league.showdown_set]);
     const isMember = mySlotIds.length > 0;
     const activeSlotId = view?.activeSlotId ?? null;
     // Narrows the player pool to cards that fit it, until another of my teams is up
@@ -102,8 +103,8 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     const isTaken = useMemo(() => {
         const draftedIds = new Set(view?.draftedIds);
         const players = new Set(takenPlayerIds);
-        return (card: CardDatabaseRecord) => draftedIds.has(poolCardId(card, league.settings)) || (!!card.bref_id && players.has(card.bref_id));
-    }, [view?.draftedIds, takenPlayerIds, league.settings]);
+        return (card: CardDatabaseRecord) => draftedIds.has(card.id) || draftedIds.has(card.card_id) || (!!card.bref_id && players.has(card.bref_id));
+    }, [view?.draftedIds, takenPlayerIds]);
     const queue = useDraftQueue(league.league_id, seasonNumber, isTaken);
 
     // Stop refreshing once the draft is done, and hand off to season setup
@@ -118,8 +119,13 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isComplete]);
 
+    // A pool that mixes sources is searched one at a time
+    const poolSources = leaguePoolSources(league.settings);
+    const [searchedSource, setSearchedSource] = useState(poolSources[0]);
+    const poolSource = poolSources.includes(searchedSource) ? searchedSource : poolSources[0];
+
     // Polling hands over a new `league` each time, so the filters are keyed on what's in them
-    const leagueFiltersKey = JSON.stringify(cardPoolFilters(league));
+    const leagueFiltersKey = JSON.stringify(cardPoolFilters(league, poolSource));
     const leagueFilters = useMemo<Partial<FilterSelections>>(() => JSON.parse(leagueFiltersKey), [leagueFiltersKey]);
     const lockedFilters = useMemo(() => Object.keys(leagueFilters).filter(key => leagueFilters[key as keyof FilterSelections]?.toString()), [leagueFilters]);
     const poolFilters = useMemo<Partial<FilterSelections>>(
@@ -166,6 +172,12 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
         }
     }
 
+    /** From the teams sheet, which closes to show the notice with Take over (or what went wrong). */
+    async function stepAway(slotId: string) {
+        await setCpuPicking(slotId, true);
+        setIsTeamSheetOpen(false);
+    }
+
     /** Move one of my players to another spot (or swap two) - allowed whoever is on the clock. */
     async function movePlayer(move: RosterMove) {
         setData(await moveRosterPlayer(token, league.league_id, seasonNumber, move));
@@ -176,8 +188,9 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
             <>
                 <DraftTopBar leading={topBarLeading} actions={topBarActions} onClose={onClose}>{!error && <DraftClockSkeleton />}</DraftTopBar>
                 {!error && <DraftPickStripSkeleton />}
+                {!error && !isDesktop && <DraftTeamBannerSkeleton />}
                 <div className={CONTENT_CLASS}>
-                    <div className={`${GUTTER_CLASS} ${DESKTOP_PY_CLASS}`}>
+                    <div className={`${GUTTER_CLASS} py-3`}>
                         {error ? <InlineError size="md">{error}</InlineError> : <DraftBoardSkeleton />}
                     </div>
                 </div>
@@ -212,7 +225,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     const queueIsPrimary = showQueue && !view.isMyTurn;
     const queueTabLabel = queue.queue.length ? `Queue ${queue.queue.length}` : 'Queue';
     const queuePanel = (
-        <div className={`pt-4 ${GUTTER_CLASS}`}>
+        <div className={`pt-4 ${LIST_GUTTER_CLASS}`}>
             <DraftQueuePanel
                 queue={queue.queue}
                 onMove={queue.move}
@@ -225,9 +238,13 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     );
 
     const poolPanel = (
-        <div className={`min-h-[60vh] overflow-hidden ${GUTTER_CLASS}`}>
+        <div className="min-h-[60vh] overflow-hidden">
+            {poolSources.length > 1 && (
+                <Tabs tabs={poolSources.map(source => ({ id: source, label: POOL_SOURCE_LABEL[source] }))} value={poolSource} onChange={setSearchedSource} size="sm" />
+            )}
             <ShowdownCardSearch
-                source={leaguePoolSource(league.settings)}
+                key={poolSource}
+                source={poolSource}
                 defaultFilters={poolFilters}
                 lockedFilters={lockedFilters}
                 defaultSort={POOL_DEFAULT_SORT}
@@ -279,7 +296,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
     );
 
     const draftBoardPanel = (
-        <div className={`min-h-[60vh] overflow-hidden ${GUTTER_CLASS}`}>
+        <div className={`min-h-[60vh] overflow-hidden ${LIST_GUTTER_CLASS}`}>
             <DraftBoard draft={draft} view={view} cards={cardMap} />
         </div>
     );
@@ -299,11 +316,20 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                 />
             </DraftTopBar>
             <DraftPickStrip draft={draft} view={view} />
+            {!isDesktop && (
+                <DraftTeamBanner
+                    draft={draft}
+                    view={view}
+                    settings={league.settings}
+                    isOpen={isTeamSheetOpen}
+                    onClick={() => setIsTeamSheetOpen(true)}
+                />
+            )}
             <div className={CONTENT_CLASS}>
-                {pickError && !confirmCard && <div className={`${GUTTER_CLASS} md:pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
+                {pickError && !confirmCard && <div className={`${GUTTER_CLASS} pt-3`}><InlineError size="md">{pickError}</InlineError></div>}
 
                 {!view.isComplete && view.myCpuTeams.map(team => (
-                    <div key={team.slot_id} className={`${GUTTER_CLASS} md:pt-3`}>
+                    <div key={team.slot_id} className={`${GUTTER_CLASS} pt-3`}>
                         <SoftNotice>
                             <div className="flex items-center justify-between gap-3">
                                 <span>The CPU is making {mySlotIds.length > 1 ? `${team.name}'s` : 'your'} picks. It goes by its own judgment, not your queue.</span>
@@ -317,20 +343,18 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
 
                 {isDesktop ? (
                     <div className="grid grid-cols-3 items-start">
-                        <div className={`col-span-2 flex flex-col min-w-0 gap-x-2 py-3 ${mainTab === 'board' ? 'gap-y-4' : ''}`}>
-                            <div className={GUTTER_CLASS}>
-                                <Tabs<MainTab>
-                                    tabs={[
-                                        { id: 'pool', label: 'Player Pool', icon: <FaMagnifyingGlass /> },
-                                        ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
-                                        { id: 'board', label: 'Draft Board', icon: <FaTableCells /> },
-                                    ]}
-                                    value={mainTab}
-                                    onChange={setMainTab}
-                                    fullWidth
-                                    size="sm"
-                                />
-                            </div>
+                        <div className={`col-span-2 flex flex-col min-w-0 gap-x-2 ${mainTab === 'board' ? 'gap-y-4' : ''}`}>
+                            <Tabs<MainTab>
+                                tabs={[
+                                    { id: 'pool', label: 'Player Pool', icon: <FaMagnifyingGlass /> },
+                                    ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
+                                    { id: 'board', label: 'Draft Board', icon: <FaTableCells /> },
+                                ]}
+                                value={mainTab}
+                                onChange={setMainTab}
+                                fullWidth
+                                size="sm"
+                            />
                             {mainTab === 'pool' ? poolPanel
                                 : mainTab === 'queue' && showQueue ? queuePanel
                                 : draftBoardPanel}
@@ -343,34 +367,31 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                     </div>
                 ) : (
                     <div className="flex flex-col gap-x-3">
-                        <div className={GUTTER_CLASS}>
-                            <Tabs<MobileTab>
-                                tabs={[
-                                    { id: 'pool', label: 'Pool', icon: <FaMagnifyingGlass /> },
-                                    ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
-                                    { id: 'picks', label: 'Picks', icon: <FaListOl /> },
-                                ]}
-                                value={mobileTab}
-                                onChange={setMobileTab}
-                                fullWidth
-                            />
-                        </div>
+                        <Tabs<MobileTab>
+                            tabs={[
+                                { id: 'pool', label: 'Pool', icon: <FaMagnifyingGlass /> },
+                                ...(showQueue ? [{ id: 'queue' as const, label: queueTabLabel, icon: <FaBookmark /> }] : []),
+                                { id: 'picks', label: 'Picks', icon: <FaListOl /> },
+                            ]}
+                            value={mobileTab}
+                            onChange={setMobileTab}
+                            fullWidth
+                        />
                         {mobileTab === 'pool' ? poolPanel
                             : mobileTab === 'queue' && showQueue ? queuePanel
-                            : <div className={GUTTER_CLASS}><DraftHistory draft={draft} view={view} /></div>}
-                        {/* Clears the floating teams button so the last card's actions stay tappable */}
-                        <div className="h-20 shrink-0" />
-                        {!isTeamSheetOpen && !confirmCard && !isCovered && (
-                            <DraftTeamFab
-                                draft={draft}
-                                settings={league.settings}
-                                activeSlotId={activeSlotId}
-                                isMyTurn={view.isMyTurn && !view.isComplete}
-                                onClick={() => setIsTeamSheetOpen(true)}
-                            />
-                        )}
-                        <SlideOver isOpen={isTeamSheetOpen} onClose={() => setIsTeamSheetOpen(false)} dismissSide="left">
-                            <div className="pb-24">{teamPanel}</div>
+                            : <div className={LIST_GUTTER_CLASS}><DraftHistory draft={draft} view={view} /></div>}
+                        <SlideOver isOpen={isTeamSheetOpen} onClose={() => setIsTeamSheetOpen(false)}>
+                            <div className="pb-24">
+                                {activeSlotId && !view.isComplete && !view.isCpuPickingForMe && (
+                                    <div className={`flex items-center justify-between gap-3 pt-4 ${GUTTER_CLASS}`}>
+                                        <span className="text-[12px] text-(--text-secondary)">
+                                            Need a break? The CPU can make {mySlotIds.length > 1 ? `${view.teamsBySlot.get(activeSlotId)?.name}'s` : 'your'} picks.
+                                        </span>
+                                        <StepAwayButton onClick={() => stepAway(activeSlotId)} isSaving={savingCpu} disabled={picking === 'auto'} className="shrink-0" />
+                                    </div>
+                                )}
+                                {teamPanel}
+                            </div>
                         </SlideOver>
                     </div>
                 )}
@@ -379,7 +400,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                     <DraftPositionModal
                         card={confirmCard}
                         options={confirmOptions}
-                        onSelect={position => pick(poolCardId(confirmCard, league.settings), position)}
+                        onSelect={position => pick(poolCardId(confirmCard), position)}
                         onClose={() => { setConfirmCard(null); setPickError(null); }}
                         savingPosition={picking}
                         disabled={!view.isMyTurn}
@@ -390,7 +411,7 @@ export function LeagueDraftRoom({ league, seasonNumber, token, mySlotIds, isComm
                             // Nothing fits - the server only allows this when no card left in the pool fits either
                             <div className="flex flex-col items-start gap-2">
                                 <p className="text-[12px] text-(--text-secondary)">No open spot on your roster fits this card. If nothing left in the pool fits either, it can be drafted out of position.</p>
-                                <button type="button" onClick={() => pick(poolCardId(confirmCard, league.settings))} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
+                                <button type="button" onClick={() => pick(poolCardId(confirmCard))} disabled={picking !== null} className={buttonClass('primary', 'sm')}>
                                     {picking === 'any' ? <FaSpinner className="animate-spin" /> : <FaHandPointer />}
                                     Draft anyway
                                 </button>

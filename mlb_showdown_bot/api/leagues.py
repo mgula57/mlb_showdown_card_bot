@@ -132,12 +132,13 @@ def _parse_settings(raw: dict) -> LeagueSettings:
 
 def _parse_card_pool(db: PostgresDB, payload: dict, settings: LeagueSettings, is_public: bool) -> LeagueCardPool:
     """The card pool a new league asked for, once it's one the caller may use: `edition_ids` for a
-    release pool, or `showdown_set` for a Bot or WOTC one. A league plays with a single Showdown set."""
-    if settings.pool_source != 'RELEASE':
-        showdown_set = str(payload.get('showdown_set') or '')
-        if showdown_set not in LeagueCardPool.SETS_BY_SOURCE[settings.pool_source]:
+    release pool, `showdown_set` for a Bot one, or `settings.wotc_sets`
+    (else `showdown_set`) for a WOTC one. Only WOTC cards mix Showdown sets: Bot cards next to releases use the releases'."""
+    if 'RELEASE' not in settings.pool_sources:
+        card_pool = LeagueCardPool.from_settings(settings, str(payload.get('showdown_set') or ''))
+        if not all(part.has_known_sets for part in card_pool.parts):
             raise _ApiError('Pick a Showdown set for the card pool')
-        return LeagueCardPool.from_settings(settings, showdown_set)
+        return card_pool
 
     edition_ids = list(dict.fromkeys(str(e) for e in (payload.get('edition_ids') or []) if e))
     if not edition_ids:
@@ -297,7 +298,8 @@ class _LeagueContext:
     def full_cards(self, db: PostgresDB, team_id: str, card_ids: list[str]) -> dict[str, ShowdownPlayerCard]:
         """Full cards by id, as `team_id` has them: kept for its season, or as they are now for a team entered for the next."""
         kept = db.get_league_cards(self.league['league_id'], card_ids) if db.get_league_team_context(team_id) else {}
-        unkept = [{'card_id': card_id, 'card_source': self.settings.pool_source} for card_id in card_ids if card_id not in kept]
+        wanted = {card_id for card_id in card_ids if card_id not in kept}
+        unkept = [{'card_id': card_id, 'card_source': source} for source, card_id in db.get_team_roster_cards(team_id) if card_id in wanted] if wanted else []
         return {
             **{card_id: ShowdownPlayerCard(**card) for card_id, card in kept.items()},
             **(db.fetch_cards_for_roster_slots(unkept) if unkept else {}),
@@ -977,7 +979,7 @@ def _change_rules(db: PostgresDB, context: _LeagueContext, payload: dict, is_pub
     settings = _parse_settings({**old.settings.model_dump(), **(payload.get('settings') or {})})
     card_pool = LeagueCardPool.from_settings(settings, old.showdown_set, list(old.edition_ids))
     asked_editions = {str(edition_id) for edition_id in payload.get('edition_ids') or []}
-    is_new_pool = (bool(asked_editions) and asked_editions != set(old.edition_ids)) if settings.pool_source == 'RELEASE' \
+    is_new_pool = (bool(asked_editions) and asked_editions != set(old.edition_ids)) if 'RELEASE' in settings.pool_sources \
         else payload.get('showdown_set') not in (None, '', old.showdown_set)
     if is_new_pool:
         card_pool = _parse_card_pool(db, payload, settings, is_public)

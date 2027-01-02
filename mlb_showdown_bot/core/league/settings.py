@@ -1,9 +1,9 @@
-from typing import Any, Literal, Optional, get_args
+from typing import Annotated, Any, Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..card.team_builder.autofill import OFFENSE_POSITIONS
-from ..card.team_builder.team import MAX_STARTERS
+from ..card.team_builder.team import MAX_STARTERS, WOTC_SETS
 from ..simulation.rules import FatigueRule, GameKind, GameRules
 
 
@@ -47,6 +47,10 @@ class LeaguePlayerFilters(BaseModel):
     hand: list[str] = Field(default_factory=list, max_length=3)
     # ['false'] LEAVES OUT SMALL SAMPLE SIZES, AS THE CARD SEARCH'S OWN FILTER DOES
     include_small_sample_size: list[Literal['true', 'false']] = Field(default_factory=list, max_length=1)
+    # WOTC ONLY. WHICH EXPANSIONS OF A SET ARE IN ('2003-BS'), A SET WITH NONE HERE BEING ALL IN, AND WHICH SPECIAL
+    # EDITIONS OF ANY SET, LIKE SUPER SEASON ('NONE' = REGULAR CARDS)
+    set_expansion: list[Annotated[str, Field(pattern=r'^200[0-5]-(BS|TD|PR|PM|ASG)$')]] = Field(default_factory=list, max_length=30)
+    edition: list[Literal['NONE', 'CC', 'SS', 'ASG', 'RS']] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode='after')
     def _years_in_order(self) -> 'LeaguePlayerFilters':
@@ -73,8 +77,12 @@ class LeagueSettings(BaseModel):
     cpu_fill: bool = False  # SEATS STILL OPEN WHEN THE FIRST DRAFT STARTS GO TO CPU TEAMS
     # 'bring' SKIPS THE DRAFT: EACH MANAGER ENTERS A TEAM BUILDER TEAM THAT FITS THE RULES
     roster_mode: Literal['draft', 'bring'] = 'draft'
-    # RELEASE = THE LEAGUE'S EDITIONS; BOT / WOTC = EVERY CARD OF THE LEAGUE'S SHOWDOWN SET
+    # RELEASE = THE LEAGUE'S EDITIONS; BOT = EVERY CARD OF THE LEAGUE'S SHOWDOWN SET; WOTC = EVERY CARD OF `wotc_sets`.
+    # `pool_source` IS FROM WHEN A LEAGUE HAD JUST ONE, AND STAYS THE FIRST OF `pool_sources`: READ THAT INSTEAD
     pool_source: PoolSource = 'RELEASE'
+    pool_sources: list[PoolSource] = Field(default_factory=list)
+    # WOTC SETS WERE MADE TO BE PLAYED TOGETHER, SO A LEAGUE CAN MIX THEM. EMPTY = JUST THE LEAGUE'S SHOWDOWN SET
+    wotc_sets: list[str] = Field(default_factory=list)
     player_filters: LeaguePlayerFilters = Field(default_factory=LeaguePlayerFilters)
     # DRAFTING ANY OF A PLAYER'S CARDS TAKES ALL OF THEM (EVERY YEAR, HITTING AND PITCHING)
     one_card_per_player: bool = False
@@ -129,8 +137,17 @@ class LeagueSettings(BaseModel):
         return self
 
     @model_validator(mode='after')
+    def _pool_sources_in_order(self) -> 'LeagueSettings':
+        # A SINGLE SOURCE THAT ISN'T IN THE LIST WAS SET AFTER IT, BY SOMETHING THAT ONLY KNOWS THE ONE
+        is_replaced = 'pool_source' in self.model_fields_set and self.pool_source not in self.pool_sources
+        chosen = [self.pool_source] if is_replaced or not self.pool_sources else self.pool_sources
+        self.pool_sources = [source for source in ('BOT', 'WOTC', 'RELEASE') if source in chosen]
+        self.pool_source = self.pool_sources[0]
+        return self
+
+    @model_validator(mode='after')
     def _brought_teams_need_a_set(self) -> 'LeagueSettings':
-        if not self.is_draft and self.pool_source == 'RELEASE':
+        if not self.is_draft and 'RELEASE' in self.pool_sources:
             raise ValueError("Teams can't be built from release cards, so a league without a draft needs a Bot or WOTC card pool")
         if not self.is_draft and self.one_card_per_player:
             raise ValueError("One card per player only applies to a draft")
@@ -181,8 +198,21 @@ class LeagueSettings(BaseModel):
         return self
 
     @model_validator(mode='after')
+    def _wotc_choices_need_wotc_cards(self) -> 'LeagueSettings':
+        if 'WOTC' not in self.pool_sources:
+            if self.player_filters.set_expansion or self.player_filters.edition:
+                raise ValueError("Only WOTC cards can be limited to certain expansions or editions")
+            self.wotc_sets = []
+        elif len(self.pool_sources) > 1 and not self.wotc_sets:
+            raise ValueError("Pick at least one WOTC set for the card pool")
+        if set(self.wotc_sets) - set(WOTC_SETS):
+            raise ValueError("WOTC only made the 2000 to 2005 sets")
+        self.wotc_sets = [showdown_set for showdown_set in WOTC_SETS if showdown_set in self.wotc_sets]
+        return self
+
+    @model_validator(mode='after')
     def _small_samples_need_real_stats(self) -> 'LeagueSettings':
-        if self.pool_source == 'WOTC' and self.player_filters.include_small_sample_size == ['false']:
+        if self.pool_sources == ['WOTC'] and self.player_filters.include_small_sample_size == ['false']:
             raise ValueError("WOTC cards have no real stats, so small sample sizes can't be left out")
         return self
 

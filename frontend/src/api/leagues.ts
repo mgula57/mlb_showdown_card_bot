@@ -61,8 +61,12 @@ export type LeagueSettings = {
     cpu_fill?: boolean;
     /** Fixed once the league is created, like `pool_source`. Missing (draft) on older leagues. */
     roster_mode?: LeagueRosterMode;
-    /** Missing (RELEASE) on older leagues. */
+    /** From when a league had just one, and always the first of `pool_sources`. Read them with `leaguePoolSources`. */
     pool_source?: LeaguePoolSource;
+    /** Every card source the pool mixes. */
+    pool_sources?: LeaguePoolSource[];
+    /** The sets a WOTC card pool mixes. Missing or empty is just the league's `showdown_set`: read them with `leagueSets`. */
+    wotc_sets?: string[];
     /** Which players the card pool is limited to. Unset limits may come back as nulls or empty lists. */
     player_filters?: PlayerFilters;
     /** Drafting any of a player's cards takes all of them. Draft leagues only. */
@@ -100,6 +104,8 @@ export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
     cpu_fill: true,
     roster_mode: 'draft',
     pool_source: 'BOT',
+    pool_sources: ['BOT'],
+    wotc_sets: [],
     player_filters: {},
     one_card_per_player: false,
     team_overlap: 'allowed',
@@ -412,6 +418,7 @@ export type DraftPick = {
     slot_id: string;
     release_card_id: string;
     source_card_id: string | null;
+    card_source?: LeaguePoolSource | null;
     is_auto: boolean;
     picked_at?: string;
     name: string;
@@ -808,7 +815,7 @@ export const fetchOpenLeagues = (token: string) =>
 export const fetchPublicLeagues = (token: string) =>
     request<LeagueListItem[]>('/leagues/public', token);
 
-/** `edition_ids` for a RELEASE card pool, `showdown_set` for a BOT or WOTC one. */
+/** `edition_ids` for a RELEASE card pool, `showdown_set` for a BOT one, and `settings.wotc_sets` for a WOTC one. */
 export const createLeague = (token: string, payload: { name: string; edition_ids?: string[]; showdown_set?: string; settings: Partial<LeagueSettings>; display_name?: string; primary_color?: string; secondary_color?: string } & LeagueAccess) =>
     request<LeagueState>('/leagues', token, { method: 'POST', body: payload });
 

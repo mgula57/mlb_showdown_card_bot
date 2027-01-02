@@ -33,7 +33,7 @@ def get_notifications():
             return jsonify({'error': error}), 400
         with PostgresDB() as db:
             page = db.get_notifications(g.user_id, limit=_PAGE_SIZE, before=before, is_read=_STATUS_IS_READ.get(status))
-            page['unread_count'] = db.count_unread_notifications(g.user_id)
+            page.update(db.get_unread_notification_summary(g.user_id))
         return jsonify(page), 200
     except Exception as exc:
         traceback.print_exc()
@@ -43,12 +43,13 @@ def get_notifications():
 @notifications_bp.route('/notifications/unread_count', methods=['GET'])
 @require_auth
 def get_unread_notification_count():
-    """The bell's count, and the Realtime channel that pings when it changes (null when Realtime
+    """The bell's count, when the newest unread one arrived (so the bell can tell there's something new to
+    show a banner for), and the Realtime channel that pings when it changes (null when Realtime
     notifications aren't set up, so the bell only polls)."""
     try:
         with PostgresDB() as db:
             return jsonify({
-                'unread_count': db.count_unread_notifications(g.user_id),
+                **db.get_unread_notification_summary(g.user_id),
                 'realtime_topic': RealtimeBroadcaster.notifications_topic(g.user_id),
             }), 200
     except Exception as exc:
@@ -68,7 +69,7 @@ def mark_notifications_read():
                 return jsonify({'error': 'Invalid ids'}), 400
         with PostgresDB() as db:
             db.mark_notifications_read(g.user_id, ids)
-            return jsonify({'unread_count': db.count_unread_notifications(g.user_id)}), 200
+            return jsonify(db.get_unread_notification_summary(g.user_id)), 200
     except Exception as exc:
         traceback.print_exc()
         return jsonify({'error': str(exc)}), 500

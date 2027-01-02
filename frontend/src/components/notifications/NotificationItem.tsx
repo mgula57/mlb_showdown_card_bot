@@ -61,10 +61,12 @@ type NotificationItemProps = {
     onSelect: (notification: AppNotification) => void;
     /** Clears it without opening it. Only offered while it's unread. */
     onClear: (notification: AppNotification) => void;
+    /** What the X says it does. */
+    clearLabel?: string;
 };
 
-/** One row in the notifications panel: who, what and where, the comment's opening words, and when. */
-export function NotificationItem({ notification, onSelect, onClear }: NotificationItemProps) {
+/** One notification, as a row in the panel or a banner: who, what and where, the comment's opening words, and when. */
+export function NotificationItem({ notification, onSelect, onClear, clearLabel = 'Clear' }: NotificationItemProps) {
     const isUnread = !notification.read_at;
     const { actor, lead, tail } = sentence(notification.kind, notification.subject_type);
     const Icon = KIND_ICON[notification.kind] ?? FaTrophy;
@@ -107,8 +109,8 @@ export function NotificationItem({ notification, onSelect, onClear }: Notificati
                 <button
                     type="button"
                     onClick={() => onClear(notification)}
-                    aria-label="Clear notification"
-                    title="Clear"
+                    aria-label={`${clearLabel} notification`}
+                    title={clearLabel}
                     className="m-1 w-7 h-7 shrink-0 flex items-center justify-center rounded-control cursor-pointer text-(--text-tertiary) transition-colors hover:text-(--text-primary)"
                 >
                     <FaXmark className="w-3.5 h-3.5" />

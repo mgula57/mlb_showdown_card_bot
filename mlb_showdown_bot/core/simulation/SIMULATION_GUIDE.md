@@ -393,10 +393,10 @@ more times the 35% has to hit in a row, so it's not indefinite.
 more runs, or he's been in for at least an inning and allowed 1.5 or more runs per inning pitched,
 he's pulled right away.
 
-**Relievers can tire faster if you want them to.** With *Pitcher fatigue* on, a reliever loses 1 Control for each
-inning past his IP. The Bullpen rules can make that 2, 3, or 1 and then 2 for each one after. They also set how many
+**Pitchers can tire faster if you want them to.** With *Pitcher fatigue* on, a pitcher loses 1 Control for each
+inning past his IP. The Pitching rules can make that 2, 3, or 1 and then 2 for each one after. They also set how many
 runs, and how many walks, cost him an inning of IP. Runs and walks count toward when the sim pulls him too, with
-fatigue on or off. Starters always play by the usual numbers.
+fatigue on or off. These cover starters and relievers alike.
 
 A few more rules that shape the bullpen inside a game:
 

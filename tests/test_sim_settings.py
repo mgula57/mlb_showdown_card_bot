@@ -43,7 +43,7 @@ from mlb_showdown_bot.core.simulation.plate_appearance import PlateAppearance
 from mlb_showdown_bot.core.simulation.postseason import PostseasonSeries
 from mlb_showdown_bot.core.simulation.result import Result
 from mlb_showdown_bot.core.simulation.roster import BuiltRoster
-from mlb_showdown_bot.core.simulation.rules import GameKind, GameRules
+from mlb_showdown_bot.core.simulation.rules import GameKind, GameRules, RulePart
 from mlb_showdown_bot.core.simulation.schedule import Schedule
 from mlb_showdown_bot.core.simulation.stats import real_card_id
 from mlb_showdown_bot.core.simulation.team import SimTeam
@@ -74,6 +74,15 @@ def test_rules_by_kind() -> None:
         GameKind.TABLETOP not in rules[key].game_kinds for key in ("steal_rate", "runners_sent", "bunts_and_walks", "sim_substitutions")
     ))
     check("only a season has a year to go by for the extra runner", [o.game_kinds for o in rules["extra_inning_runner"].options if o.value == "era"] == [[GameKind.SEASON]])
+    sections = list(dict.fromkeys(rule.section.key for rule in rules.values()))
+    parts = [section.part for section in sections]
+    check("each part's sections are together", parts == sorted(parts, key=list(RulePart).index) and set(parts) == set(RulePart), str(parts))
+    check("a game on its own has nothing between games", all(
+        rule.section.part.key != RulePart.BETWEEN_GAMES for rule in rules.values() if set(rule.game_kinds) != {GameKind.SEASON}
+    ))
+    check("how the sim manages is sim only", all(
+        rules[key].section.part.key == RulePart.SIM_ONLY for key in ("starter_hook", "steal_rate", "runners_sent", "bunts_and_walks", "sim_substitutions")
+    ))
     for kind in GameKind:
         defaults = {key: rule.defaults[kind] for key, rule in rules.items() if kind in rule.game_kinds}
         check(f"{kind.value}: the defaults are what it plays", GameRules.from_request(defaults, kind) == GameRules.preset(kind))
@@ -224,18 +233,19 @@ def test_tired_relievers() -> None:
 
     check("by default he loses 1 an inning past his IP", lost(reliever()) == [0, 1, 2, 3])
     ladder = {"rising": [0, 1, 3, 5], "two": [0, 2, 4, 6], "three": [0, 3, 6, 9]}
-    check("or what the rules charge", all(lost(reliever(), reliever_control_loss=key) == steps for key, steps in ladder.items()))
-    check("a starter still loses 1", lost(reliever(entered=1), innings=(1, 2, 3), reliever_control_loss="three", reliever_runs_per_ip=1) == [0, 1, 2])
-    two_runs = lambda per: lost(reliever(runs=2), innings=(7,), reliever_runs_per_ip=per)
+    check("or what the rules charge", all(lost(reliever(), tired_control_loss=key) == steps for key, steps in ladder.items()))
+    check("a starter pays the same", lost(reliever(entered=1), innings=(1, 2, 3), tired_control_loss="three") == [0, 3, 6])
+    check("and tires from runs and walks too", lost(reliever(entered=1, runs=1, walks=2), innings=(1,), runs_per_ip=1, walks_per_ip=2) == [2])
+    two_runs = lambda per: lost(reliever(runs=2), innings=(7,), runs_per_ip=per)
     check("runs tire him by the rules", [two_runs(per) for per in (0, 1, 2, 3)] == [[0], [2], [1], [0]])
-    check("walks only when chosen", lost(reliever(walks=3), innings=(7,)) == [0] and lost(reliever(walks=3), innings=(7,), reliever_walks_per_ip=3) == [1])
-    check("and add to his runs", lost(reliever(runs=2, walks=2), innings=(7,), reliever_runs_per_ip=2, reliever_walks_per_ip=2) == [2])
+    check("walks only when chosen", lost(reliever(walks=3), innings=(7,)) == [0] and lost(reliever(walks=3), innings=(7,), walks_per_ip=3) == [1])
+    check("and add to his runs", lost(reliever(runs=2, walks=2), innings=(7,), runs_per_ip=2, walks_per_ip=2) == [2])
     check("short of rest he's tired from the start", lost(reliever(is_short_of_rest=True), innings=(7, 8)) == [1, 2])
 
     # THE SIM'S MANAGER PULLS HIM SOONER FOR THEM, BUT NOT JUST FOR BEING SHORT OF REST.
     opening = Inning(inning=7, is_top=True, outs=1)
     tired = lambda pitcher, **rules: pitcher.is_tired(opening, rules=GameRules.league(**rules))
-    check("the sim pulls him sooner for walks", not tired(reliever(walks=2)) and tired(reliever(walks=2), reliever_walks_per_ip=2))
+    check("the sim pulls him sooner for walks", not tired(reliever(walks=2)) and tired(reliever(walks=2), walks_per_ip=2))
     check("one short of rest gets his inning", not tired(reliever(is_short_of_rest=True)))
 
     # WHO CAN PITCH, AND WHO'S PICKED
@@ -255,7 +265,7 @@ def test_tired_relievers() -> None:
     check("and does when nobody is", len(team.bullpen.pitchers_available(DAY, available_ids=team.available_reliever_ids)) == len(worn))
 
     # A WHOLE GAME COUNTS THE WALKS IT'S GIVEN UP
-    game = played(GameRules.league(reliever_walks_per_ip=2), seed=3)
+    game = played(GameRules.league(walks_per_ip=2), seed=3)
     walks = {p.id: p.walks_allowed for team in (game.home_team, game.away_team) for p in team._pitchers_used}
     logged = {pid: sum(e.pitcher_id == pid and e.swing_result == "bb" and e.event != "Intent Walk" for e in game.logs) for pid in walks}
     check("a game keeps count of walks", walks == logged and sum(walks.values()) > 0, f"{walks} {logged}")

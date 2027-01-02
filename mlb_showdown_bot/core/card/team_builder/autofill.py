@@ -5,7 +5,7 @@ from typing import Callable
 
 from ...shared.player_position import PositionSlot, PositionSlotParent
 from ..sets import Set
-from .player_filters import PlayerFilterSet
+from .player_filters import PlayerFilterSet, filters_for_source
 from .team import Team, TeamRosterSlot, CardSource, PickSource, derive_lineups_rotation
 
 # ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ def fetch_stratified_candidates(
     seen_ids: set[str] = set()
 
     for source in card_sources:
-        base = {**bucket_filters, **active_filters, 'source': source}
+        base = {**bucket_filters, **filters_for_source(active_filters, source), 'source': source}
         if 'showdown_set' not in base and sets_by_source:
             source_sets = sets_by_source.get(source)
             if source_sets:

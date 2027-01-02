@@ -1,10 +1,11 @@
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
-import type { DraftMyRoster, DraftPick, DraftState, League, LeagueSettings, LeagueTeam, LuxuryTax } from '../../../api/leagues';
+import type { DraftMyRoster, DraftPick, DraftState, League, LeaguePoolSource, LeagueSettings, LeagueTeam, LuxuryTax } from '../../../api/leagues';
 import { TWO_WAY_PTS_MULTIPLIER, benchBullpenSlotCounts, effectiveBenchBullpenMinimums, getEligiblePositions } from '../../../domain/roster';
 import { CardSource } from '../../../types/cardSource';
 import type { FilterSelections } from '../../cards/ShowdownCardSearch';
-import { cleanPlayerFilters } from '../../../domain/playerFilters';
-import { isCpuSeat, leaguePoolSource } from '../leagueUi';
+import { playerFiltersFor } from '../../../domain/playerFilters';
+import { isCpuSeat, leaguePoolSources } from '../leagueUi';
+import { leagueSetsBySource } from '../ruleHelpers';
 import type { DepthChartTeam } from '../../team_builder/DepthChartPanel';
 import type { FieldViewRosterData } from '../../team_builder/FieldView';
 
@@ -40,27 +41,28 @@ export function luxuryTaxCost(points: number, cap: number, tax: LuxuryTax): { to
 }
 
 /** A pick's card as a roster slot points at it. */
-export const pickCardRef = (pick: DraftPick, settings: LeagueSettings) => ({ card_id: pick.release_card_id, card_source: leaguePoolSource(settings) });
+export const pickCardRef = (pick: DraftPick, settings: LeagueSettings) => ({ card_id: pick.release_card_id, card_source: pick.card_source ?? leaguePoolSources(settings)[0] });
 
 /** The id a card from the league's pool is drafted by: a release's own card id, or the shared `card_id`. */
-export const poolCardId = (card: Pick<CardDatabaseRecord, 'id' | 'card_id'>, settings: LeagueSettings): string =>
-    leaguePoolSource(settings) === CardSource.RELEASE ? card.id : card.card_id;
+export const poolCardId = (card: Pick<CardDatabaseRecord, 'id' | 'card_id' | 'source'>): string =>
+    card.source === CardSource.RELEASE ? card.id : card.card_id;
 
-/** The league's card pool as card search filters. All of them are fixed for the league. */
-export function cardPoolFilters({ settings, edition_ids, showdown_set }: Pick<League, 'settings' | 'edition_ids' | 'showdown_set'>): Partial<FilterSelections> {
-    const limits = cleanPlayerFilters(settings.player_filters);
+/** One source's cards in the league's pool as card search filters. All of them are fixed for the league. */
+export function cardPoolFilters(league: Pick<League, 'settings' | 'edition_ids' | 'showdown_set'>, source: LeaguePoolSource): Partial<FilterSelections> {
+    const { settings, edition_ids } = league;
+    const limits = playerFiltersFor(source, settings.player_filters);
     // The search starts Bot cards on MLB, which would hide everything in a pool of, say, Negro League teams
     const isTeamLimited = !!(limits.organization || limits.league || limits.team);
     return {
-        ...(leaguePoolSource(settings) === CardSource.RELEASE ? { release_edition_id: edition_ids } : { showdown_set: [showdown_set] }),
+        ...(source === CardSource.RELEASE ? { release_edition_id: edition_ids } : { showdown_set: leagueSetsBySource(league)[source] }),
         ...(isTeamLimited ? { organization: [] } : {}),
         ...limits,
     };
 }
 
 /** Lookups every draft view needs, derived once from the polled draft state. `mySlotIds` are the teams
- *  the viewer manages, none for a spectator. */
-export function draftView(draft: DraftState, mySlotIds: string[]) {
+ *  the viewer manages, none for a spectator, and `showdownSet` the one its Bot and release cards are in. */
+export function draftView(draft: DraftState, mySlotIds: string[], showdownSet: string) {
     const teamsBySlot = new Map(draft.teams.map(team => [team.slot_id, team]));
     const pickAt = new Map(draft.picks.map(pick => [`${pick.round}:${pick.slot_id}`, pick]));
     const onTheClock = draft.on_the_clock_slot_id ? teamsBySlot.get(draft.on_the_clock_slot_id) ?? null : null;
@@ -88,7 +90,9 @@ export function draftView(draft: DraftState, mySlotIds: string[]) {
         isMyTurn: !!activeSlotId && !isCpuPickingForMe && draft.on_the_clock_slot_id === activeSlotId,
         lastPick: draft.picks.length ? draft.picks[draft.picks.length - 1] : null,
         isComplete: draft.next_pick === null,
-        draftedIds: draft.picks.map(pick => pick.release_card_id),
+        /** Every pick's card, and the `card_id` it shares with its copies: the Bot card and a release's (or two
+         *  releases') come off the board together. */
+        draftedIds: draft.picks.flatMap(pick => [pick.release_card_id, ...(pick.source_card_id ? [`${pick.source_card_id}-${showdownSet}`] : [])]),
     };
 }
 

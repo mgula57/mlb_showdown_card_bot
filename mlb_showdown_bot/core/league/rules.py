@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from .alignment import LeagueAlignment
+from .card_pool import LeagueCardPool
 from .settings import LeagueSettings
 
 
@@ -56,7 +57,8 @@ class LeagueRules:
     def differs(self, other: 'LeagueRules') -> bool:
         """Whether anything a manager would care about changed."""
         def parts(rules: LeagueRules):
-            return rules.settings.model_dump(exclude=set(self.QUIET_SETTINGS)), rules.showdown_set, set(rules.edition_ids)
+            pool = LeagueCardPool.from_settings(rules.settings, rules.showdown_set)
+            return rules.settings.model_dump(exclude={*self.QUIET_SETTINGS, 'wotc_sets'}), pool.showdown_set, pool.wotc_sets, set(rules.edition_ids)
         return parts(self) != parts(other)
 
     def change_problem(self, new: 'LeagueRules', league_status: str, slot_count: int) -> Optional[str]:
@@ -64,8 +66,8 @@ class LeagueRules:
         'open' until the first season starts, which is when its teams are set for good."""
         before, after = self.settings, new.settings
         # WHAT PEOPLE JOINED FOR
-        if (after.pool_source, after.roster_mode) != (before.pool_source, before.roster_mode):
-            return "A league's card source, and whether it drafts, can't change after it's created"
+        if (after.pool_sources, after.roster_mode) != (before.pool_sources, before.roster_mode):
+            return "A league's card sources, and whether it drafts, can't change after it's created"
         if after.team_count < slot_count:
             return f'The league already has {slot_count} teams'
         if league_status == 'open':

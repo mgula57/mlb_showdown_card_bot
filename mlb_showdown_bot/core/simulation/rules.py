@@ -106,8 +106,8 @@ class FreshArmsRule(str, Enum):
         return {FreshArmsRule.OFF: 0.0, FreshArmsRule.STANDARD: 1.0, FreshArmsRule.STRONG: 2.0}[self]
 
 
-class RelieverControlRule(str, Enum):
-    """Control a reliever loses for each inning past his IP. A starter always loses 1."""
+class TiredControlRule(str, Enum):
+    """Control a pitcher loses for each inning past his IP."""
 
     ONE = 'one'
     # 1 FOR THE FIRST, 2 FOR EACH ONE AFTER IT
@@ -117,9 +117,9 @@ class RelieverControlRule(str, Enum):
 
     def control_lost(self, innings_over: int) -> int:
         """All he's lost by the time he's `innings_over` past his IP."""
-        if self == RelieverControlRule.RISING:
+        if self == TiredControlRule.RISING:
             return max(2 * innings_over - 1, 0)
-        return {RelieverControlRule.ONE: 1, RelieverControlRule.TWO: 2, RelieverControlRule.THREE: 3}[self] * innings_over
+        return {TiredControlRule.ONE: 1, TiredControlRule.TWO: 2, TiredControlRule.THREE: 3}[self] * innings_over
 
 
 class TiredRelieverRule(str, Enum):
@@ -144,31 +144,63 @@ EXTRA_INNING_RUNNER_SINCE = 2020
 FIRST_EXTRA_INNING = 10
 
 
+class RulePart(str, Enum):
+    """The parts of a rules editor, each holding some of its sections, in this order."""
+
+    IN_GAME = 'in_game'
+    # WHAT CARRIES FROM ONE GAME TO THE NEXT, SO IT MEANS NOTHING IN A GAME ON ITS OWN
+    BETWEEN_GAMES = 'between_games'
+    # HOW THE SIM MANAGES A CLUB, WHICH A PERSON PLAYING DECIDES FOR THEMSELVES, AND ITS DICE NUDGES
+    SIM_ONLY = 'sim_only'
+
+    @property
+    def label(self) -> str:
+        return {RulePart.IN_GAME: 'In a Game', RulePart.BETWEEN_GAMES: 'Between Games', RulePart.SIM_ONLY: 'Sim Only'}[self]
+
+
 class RuleSection(str, Enum):
-    """The groups a rules editor shows the rules in, in this order."""
+    """The groups a rules editor shows the rules in, in this order. A part's sections go together."""
 
     CARDS = 'cards'
     PITCHING = 'pitching'
-    BULLPEN = 'bullpen'
     BASES = 'bases'
-    DICE = 'dice'
     SUBSTITUTIONS = 'substitutions'
+    ROTATION = 'rotation'
+    BULLPEN_REST = 'bullpen_rest'
+    DAYS_OFF = 'days_off'
+    MANAGING = 'managing'
+    DICE = 'dice'
 
     @property
     def label(self) -> str:
         return {
             RuleSection.CARDS: 'Cards',
             RuleSection.PITCHING: 'Pitching',
-            RuleSection.BULLPEN: 'Bullpen',
             RuleSection.BASES: 'On the Bases',
-            RuleSection.DICE: 'Dice Rolls',
             RuleSection.SUBSTITUTIONS: 'Substitutions',
+            RuleSection.ROTATION: 'Rotation',
+            RuleSection.BULLPEN_REST: 'Bullpen Rest',
+            RuleSection.DAYS_OFF: 'Days Off',
+            RuleSection.MANAGING: 'Managing',
+            RuleSection.DICE: 'Dice Rolls',
         }[self]
+
+    @property
+    def part(self) -> RulePart:
+        if self in (RuleSection.ROTATION, RuleSection.BULLPEN_REST, RuleSection.DAYS_OFF):
+            return RulePart.BETWEEN_GAMES
+        return RulePart.SIM_ONLY if self in (RuleSection.MANAGING, RuleSection.DICE) else RulePart.IN_GAME
+
+
+class RulePartDescriptor(BaseModel):
+    key: RulePart
+    label: str
 
 
 class RuleSectionDescriptor(BaseModel):
     key: RuleSection
     label: str
+    part: RulePartDescriptor
 
 
 class RuleOption(BaseModel):
@@ -256,7 +288,7 @@ class GameRules(BaseModel):
     ))
     # THE DEFAULT IS HOW GAMES PLAYED BEFORE THIS WAS A RULE. EVERY PRESET PLAYS BY THE SITUATION.
     starter_hook: StarterHookRule = Field(StarterHookRule.RUNS, json_schema_extra=_choosable(
-        RuleSection.PITCHING, 'Pulling starters',
+        RuleSection.MANAGING, 'Pulling starters',
         'How the sim decides to pull a starter who\'s giving up runs. By the situation, he stays in longer when the bullpen has worked a lot lately or the game is lopsided. By runs alone, he\'s out at 5 runs, or sooner if they come early.',
         [
             (StarterHookRule.SITUATION.value, 'By the situation'),
@@ -265,7 +297,7 @@ class GameRules(BaseModel):
         summary='When the sim goes to the bullpen',
     ))
     rotation: RotationRule = Field(RotationRule.TURN, json_schema_extra=_choosable(
-        RuleSection.PITCHING, 'Rotation on off days',
+        RuleSection.ROTATION, 'Rotation on off days',
         'In strict turn, the next starter pitches however many days off there were. By rest, the best starter with 4 days off pitches, so off days skip the back of the rotation. The postseason always goes by rest.',
         [
             (RotationRule.TURN.value, 'Strict turn'),
@@ -274,72 +306,72 @@ class GameRules(BaseModel):
         summary='Who starts after a day off',
         game_kinds=(GameKind.SEASON,),
     ))
-    # A RELIEVER TIRING DURING A GAME. THE CONTROL IS ONLY LOST WHERE `fatigue` APPLIES; RUNS AND WALKS ALSO
+    # A PITCHER TIRING DURING A GAME, STARTERS INCLUDED. THE CONTROL IS ONLY LOST WHERE `fatigue` APPLIES; RUNS AND WALKS ALSO
     # COUNT TOWARD WHEN THE SIM PULLS HIM (`SimPitcher.is_tired`).
-    reliever_control_loss: RelieverControlRule = Field(RelieverControlRule.ONE, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Control lost past his IP',
-        'What a reliever loses for each inning he pitches in past his IP. "-1, then -2" is 1 for the first and 2 more for each one after. Needs pitcher fatigue on. Starters always lose 1.',
+    tired_control_loss: TiredControlRule = Field(TiredControlRule.ONE, json_schema_extra=_choosable(
+        RuleSection.PITCHING, 'Control lost past his IP',
+        'What a pitcher loses for each inning he pitches in past his IP. "-1, then -2" is 1 for the first and 2 more for each one after. Needs pitcher fatigue on.',
         [
-            (RelieverControlRule.ONE.value, '-1 each'),
-            (RelieverControlRule.RISING.value, '-1, then -2'),
-            (RelieverControlRule.TWO.value, '-2 each'),
-            (RelieverControlRule.THREE.value, '-3 each'),
+            (TiredControlRule.ONE.value, '-1 each'),
+            (TiredControlRule.RISING.value, '-1, then -2'),
+            (TiredControlRule.TWO.value, '-2 each'),
+            (TiredControlRule.THREE.value, '-3 each'),
         ],
-        summary='How much a tired reliever loses',
+        summary='How much a tired pitcher loses',
     ))
-    reliever_runs_per_ip: int = Field(3, ge=0, le=3, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Runs that tire a reliever',
-        'A reliever loses 1 IP each time he allows this many runs, so he tires sooner. It only lasts for that game. Starters always lose 1 for every 3.',
+    runs_per_ip: int = Field(3, ge=0, le=3, json_schema_extra=_choosable(
+        RuleSection.PITCHING, 'Runs that tire a pitcher',
+        'A pitcher loses 1 IP each time he allows this many runs, so he tires sooner. It only lasts for that game.',
         [(0, 'Never'), (1, 'Every run'), (2, 'Every 2'), (3, 'Every 3')],
-        summary='Runs that cost a reliever an inning',
+        summary='Runs that cost a pitcher an inning',
     ))
-    reliever_walks_per_ip: int = Field(0, ge=0, le=4, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Walks that tire a reliever',
-        'A reliever loses 1 IP each time he walks this many batters, on top of any runs. Intentional walks don\'t count. It only lasts for that game.',
+    walks_per_ip: int = Field(0, ge=0, le=4, json_schema_extra=_choosable(
+        RuleSection.PITCHING, 'Walks that tire a pitcher',
+        'A pitcher loses 1 IP each time he walks this many batters, on top of any runs. Intentional walks don\'t count. It only lasts for that game.',
         [(0, 'Never'), (2, 'Every 2'), (3, 'Every 3'), (4, 'Every 4')],
-        summary='Walks that cost a reliever an inning',
+        summary='Walks that cost a pitcher an inning',
     ))
     # BULLPEN REST. WHO'S TOO TIRED TO PITCH IS SETTLED BEFORE THE GAME (`Bullpen.rested_ids`), BY HIS
     # INNINGS OVER A FEW DAYS, DAYS PITCHED IN A ROW AND GOING PAST HIS IP. `tired_relievers` SAYS WHAT THAT
     # MEANS, AND `reliever_fresh_arms` ONLY WEIGHS ON WHO COMES IN.
     # 0 IS NO LIMIT. SEASONS ONLY: ONE GAME HAS NO DAYS BEFORE IT.
     reliever_innings_limit: int = Field(2, ge=0, le=4, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Innings limit',
+        RuleSection.BULLPEN_REST, 'Innings limit',
         'A reliever who pitched this many innings over the last few days sits out today. A low limit can leave nobody rested some days, and then whoever is pitching stays in.',
         [(0, 'No limit'), (1, '1 IP'), (2, '2 IP'), (3, '3 IP'), (4, '4 IP')],
         summary='Innings that earn a reliever a day off',
         game_kinds=(GameKind.SEASON,),
     ))
     reliever_innings_days: int = Field(2, ge=1, le=3, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Innings counted over',
+        RuleSection.BULLPEN_REST, 'Innings counted over',
         'How many days back the innings limit looks. More days means more rest.',
         [(1, '1 day'), (2, '2 days'), (3, '3 days')],
         summary='How far back the innings limit looks',
         game_kinds=(GameKind.SEASON,),
     ))
     reliever_days_in_a_row: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Days in a row',
+        RuleSection.BULLPEN_REST, 'Days in a row',
         'A reliever who pitched this many days in a row sits out the next one, however short his outings were. At 1, nobody pitches on back-to-back days.',
         [(0, 'No limit'), (1, '1 day'), (2, '2 days'), (3, '3 days')],
         summary='Days pitched in a row before a day off',
         game_kinds=(GameKind.SEASON,),
     ))
     reliever_over_ip_rest: int = Field(0, ge=0, le=3, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Rest after going past his IP',
+        RuleSection.BULLPEN_REST, 'Rest after going past his IP',
         'How many days a reliever sits after throwing more innings in a day than his IP. Only the innings he threw count, not runs or walks.',
         [(0, 'None'), (1, '1 day'), (2, '2 days'), (3, '3 days')],
         summary='Days off for going past his IP',
         game_kinds=(GameKind.SEASON,),
     ))
     tired_relievers: TiredRelieverRule = Field(TiredRelieverRule.SIT, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Relievers who need rest',
+        RuleSection.BULLPEN_REST, 'Relievers who need rest',
         'What happens to a reliever the rest rules above would sit. If he can pitch at IP 0, he comes in only when nobody rested is left, and loses Control from his first pitch if pitcher fatigue is on.',
         [(TiredRelieverRule.SIT.value, 'Sit out'), (TiredRelieverRule.PITCH.value, 'Can pitch at IP 0')],
         summary='Whether a tired reliever can pitch',
         game_kinds=(GameKind.SEASON,),
     ))
     reliever_fresh_arms: FreshArmsRule = Field(FreshArmsRule.STANDARD, json_schema_extra=_choosable(
-        RuleSection.BULLPEN, 'Favor fresh arms',
+        RuleSection.BULLPEN_REST, 'Favor fresh arms',
         'How much recent innings count against a reliever when the sim picks between the ones who can pitch. Off, it goes by the situation alone. Closers still get their save chances.',
         [(FreshArmsRule.OFF.value, 'Off'), (FreshArmsRule.STANDARD.value, 'Standard'), (FreshArmsRule.STRONG.value, 'Strong')],
         summary='How much recent work counts',
@@ -347,7 +379,7 @@ class GameRules(BaseModel):
     ))
     # BASERUNNING AND THE CALLS AROUND IT
     steal_rate: StealRateRule = Field(StealRateRule.ERA, json_schema_extra=_choosable(
-        RuleSection.BASES, 'Stealing',
+        RuleSection.MANAGING, 'Stealing',
         'By era, runners go as often as they did that season. At the same rate, every season runs alike. With cards only, the only steals are a 1B+ batter taking 2nd and the SB icon.',
         [
             (StealRateRule.ERA.value, 'By era'),
@@ -358,7 +390,7 @@ class GameRules(BaseModel):
         game_kinds=_SIM_MANAGED,
     ))
     runners_sent: RunnersSentRule = Field(RunnersSentRule.ONE, json_schema_extra=_choosable(
-        RuleSection.BASES, 'Extra bases',
+        RuleSection.MANAGING, 'Extra bases',
         'How many runners the sim sends for an extra base on a hit or fly ball. With any number, the defense throws at one of them and the rest are safe, as the official rules have it.',
         [
             (RunnersSentRule.ONE.value, 'One runner'),
@@ -368,7 +400,7 @@ class GameRules(BaseModel):
         game_kinds=_SIM_MANAGED,
     ))
     bunts_and_walks: bool = Field(False, json_schema_extra=_choosable(
-        RuleSection.BASES, 'Bunts and intentional walks',
+        RuleSection.MANAGING, 'Bunts and intentional walks',
         'From the 7th inning of a close game, the sim bunts runners over with weak hitters and walks a great hitter to get to a weaker one.',
         summary='Late-game small ball',
         game_kinds=_SIM_MANAGED,
@@ -403,22 +435,8 @@ class GameRules(BaseModel):
         summary='Roll edge for lefty/righty matchups',
         game_kinds=(GameKind.SEASON,),
     ))
-    # A BUILT TEAM'S BENCH PLAYS BY STARTING ON A REGULAR'S DAY OFF (`playing_time.py`). THIS SCALES THE DAYS OFF, IN PERCENT.
-    bench_usage: int = Field(100, ge=0, le=400, json_schema_extra=_choosable(
-        RuleSection.SUBSTITUTIONS, 'Bench starts',
-        'How often regulars on teams you build get a day off, which is when bench players start. At standard, stars sit about 5 games in 162, cheaper regulars about 20 and cheap catchers about 45. It can\'t go past what the bench can cover, and nobody sits in the postseason.',
-        [(0, 'Never'), (25, '0.25x'), (50, '0.5x'), (75, '0.75x'), (100, 'Standard'), (150, '1.5x'), (200, '2x'), (300, '3x'), (400, '4x')],
-        summary='How often regulars sit',
-        game_kinds=(GameKind.SEASON,),
-    ))
-    real_playing_time: bool = Field(False, json_schema_extra=_choosable(
-        RuleSection.SUBSTITUTIONS, 'Real-life games played',
-        'Regulars on teams you build start about as often as they really played: someone who played 120 of 162 games sits about a quarter of the time, as long as the bench can cover. Bench starts scales their days off from there. Off, days off go by points and position.',
-        summary='Regulars play as often as they really did',
-        game_kinds=(GameKind.SEASON,),
-    ))
     sim_substitutions: bool = Field(False, json_schema_extra=_choosable(
-        RuleSection.SUBSTITUTIONS, 'In-game substitutions',
+        RuleSection.MANAGING, 'In-game substitutions',
         'Late in close games, the sim pinch hits for weak hitters, pinch runs for slow runners, and brings in better gloves to protect a lead.',
         summary='The sim uses its bench mid-game',
         game_kinds=_SIM_MANAGED,
@@ -431,6 +449,20 @@ class GameRules(BaseModel):
         'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before. In games the sim manages, this needs in-game substitutions, which start in the 7th.',
         [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
         summary='First inning bench players can enter',
+    ))
+    # A BUILT TEAM'S BENCH PLAYS BY STARTING ON A REGULAR'S DAY OFF (`playing_time.py`). THIS SCALES THE DAYS OFF, IN PERCENT.
+    bench_usage: int = Field(100, ge=0, le=400, json_schema_extra=_choosable(
+        RuleSection.DAYS_OFF, 'Bench starts',
+        'How often regulars on teams you build get a day off, which is when bench players start. At standard, stars sit about 5 games in 162, cheaper regulars about 20 and cheap catchers about 45. It can\'t go past what the bench can cover, and nobody sits in the postseason.',
+        [(0, 'Never'), (25, '0.25x'), (50, '0.5x'), (75, '0.75x'), (100, 'Standard'), (150, '1.5x'), (200, '2x'), (300, '3x'), (400, '4x')],
+        summary='How often regulars sit',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    real_playing_time: bool = Field(False, json_schema_extra=_choosable(
+        RuleSection.DAYS_OFF, 'Real-life games played',
+        'Regulars on teams you build start about as often as they really played: someone who played 120 of 162 games sits about a quarter of the time, as long as the bench can cover. Bench starts scales their days off from there. Off, days off go by points and position.',
+        summary='Regulars play as often as they really did',
+        game_kinds=(GameKind.SEASON,),
     ))
 
     # ------------------------------------------------------------------
@@ -510,7 +542,7 @@ class GameRules(BaseModel):
             defaults = {kind: cls.preset(kind).choices()[key] for kind in game_kinds}
             descriptors.append(RuleDescriptor(
                 key=key,
-                section=RuleSectionDescriptor(key=section, label=section.label),
+                section=RuleSectionDescriptor(key=section, label=section.label, part=RulePartDescriptor(key=section.part, label=section.part.label)),
                 label=meta['label'],
                 description=meta['description'],
                 summary=meta['summary'],

@@ -11,21 +11,23 @@ import { buttonClass } from '../shared/buttonStyles';
 import { LeagueRulesForm } from './LeagueRulesForm';
 import { SimulationRulesSection } from './SimulationRulesSection';
 import { RuleChangeList } from './RuleChangeList';
-import { leagueRuleChanges, leagueRulesOf, leagueRulesProblems } from './ruleHelpers';
-import { errorMessage, leaguePoolSource, setName } from './leagueUi';
+import { cardPoolPayload, isSimulationGroup, leagueRuleChanges, leagueRulesOf, leagueRulesProblems, leagueSets, ruleGroupLabel, setNames, type LeagueRuleGroup } from './ruleHelpers';
+import { errorMessage, leaguePoolSources } from './leagueUi';
 
 type EditRulesModalProps = {
     state: LeagueState;
     token: string;
+    /** The rules to change. The rest stay as they are. */
+    group: LeagueRuleGroup;
     onSaved: (state: LeagueState) => void;
     onClose: () => void;
-    /** Just the simulation settings, for a season that's on but hasn't played yet. */
-    isSimulationOnly?: boolean;
 };
 
-/** The commissioner changes the rules the league's next season plays by, or how the one about to start is simmed. */
-export function EditRulesModal({ state, token, onSaved, onClose, isSimulationOnly = false }: EditRulesModalProps) {
+/** The commissioner changes one group of the rules the league's next season plays by, or of how the one about to start is simmed. */
+export function EditRulesModal({ state, token, group, onSaved, onClose }: EditRulesModalProps) {
     const { league, slots, entries } = state;
+    // Saved by themselves, which a season that hasn't played yet still allows
+    const isSimulationOnly = isSimulationGroup(group);
     const { catalog: simCatalog } = useLeagueGameRules();
     const editionOptions = useReleaseEditionOptions(token);
     // As they were when this opened. The league page keeps polling behind it
@@ -36,7 +38,8 @@ export function EditRulesModal({ state, token, onSaved, onClose, isSimulationOnl
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const isReleasePool = leaguePoolSource(rules.settings) === 'RELEASE';
+    const isReleasePool = leaguePoolSources(rules.settings).includes('RELEASE');
+    const setsBefore = leagueSets(before);
     const lockedTeams = league.status === 'open' ? null : slots.length;
     const changes = leagueRuleChanges(before, rules, simCatalog);
     const problems = isSimulationOnly ? [] : leagueRulesProblems(rules, { visibility: league.visibility, editionOptions, lockedTeams });
@@ -49,10 +52,8 @@ export function EditRulesModal({ state, token, onSaved, onClose, isSimulationOnl
         try {
             // CPU teams are switched on and off in Teams, maybe since this opened
             const { cpu_fill: _cpuFill, draft_order_mode: _draftOrderMode, ...settings } = rules.settings;
-            onSaved(await updateLeague(token, league.league_id, isSimulationOnly ? { settings: { game_rules: settings.game_rules } } : {
-                settings,
-                ...(isReleasePool ? { edition_ids: rules.edition_ids } : { showdown_set: rules.showdown_set }),
-            }));
+            onSaved(await updateLeague(token, league.league_id, isSimulationOnly
+                ? { settings: { game_rules: settings.game_rules } } : cardPoolPayload(rules, settings)));
             onClose();
         } catch (err) {
             setError(errorMessage(err));
@@ -66,8 +67,8 @@ export function EditRulesModal({ state, token, onSaved, onClose, isSimulationOnl
             {changes.length > 0 && <div className="max-h-32 overflow-y-auto"><RuleChangeList changes={changes} /></div>}
             {!isSimulationOnly && changes.length > 0 && entries.length > 0 && (
                 <SoftNotice>
-                    {rules.showdown_set !== before.showdown_set
-                        ? `${entered} They're built from ${setName(before.showdown_set)} cards, so every manager will need a new team.`
+                    {!setsBefore.some(set => leagueSets(rules).includes(set))
+                        ? `${entered} They're built from ${setNames(setsBefore)} cards, so every manager will need a new team.`
                         : `${entered} Any that don't fit the new rules stay in, but the season can't start until they're fixed or swapped.`}
                 </SoftNotice>
             )}
@@ -77,25 +78,26 @@ export function EditRulesModal({ state, token, onSaved, onClose, isSimulationOnl
                 <button type="button" onClick={onClose} className={buttonClass('secondary', 'sm')}>Cancel</button>
                 <button type="button" onClick={save} disabled={!canSave} className={buttonClass('primary', 'sm')}>
                     {saving ? <FaSpinner className="animate-spin" /> : <FaCheck className="text-[10px]" />}
-                    {isSimulationOnly ? 'Save settings' : 'Save rules'}
+                    Save rules
                 </button>
             </div>
         </div>
     );
 
     return (
-        <Modal title={isSimulationOnly ? 'Edit simulation settings' : 'Edit rules'} subtitle="Everyone in the league is told when these change" onClose={onClose} footer={footer} size="md">
+        <Modal title={`Edit ${ruleGroupLabel(group)}`} subtitle="Everyone in the league is told when these change" onClose={onClose} footer={footer} size="md">
             <div className="flex flex-col gap-4 p-4">
-                {isSimulationOnly ? (
+                {isSimulationGroup(group) ? (
                     <SimulationRulesSection
                         settings={rules.settings}
-                        showdownSet={rules.showdown_set}
+                        sets={leagueSets(rules)}
                         onChange={game_rules => setRules({ ...rules, settings: { ...rules.settings, game_rules } })}
-                        isOpenByDefault
+                        part={group}
                     />
                 ) : (
                     <LeagueRulesForm
                         rules={rules}
+                        group={group}
                         onChange={setRules}
                         editionOptions={editionOptions}
                         isSourceLocked

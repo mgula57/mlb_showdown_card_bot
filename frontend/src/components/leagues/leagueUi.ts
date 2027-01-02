@@ -8,7 +8,9 @@ export const LEAGUE_PAGE_CLASS = 'flex flex-col gap-4 pt-4 pb-16 px-4 sm:px-8 w-
 /** Whether teams are drafted, rather than brought from the Team Builder. */
 export const isDraftLeague = (settings: LeagueSettings): boolean => settings.roster_mode !== 'bring';
 
-export const leaguePoolSource = (settings: LeagueSettings): LeaguePoolSource => settings.pool_source ?? 'RELEASE';
+/** Where the league's cards come from, one or a mix. */
+export const leaguePoolSources = (settings: LeagueSettings): LeaguePoolSource[] =>
+    settings.pool_sources?.length ? settings.pool_sources : [settings.pool_source ?? 'RELEASE'];
 
 export const POOL_SOURCE_LABEL: Record<LeaguePoolSource, string> = { RELEASE: 'Releases', BOT: 'Bot', WOTC: 'WOTC' };
 

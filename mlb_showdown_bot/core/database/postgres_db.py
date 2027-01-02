@@ -101,7 +101,7 @@ from ..utils.client_context import ClientContext, EMPTY_CLIENT_CONTEXT
 from ..mlb_stats_api import Player, Roster, RosterTypeEnum, SportEnum, Standings, Schedule
 
 if TYPE_CHECKING:
-    from ..league.card_pool import LeagueCardPool
+    from ..league.card_pool import CardPoolPart, LeagueCardPool
 
 
 # ----------------------------------------------------------------
@@ -1497,6 +1497,10 @@ class PostgresDB:
                             filter_clauses.append(sql.SQL("({})").format(
                                 sql.SQL(" OR ").join(award_conditions)
                             ))
+                    case 'set_expansion':
+                        # WOTC expansions allowed per set, like "2003-BS". A set that isn't listed is allowed whole
+                        filter_clauses.append(sql.SQL("(showdown_set <> ALL(%s) OR showdown_set || '-' || expansion = ANY(%s))"))
+                        filter_values.extend([sorted({entry.split('-')[0] for entry in value}), value])
                     case 'include_small_sample_size':
                         # Only filter if array is ["false"]
                         if value == ["false"]:
@@ -9957,13 +9961,15 @@ class PostgresDB:
         last = rows[-1] if has_more and rows else None
         return {'notifications': rows, 'next_cursor': f"{last['created_at']}|{last['id']}" if last else None}
 
-    def count_unread_notifications(self, user_id: str) -> int:
+    def get_unread_notification_summary(self, user_id: str) -> dict:
+        """A user's `unread_count`, and `latest_unread_at`, when the newest of them arrived (None without any)."""
         if not self.connection:
-            return 0
+            return {'unread_count': 0, 'latest_unread_at': None}
         with self.connection.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) {self._NOTIFICATION_FROM} {self._NOTIFICATION_WHERE} AND n.read_at IS NULL",
+            cur.execute(f"SELECT COUNT(*), MAX(n.created_at) {self._NOTIFICATION_FROM} {self._NOTIFICATION_WHERE} AND n.read_at IS NULL",
                         {'user_id': user_id})
-            return cur.fetchone()[0]
+            count, latest = cur.fetchone()
+        return {'unread_count': count, 'latest_unread_at': latest.isoformat() if latest else None}
 
     def mark_notifications_read(self, user_id: str, notification_ids: list[str] | None = None) -> None:
         """Mark a user's notifications read: the given ids, or all of them when `notification_ids` is None."""
@@ -16250,7 +16256,7 @@ class PostgresDB:
         rows = self.execute_query(
             f"""
             SELECT p.overall_pick, p.round, p.slot_id, p.release_card_id, p.source_card_id, p.is_auto, p.picked_at,
-                   r.roster_position, {card_columns}
+                   r.roster_position, r.card_source, {card_columns}
               FROM internal.league_draft_pick p
               -- WHERE THE CARD SITS ON ITS TEAM NOW (THE OWNER MAY HAVE MOVED IT SINCE THE PICK)
               LEFT JOIN internal.league_team lt ON lt.season_id = p.season_id AND lt.slot_id = p.slot_id
@@ -16345,55 +16351,59 @@ class PostgresDB:
     _LEAGUE_POOL_CHEAPEST_CARDS = 60
     _LEAGUE_POOL_SPREAD_CARDS = 60
 
-    def _league_pool_source(self, pool: 'LeagueCardPool', card_ids: list[str] | None = None) -> tuple[sql.Composable, list]:
-        """FROM subquery (aliased `c`) of every card `pool` draws from, before its player filters, each with
+    def _league_pool_source(self, part: 'CardPoolPart', card_ids: list[str] | None = None) -> tuple[sql.Composable, list]:
+        """FROM subquery (aliased `c`) of every card `part` takes, before its player filters, each with
         its `pool_card_id` (the id a pick and a roster slot hold), `pool_source_id` (the archived card behind
         it) and `pool_points`. `card_ids` looks up just those cards instead, two-way sides included and
         whether or not they're in the pool, with that in `in_pool_source`."""
-        match pool.source:
+        match part.source:
             case 'RELEASE':
                 where, values = ("rc.id::text = ANY(%s)", [card_ids]) if card_ids is not None else \
-                                ("rc.edition_id = ANY(%s::uuid[]) AND rc.retired_at IS NULL", [pool.edition_ids])
+                                ("rc.edition_id = ANY(%s::uuid[]) AND rc.retired_at IS NULL", [part.edition_ids])
                 return sql.SQL(f"""(
                     SELECT card.*, rc.id::text AS pool_card_id, COALESCE(rc.source_card_id, rc.id::text) AS pool_source_id, card.points AS pool_points,
                            (rc.edition_id = ANY(%s::uuid[]) AND rc.retired_at IS NULL) AS in_pool_source
                       FROM internal.release_cards rc
                      CROSS JOIN LATERAL jsonb_populate_record(NULL::card_bot, rc.card_snapshot || jsonb_build_object('id', rc.id::text)) AS card
                      WHERE {where}
-                ) c"""), [pool.edition_ids, *values]
+                ) c"""), [part.edition_ids, *values]
             case 'BOT' | 'WOTC':
-                is_bot = pool.source == 'BOT'
-                table, points = ("card_bot", "COALESCE(cards.side_points, cards.points)") if is_bot else ("card_wotc", "cards.points")
+                is_bot = part.source == 'BOT'
+                # A RELEASE CARD'S SOURCE ID HAS NO SET ON IT, SO NEITHER DOES A BOT CARD'S: THEY HAVE TO MATCH
+                table, points, source_id = ("card_bot", "COALESCE(cards.side_points, cards.points)", "cards.id") if is_bot else ("card_wotc", "cards.points", "cards.card_id")
                 if card_ids is not None:
                     where, values = "cards.card_id = ANY(%s)", [card_ids]
                 else:
-                    where = f"cards.showdown_set = %s{f' AND cards.{self.SINGLE_ROLE_CARDS_CLAUSE}' if is_bot else ''}"
-                    values = [pool.showdown_set]
+                    where = f"cards.showdown_set = ANY(%s){f' AND cards.{self.SINGLE_ROLE_CARDS_CLAUSE}' if is_bot else ''}"
+                    values = [list(part.showdown_sets)]
                 return sql.SQL(f"""(
-                    SELECT cards.*, cards.card_id AS pool_card_id, cards.card_id AS pool_source_id, {points} AS pool_points,
-                           cards.showdown_set = %s AS in_pool_source
+                    SELECT cards.*, cards.card_id AS pool_card_id, {source_id}::text AS pool_source_id, {points} AS pool_points,
+                           cards.showdown_set = ANY(%s) AS in_pool_source
                       FROM {table} cards WHERE {where}
-                ) c"""), [pool.showdown_set, *values]
+                ) c"""), [list(part.showdown_sets), *values]
             case _:
-                raise ValueError(f"Unknown league card pool source: {pool.source}")
+                raise ValueError(f"Unknown league card pool source: {part.source}")
 
-    def _league_pool_filters(self, pool: 'LeagueCardPool') -> tuple[sql.Composable, list]:
-        """`pool`'s player restrictions as one condition on `c`."""
-        clauses, values = self._card_list_filter_clauses(pool.source.lower(), dict(pool.filters))
+    def _league_pool_filters(self, part: 'CardPoolPart') -> tuple[sql.Composable, list]:
+        """`part`'s player restrictions as one condition on `c`."""
+        clauses, values = self._card_list_filter_clauses(part.source.lower(), dict(part.filters))
         return sql.SQL(" AND ").join([sql.SQL("TRUE"), *clauses]), values
 
     def count_league_card_pool(self, pool: 'LeagueCardPool') -> int:
         """How many cards a league could draft from `pool`, or players when each can only go once."""
         if not self.connection:
             return 0
-        source, source_values = self._league_pool_source(pool)
-        filters, filter_values = self._league_pool_filters(pool)
         column = "COALESCE(c.bref_id, c.pool_card_id)" if pool.one_card_per_player else "c.pool_source_id"
+        selects, values = [], []
+        for part in pool.parts:
+            source, source_values = self._league_pool_source(part)
+            filters, filter_values = self._league_pool_filters(part)
+            selects.append(sql.SQL("SELECT DISTINCT {column}::text FROM {source} WHERE {filters}").format(
+                column=sql.SQL(column), source=source, filters=filters))
+            values += source_values + filter_values
+        # UNION DROPS WHAT TWO SOURCES SHARE: A PLAYER, OR A RELEASE'S COPY OF A BOT CARD
         rows = self.execute_query(
-            sql.SQL("SELECT COUNT(DISTINCT {column}) AS card_count FROM {source} WHERE {filters}").format(
-                column=sql.SQL(column), source=source, filters=filters),
-            tuple(source_values + filter_values),
-        )
+            sql.SQL("SELECT COUNT(*) AS card_count FROM ({cards}) cards").format(cards=sql.SQL(" UNION ").join(selects)), tuple(values))
         return rows[0]['card_count'] if rows else 0
 
     def fetch_league_draft_card(self, card_id: str, pool: 'LeagueCardPool') -> dict | None:
@@ -16402,13 +16412,16 @@ class PostgresDB:
         return card if card and card['is_in_pool'] and not card['is_two_way_card'] else None
 
     def fetch_league_cards(self, pool: 'LeagueCardPool', card_ids: list[str]) -> list[dict]:
-        """Draft fields for each of `card_ids` from `pool`'s card source, with `is_in_pool` for whether the
-        league's set and restrictions allow it."""
+        """Draft fields for each of `card_ids` found in `pool`'s card sources, with its `card_source` and `is_in_pool` for
+        whether the league's sets and restrictions allow it."""
         if not self.connection or not card_ids:
             return []
-        source, source_values = self._league_pool_source(pool, card_ids=list(card_ids))
-        filters, filter_values = self._league_pool_filters(pool)
-        return [dict(row) for row in self.execute_query(
+        return [card for part in pool.parts for card in self._fetch_league_cards(part, list(card_ids))]
+
+    def _fetch_league_cards(self, part: 'CardPoolPart', card_ids: list[str]) -> list[dict]:
+        source, source_values = self._league_pool_source(part, card_ids=card_ids)
+        filters, filter_values = self._league_pool_filters(part)
+        return [{**row, 'card_source': part.source} for row in self.execute_query(
             sql.SQL("""
                 SELECT DISTINCT ON (c.pool_card_id) {columns}, c.year::text AS year, c.team, {is_two_way} AS is_two_way_card,
                        COALESCE(c.in_pool_source AND {filters}, FALSE) AS is_in_pool
@@ -16416,28 +16429,35 @@ class PostgresDB:
                  ORDER BY c.pool_card_id
             """).format(
                 columns=sql.SQL(self._LEAGUE_DRAFT_CARD_COLUMNS), source=source, filters=filters,
-                is_two_way=sql.SQL("FALSE" if pool.source == 'WOTC' else "COALESCE(c.is_two_way_card, FALSE)"),
+                is_two_way=sql.SQL("FALSE" if part.source == 'WOTC' else "COALESCE(c.is_two_way_card, FALSE)"),
             ),
             tuple(filter_values + source_values),
         )]
 
     def fetch_league_card_pool(self, season_id: str | None, pool: 'LeagueCardPool') -> list[dict]:
         """`pool`'s cards not drafted yet this season (nor any card of a drafted player, when each can only
-        go once), one row per source card (a card in several editions appears once). Draft fields only, no
-        `card_data`. `season_id` None = the whole pool, before any season exists.
+        go once), one row per source card (a card in several editions appears once, and a release's copy of a Bot card stands in
+        for it). Draft fields and `card_source` only, no `card_data`. `season_id` None = the whole pool, before any season exists.
 
         A Bot or WOTC pool is thinned to the cards worth planning with (see `_LEAGUE_POOL_TOP_CARDS`);
         check a single card with `fetch_league_draft_card`."""
         if not self.connection:
             return []
-        source, source_values = self._league_pool_source(pool)
-        filters, filter_values = self._league_pool_filters(pool)
+        cards: dict[str, dict] = {}
+        for part in sorted(pool.parts, key=lambda part: part.source != 'RELEASE'):
+            for card in self._fetch_league_card_pool(season_id, part, pool.one_card_per_player):
+                cards.setdefault(card['source_card_id'], card)
+        return list(cards.values())
+
+    def _fetch_league_card_pool(self, season_id: str | None, part: 'CardPoolPart', one_card_per_player: bool) -> list[dict]:
+        source, source_values = self._league_pool_source(part)
+        filters, filter_values = self._league_pool_filters(part)
         drafted = "SELECT {column} FROM internal.league_draft_pick p WHERE p.season_id = %s::uuid AND {column} IS NOT NULL"
         conditions = [
             f"c.pool_card_id NOT IN ({drafted.format(column='p.release_card_id::text')})",
             f"c.pool_source_id NOT IN ({drafted.format(column='p.source_card_id')})",
         ]
-        if pool.one_card_per_player:
+        if one_card_per_player:
             player_ids = drafted.format(column="p.card_data->>'bref_id'")
             conditions.append(f"(c.bref_id IS NULL OR c.bref_id NOT IN ({player_ids}))")
         rows = self.execute_query(
@@ -16461,9 +16481,9 @@ class PostgresDB:
             """).format(columns=sql.SQL(self._LEAGUE_DRAFT_CARD_COLUMNS), source=source, filters=filters,
                         undrafted=sql.SQL(" AND ".join(conditions))),
             tuple(source_values + filter_values + [season_id] * len(conditions)
-                  + [pool.source == 'RELEASE', self._LEAGUE_POOL_TOP_CARDS, self._LEAGUE_POOL_CHEAPEST_CARDS, self._LEAGUE_POOL_SPREAD_CARDS]),
+                  + [part.source == 'RELEASE', self._LEAGUE_POOL_TOP_CARDS, self._LEAGUE_POOL_CHEAPEST_CARDS, self._LEAGUE_POOL_SPREAD_CARDS]),
         )
-        return [dict(row) for row in rows]
+        return [{**row, 'card_source': part.source} for row in rows]
 
     def get_league_roster_slots(self, season_id: str) -> list[dict]:
         """Every league team's current roster slots this season (slot_id, card_id, roster_position),
@@ -16494,7 +16514,7 @@ class PostgresDB:
         'RELEASE': f"""rc.id, rc.source_card_id, {_RELEASE_CARD_DATA_COLUMN}, %s
                           FROM {_RELEASE_CARD_DATA_FROM}
                          WHERE rc.id = %s::uuid AND {_RELEASE_CARD_DATA_COLUMN} IS NOT NULL""",
-        'BOT': """d.id, d.id, d.card_data, %s
+        'BOT': """d.id, regexp_replace(d.id, '-[^-]+$', ''), d.card_data, %s
                           FROM internal.dim_card d
                          WHERE d.id = %s AND d.card_data IS NOT NULL""",
         'WOTC': """w.card_id, w.card_id, w.card_data, %s

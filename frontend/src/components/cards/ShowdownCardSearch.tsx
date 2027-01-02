@@ -25,6 +25,7 @@ import { Modal } from "../shared/Modal";
 import PinnedFooterScrollArea from "../shared/PinnedFooterScrollArea";
 import { PanelCloseContext, type PanelClose } from "../shared/panelClose";
 import { CARD_STYLE_DEFAULTS } from "../releases/editionStyle";
+import { wotcReleaseLabels, type WotcSetExpansion } from "../../domain/wotcReleases";
 import { useSiteSettings } from "../shared/SiteSettingsContext";
 import { showdownSets } from '../../functions/showdownSets';
 import { SetBadge } from '../shared/SetBadge';
@@ -330,6 +331,8 @@ export interface FilterSelections {
     // Showdown set filtering
     showdown_set?: string[];
     expansion?: string[];
+    /** Expansions allowed per set, like "2003-BS". Only ever set by a league's or team's rules, not picked here */
+    set_expansion?: string[];
     edition?: string[];
 
     // WBC
@@ -470,6 +473,7 @@ const FILTER_AVAILABILITY: FilterAvailability = {
 
     // Expansion and edition filters - only for WOTC
     expansion: [CardSource.WOTC],
+    set_expansion: [CardSource.WOTC],
     edition: [CardSource.WOTC],
     showdown_set: [CardSource.WOTC],
 
@@ -1198,8 +1202,10 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
 
     // Clean filters when source changes to remove unavailable filters
     useEffect(() => {
-        const cleanedFilters = cleanFiltersForSource(filters, source);
-        const cleanedForEditing = cleanFiltersForSource(filtersForEditing, source);
+        // A league's or team's limits stay, even ones there's no filter for here (AL cards only, in WOTC)
+        const locked = Object.fromEntries(Object.entries(seededDefaultFilters).filter(([key]) => lockedFilterKeys.has(key)));
+        const cleanedFilters = { ...cleanFiltersForSource(filters, source), ...locked };
+        const cleanedForEditing = { ...cleanFiltersForSource(filtersForEditing, source), ...locked };
         
         // Only update if there are actual changes
         if (JSON.stringify(cleanedFilters) !== JSON.stringify(filters)) {
@@ -1645,6 +1651,8 @@ export default function ShowdownCardSearch({ className, verticalOffset='22', sou
 
         // Shown by the edition picker in the search bar instead of as a chip
         if (key === 'release_edition_id') return undefined;
+
+        if (key === 'set_expansion') return { label: 'Expansions', value: wotcReleaseLabels({ set_expansion: value as WotcSetExpansion[] }).join(', ') };
 
         if (key === 'year') return { label: 'Years', value: (value as string[]).join(', ') };
 

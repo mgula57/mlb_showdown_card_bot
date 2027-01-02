@@ -9,6 +9,7 @@ import { Plate } from '../shared/Plate';
 import { SetBadgeRow } from '../shared/SetBadge';
 import { LeagueColorRule, LeagueMark } from './LeagueLook';
 import { COMMISSIONER_ROLE_LABEL, SEASON_STATUS_LABEL, commissionerRole, readyCount, seasonName, waitingLabel } from './leagueUi';
+import { leagueSets } from './ruleHelpers';
 import { TestSeasonPlate } from './season/SeasonLabel';
 
 /** Tile frame shared by LeagueItem and its skeleton. It fills its grid cell, since the pennant
@@ -81,7 +82,7 @@ export function LeagueItem({ league, userId, isJoinable = false, onClick }: Leag
                         {league.current_season_is_test && <span className="inline-flex bg-(--background-secondary)"><TestSeasonPlate /></span>}
                         {myRole && <Plate variant="outline" size="sm" className="bg-(--background-secondary)">{COMMISSIONER_ROLE_LABEL[myRole]}</Plate>}
                     </div>
-                    <SetBadgeRow sets={[league.showdown_set]} />
+                    <SetBadgeRow sets={leagueSets(league)} />
                 </div>
                 <PennantRow league={league} myTeamId={myTeam?.team_id ?? null} />
             </div>

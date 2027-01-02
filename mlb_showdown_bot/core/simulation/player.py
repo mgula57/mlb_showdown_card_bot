@@ -244,7 +244,7 @@ class SimPitcher(SimPlayer):
     start_inning: Union[int, float, None] = None
     end_inning: Union[int, float, None] = None
     runs_allowed: int = 0
-    # BATTERS WALKED THIS GAME, INTENTIONAL WALKS ASIDE. ONLY `GameRules.reliever_walks_per_ip` READS IT
+    # BATTERS WALKED THIS GAME, INTENTIONAL WALKS ASIDE. ONLY `GameRules.walks_per_ip` READS IT
     walks_allowed: int = 0
     # A RELIEVER WHO NEEDED REST BUT CAN PITCH ANYWAY, AT IP 0 (`TiredRelieverRule.PITCH`). SET BEFORE EACH GAME
     is_short_of_rest: bool = False
@@ -278,8 +278,8 @@ class SimPitcher(SimPlayer):
         """Taken off the pitch total for fatigue: 1 for each inning he has pitched in past his IP,
         as the tabletop rulebook plays it. The inning he's pitching now counts, and so does the
         inning he entered, however many outs it already had (an IP 6 starter is at -3 in the 9th;
-        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). A reliever can lose
-        more an inning (`GameRules.reliever_control_loss`). Who pays it is the
+        an IP 1 reliever who got the last out of the 7th is at -1 in the 8th). The rules can
+        take more an inning (`GameRules.tired_control_loss`). Who pays it is the
         game's rules (`GameRules.fatigue`, `Game.pitcher_fatigue`): by default only a club a person
         manages, since the sim's own manager pulls a tired pitcher before it matters."""
         # THE EPSILON KEEPS A TAKEOVER'S DERIVED START (`inning_num_full - real IP`, SEE models.py)
@@ -287,7 +287,7 @@ class SimPitcher(SimPlayer):
         entry_inning = int(self.start_inning + 1e-6) if self.start_inning else 1
         innings_pitched_in = inning.inning - entry_inning + 1
         innings_over = max(0, innings_pitched_in - self.effective_ip(rules))
-        return innings_over if self.is_starter else rules.reliever_control_loss.control_lost(innings_over)
+        return rules.tired_control_loss.control_lost(innings_over)
 
     def effective_ip(self, rules: GameRules = SEASON_RULES) -> int:
         """His IP less 1 for every 3 runs charged to him (the rulebook's expert innings pitched),
@@ -299,10 +299,8 @@ class SimPitcher(SimPlayer):
 
     def _ip_lost(self, rules: GameRules, run_leash: int = 0) -> int:
         """Innings of IP his runs (past any `run_leash`) and walks have cost him this game."""
-        runs, runs_per_ip, walks_per_ip = max(0, self.runs_allowed - run_leash), _RUNS_PER_INNING, 0
-        if not self.is_starter:
-            runs_per_ip, walks_per_ip = rules.reliever_runs_per_ip, rules.reliever_walks_per_ip
-        return (runs // runs_per_ip if runs_per_ip else 0) + (self.walks_allowed // walks_per_ip if walks_per_ip else 0)
+        runs = max(0, self.runs_allowed - run_leash)
+        return (runs // rules.runs_per_ip if rules.runs_per_ip else 0) + (self.walks_allowed // rules.walks_per_ip if rules.walks_per_ip else 0)
 
     @property
     def is_starter(self) -> bool:
@@ -320,7 +318,7 @@ class SimPitcher(SimPlayer):
           slack: Extra runs the situation earns a starter (`SimTeam.starter_slack`). None judges him
             by his runs alone. Neither this nor `run_leash` means anything for a reliever.
           dominant_start_chance: The chance each batter that a starter who's dealing stays in past his IP.
-          rules: What runs and walks cost a reliever. One short of rest still pitches to his card's IP,
+          rules: What runs and walks cost him. A reliever short of rest still pitches to his card's IP,
             or he'd be pulled as soon as he came in.
         """
         ip_pitched = self.innings_pitched(inning)

@@ -43,11 +43,13 @@ export type AppNotification = {
 /** The panel's two lists: `open` is unread, `cleared` is read. */
 export type NotificationStatus = 'open' | 'cleared';
 
-export type NotificationPage = {
+/** The unread count, and when the newest unread one arrived (null without any). */
+export type UnreadSummary = { unread_count: number; latest_unread_at: string | null };
+
+export type NotificationPage = UnreadSummary & {
     notifications: AppNotification[];
     /** Pass back as `cursor` for the next page, or null at the end. */
     next_cursor: string | null;
-    unread_count: number;
 };
 
 /** What a user can turn off (`NotificationGroup` on the server). Everything is on until turned off. */
@@ -102,13 +104,13 @@ export function fetchNotifications(token: string, status: NotificationStatus, cu
     return request(withCursor(`/notifications?status=${status}`, cursor), { headers: authHeaders(token) }, "Couldn't load notifications.");
 }
 
-/** The unread count, and the Realtime topic that pings when it changes (null when the server only supports polling). */
-export function fetchUnreadNotificationCount(token: string): Promise<{ unread_count: number; realtime_topic: string | null }> {
+/** The unread summary, and the Realtime topic that pings when it changes (null when the server only supports polling). */
+export function fetchUnreadNotificationCount(token: string): Promise<UnreadSummary & { realtime_topic: string | null }> {
     return request('/notifications/unread_count', { headers: authHeaders(token) }, "Couldn't load notifications.");
 }
 
-/** Marks the given notifications read, or all of them without `ids`. Returns the new unread count. */
-export function markNotificationsRead(token: string, ids?: string[]): Promise<{ unread_count: number }> {
+/** Marks the given notifications read, or all of them without `ids`. Returns the new unread summary. */
+export function markNotificationsRead(token: string, ids?: string[]): Promise<UnreadSummary> {
     return request('/notifications/read', {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },

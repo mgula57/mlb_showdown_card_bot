@@ -21,11 +21,11 @@ export type GameRules = {
     starter_hook: "situation" | "runs";
     /** Who starts: strictly the next man up, or the best one who's rested. */
     rotation: "turn" | "rest";
-    /** Control a reliever loses for each inning past his IP. `rising` is 1, then 2 for each one after. */
-    reliever_control_loss: "one" | "rising" | "two" | "three";
-    /** Runs, and walks, that each cost a reliever 1 IP for the game. 0 is never. */
-    reliever_runs_per_ip: number;
-    reliever_walks_per_ip: number;
+    /** Control a pitcher loses for each inning past his IP. `rising` is 1, then 2 for each one after. */
+    tired_control_loss: "one" | "rising" | "two" | "three";
+    /** Runs, and walks, that each cost a pitcher 1 IP for the game. 0 is never. */
+    runs_per_ip: number;
+    walks_per_ip: number;
     /** Innings over the last `reliever_innings_days` days that sit a reliever. 0 is no limit. */
     reliever_innings_limit: number;
     reliever_innings_days: number;
@@ -73,13 +73,19 @@ const GAME_KIND_LABELS: Record<GameKind, string> = {
 export type RuleChoices = Record<string, RuleValue>;
 
 /** The groups an editor shows the rules in (`RuleSection`). */
-export type RuleSectionKey = "cards" | "pitching" | "bullpen" | "bases" | "dice" | "substitutions";
+export type RuleSectionKey = "cards" | "pitching" | "bases" | "substitutions" | "rotation" | "bullpen_rest" | "days_off" | "managing" | "dice";
+
+/** What an editor puts a section under (`RulePart`): one game's rules, what carries between games, and
+ *  how the sim manages and rolls. */
+export type RulePart = { key: "in_game" | "between_games" | "sim_only"; label: string };
+
+export type RuleSection = { key: RuleSectionKey; label: string; part: RulePart; rules: RuleDescriptor[] };
 
 /** A rule players choose, as the editor shows it (`RuleDescriptor`). The catalog comes sorted by
  *  section. */
 export type RuleDescriptor = {
     key: string;
-    section: { key: RuleSectionKey; label: string };
+    section: Omit<RuleSection, "rules">;
     label: string;
     description: string;
     /** What it does in a few words, for a tile showing its value. */
@@ -125,14 +131,25 @@ export const changedRuleKeys = (catalog: RuleDescriptor[], choices: RuleChoices)
     catalog.filter((rule) => isRuleChanged(rule, choices)).map((rule) => rule.key);
 
 /** The catalog's rules grouped by section, in the catalog's order. */
-export function rulesBySection(catalog: RuleDescriptor[]): { key: RuleSectionKey; label: string; rules: RuleDescriptor[] }[] {
-    const sections: { key: RuleSectionKey; label: string; rules: RuleDescriptor[] }[] = [];
+export function rulesBySection(catalog: RuleDescriptor[]): RuleSection[] {
+    const sections: RuleSection[] = [];
     for (const rule of catalog) {
         const last = sections[sections.length - 1];
         if (last?.key === rule.section.key) last.rules.push(rule);
         else sections.push({ ...rule.section, rules: [rule] });
     }
     return sections;
+}
+
+/** The catalog's sections by the part they're in. */
+export function sectionsByPart(catalog: RuleDescriptor[]): { part: RulePart; sections: RuleSection[] }[] {
+    const parts: { part: RulePart; sections: RuleSection[] }[] = [];
+    for (const section of rulesBySection(catalog)) {
+        const last = parts[parts.length - 1];
+        if (last?.part.key === section.part.key) last.sections.push(section);
+        else parts.push({ part: section.part, sections: [section] });
+    }
+    return parts;
 }
 
 /** The rules chosen for any of `gameKinds`, with only the options those games offer. */

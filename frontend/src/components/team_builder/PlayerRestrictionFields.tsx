@@ -3,8 +3,7 @@ import { fetchTeamHierarchy, type TeamHierarchyRecord } from '../../api/card_db/
 import { TeamHierarchy } from '../cards/TeamHierarchy';
 import FormEnabler from '../customs/FormEnabler';
 import RangeFilter from '../customs/RangeFilter';
-import { choiceClass } from '../shared/choiceStyles';
-import { FIELD_LABEL_CLASS } from '../shared/fieldStyles';
+import { MultiChoiceRow } from '../shared/MultiChoiceRow';
 import { HAND_OPTIONS, cleanPlayerFilters, type PlayerFilters } from '../../domain/playerFilters';
 
 type PlayerRestrictionFieldsProps = {
@@ -24,7 +23,6 @@ export function PlayerRestrictionFields({ filters, onChange, hasSampleSizes = tr
     }, []);
 
     const update = (patch: PlayerFilters) => onChange(cleanPlayerFilters({ ...filters, ...patch }));
-    const hands = filters.hand ?? [];
     const excludesSmallSamples = filters.include_small_sample_size?.[0] === 'false';
 
     return (
@@ -45,23 +43,13 @@ export function PlayerRestrictionFields({ filters, onChange, hasSampleSizes = tr
                 onLeagueChange={league => update({ league })}
                 onTeamChange={team => update({ team })}
             />
-            <div className="flex flex-wrap gap-2 col-span-full">
-                <div className={`w-full ${FIELD_LABEL_CLASS}`}>Bats</div>
-                {HAND_OPTIONS.map(({ value, label }) => {
-                    const isActive = hands.includes(value);
-                    return (
-                        <button
-                            key={value}
-                            type="button"
-                            aria-pressed={isActive}
-                            onClick={() => update({ hand: isActive ? hands.filter(hand => hand !== value) : [...hands, value] })}
-                            className={choiceClass(isActive, 'sm')}
-                        >
-                            {label}
-                        </button>
-                    );
-                })}
-            </div>
+            <MultiChoiceRow
+                className="col-span-full"
+                label="Bats"
+                options={HAND_OPTIONS.map(({ value, label }) => ({ id: value, label }))}
+                values={filters.hand ?? []}
+                onChange={hand => update({ hand })}
+            />
             {hasSampleSizes && (
                 <FormEnabler
                     className="col-span-full"

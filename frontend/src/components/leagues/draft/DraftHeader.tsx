@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { FullScreenTopBar } from '../../shared/FullScreenPage';
-import { FaAnglesLeft, FaAnglesRight, FaDisplay, FaPersonWalkingArrowRight, FaRobot, FaSpinner, FaTrophy } from 'react-icons/fa6';
+import { FaAnglesLeft, FaAnglesRight, FaDisplay, FaRobot, FaSpinner, FaTrophy } from 'react-icons/fa6';
 import { TeamChip } from '../../shared/TeamChip';
 import type { DraftState, LeagueTeam } from '../../../api/leagues';
 import { leagueTeamIdentity } from '../leagueUi';
@@ -10,6 +10,7 @@ import { CAPS_LABEL_CLASS } from '../../shared/fieldStyles';
 
 const SECONDARY_SM = buttonClass('secondary', 'sm');
 import { shortName, type DraftView } from './draftView';
+import { StepAwayButton } from './StepAwayButton';
 
 type DraftTopBarProps = {
     leading: ReactNode;
@@ -96,11 +97,9 @@ export function DraftClock({ draft, view, isCommissioner, autoPicking, onAutoPic
                 <button type="button" onClick={onOpenBigBoard} className={`${SECONDARY_SM} max-md:hidden`}>
                     <FaDisplay /> Big Board
                 </button>
-                {/* Phones hand over from the Teams tab - there's no room for it here */}
+                {/* Phones have it in the teams sheet - there's no room for it here */}
                 {onHandToCpu && !isComplete && !isCpuPickingForMe && (
-                    <button type="button" onClick={onHandToCpu} disabled={handingToCpu || autoPicking} className={`${SECONDARY_SM} max-md:hidden`} title="The CPU makes all your picks until you take over again">
-                        {handingToCpu ? <FaSpinner className="animate-spin" /> : <FaPersonWalkingArrowRight />} Step away
-                    </button>
+                    <StepAwayButton onClick={onHandToCpu} isSaving={handingToCpu} disabled={autoPicking} className="max-md:hidden" />
                 )}
                 {canAutoPick && (
                     <button type="button" onClick={onAutoPick} disabled={autoPicking} className={SECONDARY_SM} title={isMyTurn ? 'Let the CPU pick for you' : `Auto-pick for ${onTheClock?.display_name}`}>

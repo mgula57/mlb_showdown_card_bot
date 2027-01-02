@@ -186,8 +186,10 @@ export function LeagueTeamsTab({ state, token, userId, accoladesFor, onStateChan
             ...(canRemove ? [{ label: isLeaving ? 'Leave league' : 'Remove team', icon: isLeaving ? <FaXmark /> : <FaUserMinus />, isDanger: true, onSelect: () => handleRemove(slot) }] : []),
         ];
 
+        const preview = team && previews?.get(team.team_id);
         const status = (slot.is_cpu_controlled || canPickCpuTeam) && !entry ? (isDraft ? 'CPU drafting' : 'CPU builds')
-            : isEnteringTeams && slot.user_id && !entry ? 'No team yet' : undefined;
+            : isEnteringTeams && slot.user_id && !entry ? 'No team yet'
+            : state.season?.status === 'drafting' && !preview?.is_full ? 'Drafting' : undefined;
         return (
             <LeagueTeamTile
                 key={slot.slot_id}
@@ -195,7 +197,7 @@ export function LeagueTeamsTab({ state, token, userId, accoladesFor, onStateChan
                 isMine={isMe}
                 team={team}
                 teamPath={team && canViewTeams ? leagueTeamPath(league.league_id, team.team_id) : undefined}
-                preview={team && previews?.get(team.team_id)}
+                preview={preview}
                 onVisible={loadImages}
                 role={[role && COMMISSIONER_ROLE_LABEL[role], !slot.user_id && 'CPU'].filter(Boolean).join(' · ') || 'Member'}
                 status={status}

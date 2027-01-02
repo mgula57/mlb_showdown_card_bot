@@ -59,6 +59,7 @@ class FakeDB:
     def get_league_entries(self, league_id): return [{'slot_id': 's0', 'team_id': ENTERED}]
     def get_league_team_context(self, team_id): return {'league_id': 'league-1'} if team_id == PLAYED else None
     def get_league_cards(self, league_id, card_ids): return {card_id: {'from': 'kept'} for card_id in card_ids}
+    def get_team_roster_cards(self, team_id): return [(s['card_source'], s['card_id']) for s in ROSTER]
     def fetch_cards_for_roster_slots(self, slots): return {s['card_id']: 'current' for s in slots}
     def get_league_card_images(self, team_ids): return self.saved
     def get_league_card_image_paths(self, card_ids): return {c: p for c, p in self.made.items() if c in card_ids}

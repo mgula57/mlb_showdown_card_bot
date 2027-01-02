@@ -51,7 +51,8 @@ export function DraftBigBoard({ leagueId, token, onExit }: Props) {
     const seasonNumber = league?.season?.season_number ?? null;
     const { data } = useLeagueDraft(token, leagueId, seasonNumber);
     const draft = data?.draft ?? null;
-    const view = useMemo(() => (draft ? draftView(draft, []) : null), [draft]);
+    const showdownSet = league?.league.showdown_set ?? '';
+    const view = useMemo(() => (draft ? draftView(draft, [], showdownSet) : null), [draft, showdownSet]);
     const settings = league?.league.settings ?? null;
     const pickSlots = useMemo(
         () => (settings ? draft?.picks ?? [] : []).map(pick => pickCardRef(pick, settings!)),

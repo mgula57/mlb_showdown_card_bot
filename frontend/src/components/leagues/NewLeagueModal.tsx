@@ -6,8 +6,8 @@ import { useSiteSettings } from '../shared/SiteSettingsContext';
 import { useLeagueLookDraft } from '../../hooks/useLeagueLookDraft';
 import { useReleaseEditionOptions } from '../../hooks/useReleaseEditionOptions';
 import { createLeague, DEFAULT_LEAGUE_SETTINGS, type LeagueAccess, type LeagueRulesSnapshot, type LeagueState } from '../../api/leagues';
-import { VISIBILITY_LABEL, errorMessage, leaguePoolSource } from './leagueUi';
-import { availableSet, leagueRulesProblems } from './ruleHelpers';
+import { VISIBILITY_LABEL, errorMessage, leaguePoolSources } from './leagueUi';
+import { cardPoolPayload, leagueRulesProblems } from './ruleHelpers';
 import { CpuFillField } from './CpuFillField';
 import { LeagueAccessFields } from './LeagueAccessFields';
 import { LeagueLookFields } from './LeagueLookFields';
@@ -36,7 +36,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
     const [error, setError] = useState<string | null>(null);
 
     const { settings, edition_ids: editionIds } = rules;
-    const isReleasePool = leaguePoolSource(settings) === 'RELEASE';
+    const isReleasePool = leaguePoolSources(settings).includes('RELEASE');
     // Shown by the Create button, since the section with the field may be closed
     const problems = leagueRulesProblems(rules, { visibility: access.visibility, editionOptions });
     const canCreate = name.trim().length > 0 && (!isReleasePool || editionIds.length > 0) && problems.length === 0 && !creating;
@@ -49,8 +49,7 @@ export function NewLeagueModal({ token, onCreated, onClose }: Props) {
         try {
             league = await createLeague(token, {
                 name: name.trim(),
-                ...(isReleasePool ? { edition_ids: editionIds } : { showdown_set: availableSet(settings, rules.showdown_set) }),
-                settings,
+                ...cardPoolPayload(rules),
                 ...access,
                 ...look.colors,
                 display_name: displayName.trim() || undefined,

@@ -57,6 +57,7 @@ def card_row(card_id: str, position: str, points: float, edition: str = EDITION_
         'player_type': 'PITCHER' if is_pitcher else 'HITTER',
         'positions_and_defense': {position: 0},
         'is_small_sample_size': False,
+        'card_source': 'RELEASE',
         'edition_id': edition,
         'bref_id': player or f"player-{card_id}",
     }

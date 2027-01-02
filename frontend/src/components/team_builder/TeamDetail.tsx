@@ -54,6 +54,7 @@ import PointsEstimateComparison from '../cards/card_elements/PointsEstimateCompa
 import { CardItemCompactFromCardDatabaseRecord } from '../cards/CardItemCompact';
 import { SetBadge } from '../shared/SetBadge';
 import { TEAM_CARD_SOURCES, activeSources, allowedSetsForSource } from '../../domain/teamSets';
+import { playerFiltersFor } from '../../domain/playerFilters';
 import { effectiveBenchBullpenMinimums, benchBullpenSlotCounts, getEligiblePositions, expandCardPositions, activeRotationRoles, teamTwoWayPtsMultiplier, twoWayPtsMultipliers } from '../../domain/roster';
 import { ToastMessage } from '../shared/ToastMessage';
 import { Modal } from '../shared/Modal';
@@ -536,12 +537,10 @@ export function TeamDetail({ team, onSave, onBack, onReload, token, readOnly = f
     // Set restrictions are per card source, so the draft panel's filters follow the active tab.
     const { allowed_sets, allowed_sets_by_source, player_filters } = draft;
     // Team-settings player restrictions + allowed sets — locked, the drafter can't clear these.
-    // Player restrictions (team/bats/etc.) only make sense against Showdown Bot's generated
-    // pool — WOTC's card pool is fixed and historical, so those filters don't apply to it.
     const teamRestrictionFilters = useMemo(() => {
         const sets = allowedSetsForSource({ allowed_sets, allowed_sets_by_source }, draftSource);
         return {
-            ...(draftSource === CardSource.BOT ? (player_filters ?? {}) : {}),
+            ...(draftSource === CardSource.CUSTOM ? {} : playerFiltersFor(draftSource, player_filters)),
             ...(sets.length ? { showdown_set: sets } : {}),
         };
     }, [draftSource, allowed_sets, allowed_sets_by_source, player_filters]);

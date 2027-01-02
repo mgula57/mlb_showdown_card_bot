@@ -12,6 +12,8 @@ type Props = {
     /** `lg` heads a team's field view; `md` is a row in a list of teams. */
     size?: 'md' | 'lg';
     isOnTheClock?: boolean;
+    /** Only what's left under the cap, in total and per pick, where there's no height for the rest. */
+    isCapBrief?: boolean;
 };
 
 const SIZES = {
@@ -22,7 +24,7 @@ const SIZES = {
 /** A drafting team at a glance: a ring of picks made out of the roster size, its name and
  *  points, what's left under the cap (in total and per pick still to make), and what it owes
  *  under the luxury tax (which lets a team go over the cap). */
-export function DraftTeamSummary({ team, points, picksMade, settings, size = 'md', isOnTheClock = false }: Props) {
+export function DraftTeamSummary({ team, points, picksMade, settings, size = 'md', isOnTheClock = false, isCapBrief = false }: Props) {
     const sizing = SIZES[size];
     const cap = settings.pts_cap;
     const tax = settings.luxury_tax ?? null;
@@ -46,7 +48,7 @@ export function DraftTeamSummary({ team, points, picksMade, settings, size = 'md
             </span>
             <div className="flex flex-col min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                    <TeamChip team={leagueTeamIdentity(team)} size="sm" />
+                    <TeamChip team={leagueTeamIdentity(team)} size="sm" className="shrink-0" />
                     <span className={`${sizing.name} font-display-upright uppercase leading-none truncate`} title={team.name}>{team.name}</span>
                 </div>
                 <span className={`${sizing.meta} font-semibold tabular-nums text-(--text-secondary) truncate`}>
@@ -56,12 +58,12 @@ export function DraftTeamSummary({ team, points, picksMade, settings, size = 'md
             </div>
             {cap && (
                 <div className={`${sizing.cap} shrink-0 text-right font-bold tabular-nums leading-tight`}>
-                    <div className="text-(--text-tertiary)">CAP <span className="text-(--text-primary)">{cap}</span></div>
+                    {!isCapBrief && <div className="text-(--text-tertiary)">CAP <span className="text-(--text-primary)">{cap}</span></div>}
                     <div className="text-(--text-tertiary)">LEFT <span className={isOverCap ? 'text-(--red)' : 'text-(--green)'}>{left}</span></div>
                     {avgLeft !== null && (
                         <div className="text-(--text-tertiary)">AVG <span className={isOverCap ? 'text-(--red)' : 'text-(--text-primary)'}>{avgLeft}</span></div>
                     )}
-                    {cost && tax && (
+                    {!isCapBrief && cost && tax && (
                         <div className="text-(--text-tertiary)" title={`$${tax.buy_in} buy-in + $${cost.tax} luxury tax`}>
                             COST <span className={cost.tax > 0 ? 'text-(--red)' : 'text-(--text-primary)'}>${cost.total}</span>
                         </div>

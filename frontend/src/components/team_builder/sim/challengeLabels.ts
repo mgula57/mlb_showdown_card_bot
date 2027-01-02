@@ -1,4 +1,6 @@
 import type { ChallengeInstance } from '../../../api/sim';
+import type { PlayerFilters } from '../../../domain/playerFilters';
+import { wotcReleaseLabels } from '../../../domain/wotcReleases';
 
 /** Display names for `organization` filter codes. Mirrors `_ORGANIZATION_LABELS` in
  *  core/simulation/challenge_week_report.py. */
@@ -56,6 +58,7 @@ export function playerRestrictionsLabel(pf: Record<string, unknown> | null | und
     if (organization?.length) parts.push(organization.map(o => ORGANIZATION_LABELS[o] ?? o).join('/'));
     const league = pf.league as string[] | undefined;
     if (league?.length) parts.push(league.join('/'));
+    parts.push(...wotcReleaseLabels(pf as PlayerFilters));
     if ((pf.include_small_sample_size as string[] | undefined)?.[0] === 'false') parts.push('No small sample sizes');
     parts.push(...hitterFilterLabels(pf));
     for (const [key, group] of [['min_team_defense_if', 'IF'], ['min_team_defense_of', 'OF']] as const) {

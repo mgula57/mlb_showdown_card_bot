@@ -74,7 +74,7 @@ class FakeEntryDB:
         return [{'year': '2001', **self.cards[i], 'is_in_pool': i not in self.outside} for i in dict.fromkeys(card_ids) if i in self.cards]
 
     def fetch_league_card_pool(self, season_id, card_pool):
-        return [dict(card) for card in self.cards.values()]
+        return [{**card, 'card_source': 'BOT'} for card in self.cards.values()]
 
     def count_league_card_pool(self, card_pool):
         return len(self.cards)
@@ -150,6 +150,26 @@ no_small = {'include_small_sample_size': ['false']}
 check("small samples can be left out of a Bot pool",
       LeagueCardPool.from_settings(LeagueSettings(pool_source='BOT', player_filters=no_small), '2001').filters == no_small)
 check("but not a WOTC one", bool(error(lambda: LeagueSettings(pool_source='WOTC', player_filters=no_small), ValidationError)))
+mixed = LeagueSettings(pool_source='WOTC', wotc_sets=['2004', '2002', '2004'], player_filters={'set_expansion': ['2002-BS', '2002-TD'], 'edition': ['SS']})
+mixed_pool = LeagueCardPool.from_settings(mixed, '2001')
+check("a WOTC pool can mix sets, oldest first", mixed_pool.wotc_sets == ('2002', '2004') and mixed_pool.showdown_set == '2004', str(mixed_pool))
+check("and keep to some expansions and editions", mixed_pool.filters == {'set_expansion': ['2002-BS', '2002-TD'], 'edition': ['SS']})
+check("a WOTC league from before has its one set", LeagueCardPool.from_settings(LeagueSettings(pool_source='WOTC'), '2001').sets_by_source == {'WOTC': ['2001']})
+check("a Bot pool has one set", LeagueCardPool.from_settings(LeagueSettings(pool_source='BOT', wotc_sets=['2002', '2004']), '2001').sets_by_source == {'BOT': ['2001']})
+check("and no expansions", bool(error(lambda: LeagueSettings(pool_source='BOT', player_filters={'set_expansion': ['2003-TD']}), ValidationError)))
+check("an expansion has to name its set", bool(error(lambda: LeagueSettings(pool_source='WOTC', player_filters={'set_expansion': ['TD']}), ValidationError)))
+check("WOTC made no Classic set", bool(error(lambda: LeagueSettings(pool_source='WOTC', wotc_sets=['CLASSIC']), ValidationError)))
+both = LeagueSettings(pool_sources=['WOTC', 'BOT'], wotc_sets=['2003', '2004'], player_filters={**no_small, 'min_year': 2000, 'set_expansion': ['2003-BS']})
+bot_part, wotc_part = LeagueCardPool.from_settings(both, '2001').parts
+check("Bot and WOTC cards can mix, each with its own sets", (bot_part.showdown_sets, wotc_part.showdown_sets) == (('2001',), ('2003', '2004')))
+check("and only the limits it can answer", bot_part.filters == {**no_small, 'min_year': 2000} and wotc_part.filters == {'min_year': 2000, 'set_expansion': ['2003-BS']})
+check("a mix has to name its WOTC sets", bool(error(lambda: LeagueSettings(pool_sources=['BOT', 'WOTC']), ValidationError)))
+check("a draft can mix in releases", LeagueSettings(pool_sources=['RELEASE', 'BOT']).pool_sources == ['BOT', 'RELEASE'])
+check("brought teams can't", bool(error(lambda: LeagueSettings(roster_mode='bring', pool_sources=['BOT', 'RELEASE']), ValidationError)))
+check("one source reads the same either way", LeagueSettings(pool_source='WOTC') == LeagueSettings(pool_sources=['WOTC']))
+one_set = LeagueRules(LeagueSettings(pool_source='WOTC'), '2004')
+check("naming the same set again is no change", not one_set.differs(LeagueRules(LeagueSettings(pool_source='WOTC', wotc_sets=['2004']), '2004')))
+check("adding one is", one_set.differs(LeagueRules(LeagueSettings(pool_source='WOTC', wotc_sets=['2003', '2004']), '2004')))
 
 # ----------------------------------------------------------
 SETTINGS = LeagueSettings(roster_mode='bring', pool_source='BOT', team_count=4, roster_size=14, min_bench=1, min_bullpen=1, num_starters=2)
