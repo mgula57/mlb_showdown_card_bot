@@ -107,9 +107,11 @@ There's no real "day off" concept — every eligible player is scored for every 
 each player's own **expected games between rest**, itself derived from the player's value (better
 players are expected to play more often between rest days) and position (catchers get an
 automatically shorter expected gap than every other position, i.e. rest more often, independent of
-how good the individual catcher is). Builder-team lineups skip all of this — a user's explicit
-lineup/rotation/bullpen assignments are honored verbatim, with no auto-resting, no auto-swapping,
-and no injuries at all (`SimTeam.roster` stays `None` for a builder team, which every rest/injury
+how good the individual catcher is). Builder teams don't use that rating. Their set
+lineup plays, with a day off for each regular once he's started more than his share of games and the bench can cover
+him (`playing_time.py`). `GameRules.bench_usage` scales the days off, and `GameRules.real_playing_time` sets the share
+by the games he really played instead of by points and position. Nobody sits in the postseason. They also have no
+injuries at all (`SimTeam.roster` stays `None` for a builder team, which every rest/injury
 code path treats as "not applicable").
 
 ### Roster construction is coverage-first, not best-players-available
@@ -394,6 +396,7 @@ appearances runs in milliseconds, so there's no job/poll cycle for it.
 | `team.py` | `SimTeam` — roster/lineup/defense/pitching-usage per game |
 | `roster.py` | 40-man selection, injuries, callups/transactions |
 | `player.py` | `SimPlayer`/`SimPitcher` — card + sim state wrapper |
+| `playing_time.py` | `PlayingTime` — days off and fill-ins for a builder team's set lineup |
 | `player_group.py` | `Rotation`, `Bullpen`, `PositionEligibility` |
 | `schedule.py` | Real MLB schedule fetch / tournament round robin |
 | `standings.py` | Division/league alignment, sorting, seeding |

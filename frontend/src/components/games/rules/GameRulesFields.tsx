@@ -14,7 +14,7 @@ import { ChoiceRow } from "../../shared/ChoiceRow";
 import CustomSelect from "../../shared/CustomSelect";
 import { FIELD_LABEL_CLASS } from "../../shared/fieldStyles";
 
-/** More options than this and a choice is a dropdown (the inning a backup comes in). */
+/** More options than this and a choice is a dropdown (the inning a backup comes in, how often the bench starts). */
 const MAX_CHIPS = 4;
 
 const HINT_CLASS = "text-[12px] text-(--text-secondary)";
@@ -70,7 +70,7 @@ function RuleField({ rule, value, onChange, showScope }: RuleFieldProps) {
         <div className="flex flex-col gap-2">
             <span className={FIELD_LABEL_CLASS}>{label}</span>
             <CustomSelect
-                className="w-32"
+                className="w-36"
                 size="md"
                 value={String(value)}
                 onChange={(picked) => onChange(rule.options.find((option) => String(option.value) === picked)?.value ?? rule.default)}

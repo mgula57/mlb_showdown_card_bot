@@ -420,7 +420,7 @@ class Season:
             away_team = self.standings.teams[game.away_team_name]
             home_team.update_roster_for_date(game_date=game.date, rng=self.rng)
             away_team.update_roster_for_date(game_date=game.date, rng=self.rng)
-            game.setup(home_team=home_team, away_team=away_team)
+            game.setup(home_team=home_team, away_team=away_team, rules=config.rules)
             game.simulate(rng=self.rng, collect_log=config.include_game_logs, log_callback=log_callback, collect_box_score=config.should_collect_box_scores, rules=config.rules, keep_innings=config.keep_game_innings)
 
             self.league_stats.merge(game.home_team.stats)

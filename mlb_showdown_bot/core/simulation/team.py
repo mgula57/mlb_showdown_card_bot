@@ -7,6 +7,7 @@ from ..card.team_builder.team import BULLPEN_ROLES, ROTATION_ROLES, Team as Buil
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
 from ..shared.team import Team as ShowdownTeam
 from .defense import DefenseAssignment, DefenseRules
+from .playing_time import PlayingTime
 from .rules import SEASON_RULES, GameRules, StarterHookRule
 from .game import Game
 from .inning import Inning
@@ -32,9 +33,8 @@ FIELD_POSITION_TO_SLOT = {
     "DH": PositionSlot.DH,
 }
 
-# BONUS ADDED TO REST RATING FOR PLAYERS IN A BUILDER TEAM'S PRESET LINEUP.
-# LARGE ENOUGH THAT PRESET STARTERS ALMOST ALWAYS PLAY, SMALL ENOUGH THAT AN
-# EXHAUSTED STARTER EVENTUALLY GIVES WAY TO THE BENCH.
+# BONUS ADDED TO REST RATING FOR A PLAYER IN THE SPOT HIS TEAM'S SET LINEUP HAS HIM IN TODAY
+# (`PlayingTime.lineup`). MORE THAN ANYONE'S RATING WITHOUT IT.
 _PRESET_LINEUP_BONUS = 300.0
 
 
@@ -133,6 +133,10 @@ class SimTeam:
         self.losses = 0
         # CONSECUTIVE GAMES STARTED PER PLAYER ID, MAINTAINED INCREMENTALLY FOR REST DECISIONS
         self.consecutive_starts: dict[str, int] = {}
+        # WHO'S DUE A DAY OFF ON A TEAM WITH A SET LINEUP, WHICH DOESN'T GO BY THE ABOVE. NOBODY SITS IN THE POSTSEASON
+        self.playing_time = PlayingTime()
+        self.is_postseason = False
+        self.todays_lineup: dict[str, PositionSlot] = {}
         self.playoff_seeding = None
         if len(self.all_players) == 0:
             raise ValueError(f'ERROR: No players for team {self.name}')
@@ -400,6 +404,8 @@ class SimTeam:
         excluded_players = list(current_lineup.keys())
 
         def rating(p: SimPlayer) -> float:
+            if self.todays_lineup:
+                return p.player_rest_rating(0) + (_PRESET_LINEUP_BONUS if self.todays_lineup.get(p.id) == position else 0.0)
             preset_bonus = _PRESET_LINEUP_BONUS if p.preset_position_slot == position else 0.0
             return p.player_rest_rating(player_games_since_last_rest.get(p.id, 0)) + preset_bonus
 
@@ -432,6 +438,7 @@ class SimTeam:
 
     def fill_starting_position_players(self, game: Game) -> None:
 
+        self.todays_lineup = self.playing_time.lineup(self.position_players, self.rules, can_rest=not self.is_postseason)
         current_lineup: dict[str, PositionSlot] = {} # KEY: PLAYER ID, VALUE: POSITION
         for _ in range(0,9):
 
@@ -904,6 +911,8 @@ class SimTeam:
     def update_consecutive_starts(self) -> None:
         """Roll the per-player consecutive-start counter used by the rest logic."""
         starter_ids = {player.id for player in self.starting_lineup}
+        if self.todays_lineup and not self.is_postseason:
+            self.playing_time.record(self.position_players, starter_ids, self.rules)
         for player in self.position_players:
             if player.id in starter_ids:
                 self.consecutive_starts[player.id] = self.consecutive_starts.get(player.id, 0) + 1

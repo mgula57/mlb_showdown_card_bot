@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from ..card.chart import Chart
 from ..card.showdown_player_card import ShowdownPlayerCard
+from ..data.season_schedule import team_games_scheduled
 from ..shared.hand import Hand
 from ..shared.icon import Icon
 from ..shared.player_position import PlayerSubType, PlayerType, Position, PositionSlot
@@ -180,6 +181,17 @@ class SimPlayer(BaseModel):
             max_games = 155
             return min_games + (max_games - min_games) * (self._points_percentile - 0.2) / 0.8
         return max(self.stats.get("G", min_games), min_games)
+
+    @property
+    def real_games_share(self) -> Optional[float]:
+        """The share of his team's games he really played, 0 to 1, over every season his card covers. None when the
+        card doesn't say."""
+        games = self.stats.get('G')
+        years = self.card.stats_period.year_list
+        if not games or not years:
+            return None
+        teams = {self.stats.get('team_ID'), *(self.stats.get('team_games_played_dict') or {})}
+        return min(float(games) / sum(team_games_scheduled(year, teams) for year in years), 1.0)
 
     def player_rest_rating(self, games_since_rest: int, add_pts_multiplier: bool = True) -> float:
         return (1.0 - (float(games_since_rest) / float(self.expected_games_between_rest))) * (self.games_weight if add_pts_multiplier else 1.0)

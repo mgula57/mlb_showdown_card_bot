@@ -172,17 +172,22 @@ class Game:
         self.home_starting_pitcher: Optional[SimGameStarter] = None
         self.away_starting_pitcher: Optional[SimGameStarter] = None
 
-    def setup(self, home_team, away_team, start_state: Optional[GameStartState] = None, postseason: bool = False) -> None:
+    def setup(self, home_team, away_team, start_state: Optional[GameStartState] = None, postseason: bool = False, rules: Optional[GameRules] = None) -> None:
         """Prepare both teams and the inning stack.
 
         Args:
           start_state: Mid-game state to resume from, for taking over a real game already in
             progress. Omitted (the season/tournament path) starts from the first pitch.
           postseason: Picks the starter by rest (`SimTeam.assign_postseason_starting_pitcher`)
-            instead of the regular season's plain round robin. Only `Postseason.simulate` sets this.
+            instead of the regular season's plain round robin, and gives no one the day off.
+          rules: The rules `simulate` will play under, for the ones that decide who's in the lineup.
         """
 
         self.plate_appearances = []
+        for team in (home_team, away_team):
+            team.is_postseason = postseason
+            if rules is not None:
+                team.rules = rules
         home_team.add_new_game(game=self, opposing_team=away_team)
         away_team.add_new_game(game=self, opposing_team=home_team)
         self.home_team = home_team

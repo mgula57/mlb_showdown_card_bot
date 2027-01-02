@@ -176,10 +176,24 @@ class GameRules(BaseModel):
         summary='Roll edge for lefty/righty matchups',
         game_kinds=(GameKind.SEASON,),
     ))
+    # A BUILT TEAM'S BENCH PLAYS BY STARTING ON A REGULAR'S DAY OFF (`playing_time.py`). THIS SCALES THE DAYS OFF, IN PERCENT.
+    bench_usage: int = Field(100, ge=0, le=400, json_schema_extra=_choosable(
+        RuleSection.SUBSTITUTIONS, 'Bench starts',
+        'How often regulars on teams you build get a day off, which is when bench players start. At standard, stars sit about 5 games in 162, cheaper regulars about 20 and cheap catchers about 45. It can\'t go past what the bench can cover, and nobody sits in the postseason.',
+        [(0, 'Never'), (25, '0.25x'), (50, '0.5x'), (75, '0.75x'), (100, 'Standard'), (150, '1.5x'), (200, '2x'), (300, '3x'), (400, '4x')],
+        summary='How often regulars sit',
+        game_kinds=(GameKind.SEASON,),
+    ))
+    real_playing_time: bool = Field(False, json_schema_extra=_choosable(
+        RuleSection.SUBSTITUTIONS, 'Real-life games played',
+        'Regulars on teams you build start about as often as they really played: someone who played 120 of 162 games sits about a quarter of the time, as long as the bench can cover. Bench starts scales their days off from there. Off, days off go by points and position.',
+        summary='Regulars play as often as they really did',
+        game_kinds=(GameKind.SEASON,),
+    ))
     # THE FIRST INNING A BACKUP (A BENCH PLAYER BOUGHT AT THE BENCH DISCOUNT) CAN TAKE THE FIELD OR
     # PINCH HIT IN. THE HOME CLUB CAN PINCH HIT WITH ONE IN THE BOTTOM OF THE INNING BEFORE.
     backup_inning: int = Field(7, ge=min(_INNINGS), le=max(_INNINGS), json_schema_extra=_choosable(
-        RuleSection.SUBSTITUTIONS, 'Backups come in',
+        RuleSection.SUBSTITUTIONS, 'Backups can come in',
         'The first inning a backup (a bench player bought at the bench discount) can pinch hit or take the field. The home club can pinch hit with one in the bottom of the inning before.',
         [(inning, convert_number_to_ordinal(inning)) for inning in _INNINGS],
         summary='First inning bench players can enter',

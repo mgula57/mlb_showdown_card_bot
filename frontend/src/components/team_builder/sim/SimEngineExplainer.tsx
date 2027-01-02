@@ -17,7 +17,7 @@ const TIPS = [
     'Rosters aren\'t built by just grabbing whoever\'s most valuable — every card is bucketed into a preferred tier (real playing time above a minimum) and a fallback tier, and the preferred tier always gets exhausted first.',
     'The active roster fills one position at a time, taking the most valuable eligible player left for that specific spot — eligibility comes from wherever a player actually earned real playing time that season, not anything the roster step re-measures.',
     'A backup catcher is a non-negotiable roster requirement — no team\'s roster ever quietly skips carrying one, no matter how the value math shakes out elsewhere.',
-    'A season takeover drops your team directly into a real club\'s schedule, division, and opponents for the year — and skips the 40-man/injury system entirely, so your lineup, rotation, and bullpen play exactly as built, with no auto-resting or auto-swapping.',
+    'A season takeover drops your team directly into a real club\'s schedule, division, and opponents for the year — and skips the 40-man/injury system entirely, so your lineup, rotation, and bullpen play as built, with a regular sitting now and then when your bench can cover him.',
     'Turn on injuries and every player gets a personalized profile — tuned so a guy who played almost every game is modeled as durable, and one who missed half the season is modeled as fragile, discounted until there\'s enough playing time to trust the comparison.',
     'However fragile a player\'s injury profile is, the odds of landing on the IL in any single game are capped at 25% — and most injuries that do happen are short, 3-10 day stints, with season-wrecking ones the rare exception on purpose.',
 

@@ -21,6 +21,10 @@ export type GameRules = {
     platoon_roll_adjustment: number;
     /** The first inning a backup can take the field or pinch hit in. */
     backup_inning: number;
+    /** How often a built team's regulars sit for the bench, as a percent of the usual. */
+    bench_usage: number;
+    /** A built team's regulars start as often as they really played. */
+    real_playing_time: boolean;
 };
 
 export type RuleValue = GameRules[keyof GameRules];

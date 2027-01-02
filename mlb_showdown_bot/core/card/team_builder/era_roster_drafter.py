@@ -2,6 +2,7 @@ from typing import Optional
 
 from .roster_to_team_converter import RosterToTeamConverter
 from .team import TeamSource
+from ...data.season_schedule import team_games_scheduled
 from ...database.postgres_db import ExploreDataRecord, PostgresDB
 from ...shared.player_position import Position
 
@@ -78,13 +79,6 @@ class EraRosterDrafter(RosterToTeamConverter):
     _QUALIFIED_IP_SP_RATIO = 120.0 / 162.0
     _QUALIFIED_IP_RP_RATIO = 45.0 / 162.0
 
-    # Approximate team games scheduled per year, used to prorate the ratios above for
-    # historical/strike-shortened seasons. Not team-specific -- a handful of early-1900s rainout
-    # makeups aside, every team in a season plays the same schedule length -- so a year-keyed
-    # approximation is accurate enough for a "qualified" cutoff. Anything not listed here falls
-    # back to the 140-/154-/162-game eras in _team_games_scheduled.
-    _SHORT_SEASON_GAMES = {1918: 126, 1919: 140, 1972: 155, 1981: 107, 1994: 115, 1995: 144, 2020: 60}
-
     def __init__(
         self,
         cards: list[ExploreDataRecord],
@@ -121,18 +115,8 @@ class EraRosterDrafter(RosterToTeamConverter):
         )
 
     @classmethod
-    def _team_games_scheduled(cls, year: int) -> int:
-        if year in cls._SHORT_SEASON_GAMES:
-            return cls._SHORT_SEASON_GAMES[year]
-        if year <= 1903:
-            return 140
-        if year <= 1961:
-            return 154
-        return 162
-
-    @classmethod
     def _is_qualified(cls, card: ExploreDataRecord) -> bool:
-        games = cls._team_games_scheduled(card.year)
+        games = team_games_scheduled(card.year)
         positions = card.positions_list or []
         if Position.SP in positions:
             return (card.real_ip or 0) >= cls._QUALIFIED_IP_SP_RATIO * games

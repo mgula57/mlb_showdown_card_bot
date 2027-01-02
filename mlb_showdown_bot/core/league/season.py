@@ -6,7 +6,7 @@ this runner rebuilds every team from its saved roster before each chunk and rest
 engine carries from one game to the next from `league_season.state`:
 
   - each team's record, runs for/against, rotation position, recent bullpen workload,
-    consecutive starts, and (postseason) starters' rest
+    consecutive starts, starts each player is owed (`PlayingTime`), and (postseason) starters' rest
   - every player's running regular-season and postseason stat totals
   - the postseason bracket, once there is one
 
@@ -33,6 +33,7 @@ from ..card.team_builder.team import ROTATION_ROLES, Team as BuilderTeam
 from ..shared.player_position import PlayerType
 from ..simulation.game import Game
 from ..simulation.models import GameResult, ManagerPreference, PostseasonRound, SeasonSimulationConfig, SeasonSimulationResult
+from ..simulation.playing_time import PlayingTime
 from ..simulation.standings import Standings
 from ..simulation.stats import PitchingLog, PlayerStatsGroup, StatCategory, Stats, load_woba_weights
 from ..simulation.summary import SeasonSummaryBuilder
@@ -283,7 +284,7 @@ class LeagueSeasonRunner:
                 index=index, date=self._date(state, day), home_team_name=home_key, away_team_name=away_key,
                 home_team_game_number=home.games + 1, away_team_game_number=away.games + 1,
             )
-            game.setup(home_team=home, away_team=away, postseason=postseason)
+            game.setup(home_team=home, away_team=away, postseason=postseason, rules=self.settings.game_rules)
             game.simulate(rng=Random((self.season.get('seed') or 0) + index), rules=self.settings.game_rules, collect_box_score=True, keep_innings=False, collect_fielding=not postseason)
             for team, scored, allowed, fielding in ((home, game.home_team_final_score, game.away_team_final_score, game.home_fielding),
                                                     (away, game.away_team_final_score, game.home_team_final_score, game.away_fielding)):
@@ -442,6 +443,7 @@ class LeagueSeasonRunner:
         if team.rotation.players:
             team.rotation.pitcher_index = saved.get('rotation_index', 0) % len(team.rotation.players)
         team.consecutive_starts = dict(saved.get('consecutive_starts') or {})
+        team.playing_time = PlayingTime(saved.get('playing_time'))
         log = saved.get('pitching_log') or {}
         team.bullpen.pitching_log = PitchingLog(
             daily_appearances={date.fromisoformat(day): ip for day, ip in (log.get('daily_appearances') or {}).items()},
@@ -463,6 +465,7 @@ class LeagueSeasonRunner:
             'losses': saved.get('losses', 0) if freeze_record else team.losses,
             'rotation_index': team.rotation.pitcher_index,
             'consecutive_starts': team.consecutive_starts,
+            'playing_time': team.playing_time.owed,
             'pitching_log': {
                 'daily_appearances': {day.isoformat(): ip for day, ip in log.daily_appearances.items() if keep_from is None or day >= keep_from},
                 'season_appearances': log.season_appearances,

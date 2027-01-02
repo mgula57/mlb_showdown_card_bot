@@ -33,7 +33,7 @@ export function TeamUsageTables({ usage, team, onOpenPlayer }: Props) {
                 {usage.is_entry_score_estimated && ' For relievers who came in mid-inning this season, the score is from the start of that inning.'}
             </UsageTable>
             <UsageTable title="Bench" rows={usage.bench} columns={bench} onOpenPlayer={onOpenPlayer}>
-                The sim never pinch hits, so every bench game is a start on a regular's day off. Cheaper regulars and catchers get more of them.
+                The sim never pinch hits, so every bench game is a start on a regular's day off. Cheaper regulars and catchers get more of them, unless the league goes by real-life games played.
             </UsageTable>
         </section>
     );
