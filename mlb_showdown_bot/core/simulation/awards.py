@@ -47,7 +47,7 @@ class AwardsBuilder:
     elsewhere in the pipeline:
       - MVP: wRC+ weighted by playing time, with small bumps for defensive value and net base
         stealing. Hitters only - wRC+ has no pitcher equivalent.
-      - Cy Young: runs saved below the league-average ERA, scaled by innings pitched (see
+      - Cy Young: runs saved versus the league-average ERA and WHIP, scaled by innings pitched (see
         `_cy_young_score`). A pure ERA race would hand the award to any reliever who ran a tiny
         sample of scoreless innings - weighting by IP means a reliever has to be truly
         exceptional (elite ERA AND a heavy workload for the role) to beat a workhorse starter,
@@ -75,6 +75,7 @@ class AwardsBuilder:
     _DEFENSE_BOOST_PER_POINT = 0.01     # EACH +1 CARD DEFENSE RATING NUDGES MVP SCORE UP 1%
     _NET_SB_BOOST_PER_STEAL = 0.001     # EACH NET STOLEN BASE (SB - CS) NUDGES MVP SCORE UP 0.1%
     _CY_YOUNG_RELIEVER_WEIGHT = 0.6     # RELIEVER RUNS SAVED COUNT 60% - KEEPS RP CY YOUNGS RARE (SEE `_cy_young_score`)
+    _CY_YOUNG_WHIP_WEIGHT = 0.3         # SHARE OF THE CY YOUNG SCORE THAT COMES FROM WHIP - THE REST IS ERA
     _DH_PA_MAJORITY_THRESHOLD = 0.5    # SHARE OF SEASON PAs AT DH NEEDED TO QUALIFY WITHOUT A DH-CARDED POSITION
 
     def __init__(self, result: SeasonSimulationResult) -> None:
@@ -182,12 +183,16 @@ class AwardsBuilder:
         return wrc_plus * playing_time_pct * (1 + defense_bonus + baserunning_bonus)
 
     def _cy_young_score(self, stats: Stats) -> float:
-        """Runs saved below the league-average ERA, scaled by innings pitched.
+        """Runs saved versus a league-average pitcher, scaled by innings pitched.
 
         Plain ERA rewards a reliever's small sample as much as a starter's full workload -
         (league ERA - ERA) * (IP / 9) is the earned runs they saved versus a league-average
         pitcher who threw exactly as many innings, so a short, dominant relief season only
         outscores a good, deep starting season if it's truly special.
+
+        WHIP counts for `_CY_YOUNG_WHIP_WEIGHT` of that, as the ERA a pitcher's baserunners would
+        usually lead to: 20% fewer than the league's is worth an ERA 20% under it. That puts both
+        in runs, and favors the pitcher who kept the bases empty over one who got out of jams.
 
         A reliever's runs saved are further discounted by `_CY_YOUNG_RELIEVER_WEIGHT`. Sim bullpens
         routinely hand elite relievers 100-140 IP, and undiscounted they won about half of the 2027
@@ -198,8 +203,11 @@ class AwardsBuilder:
         league_era = league_stats.era if league_stats else 0.0
         if league_era <= 0:
             return -stats.era
+        league_whip = league_stats.whip
+        whip_era = league_era * stats.whip / league_whip if league_whip > 0 else stats.era
+        blended_era = (1 - self._CY_YOUNG_WHIP_WEIGHT) * stats.era + self._CY_YOUNG_WHIP_WEIGHT * whip_era
         ip = stats.stat(StatCategory.IP)
-        runs_saved = (league_era - stats.era) * (ip / 9)
+        runs_saved = (league_era - blended_era) * (ip / 9)
         if stats.player_sub_type == PlayerSubType.RELIEF_PITCHER and runs_saved > 0:
             runs_saved *= self._CY_YOUNG_RELIEVER_WEIGHT
         return runs_saved
@@ -241,7 +249,7 @@ class AwardsBuilder:
             ip = best.stat(StatCategory.IP)
             winners.append(AwardWinner(
                 category='CY_YOUNG', league=league, value=round(self._cy_young_score(best), 1),
-                value_label=f"{best.era:.2f} ERA, {ip:.0f} IP",
+                value_label=f"{best.era:.2f} ERA, {best.whip:.2f} WHIP, {ip:.0f} IP",
                 player=self._line(best, PlayerType.PITCHER),
             ))
         return winners
@@ -266,7 +274,7 @@ class AwardsBuilder:
                 best_pitcher = max(rookie_pitchers, key=self._cy_young_score)
                 score = self._cy_young_score(best_pitcher)
                 percentile = self._percentile_rank(score, [self._cy_young_score(s) for s in all_pitchers])
-                candidates.append((percentile, best_pitcher, score, f"{best_pitcher.era:.2f} ERA, {best_pitcher.stat(StatCategory.IP):.0f} IP"))
+                candidates.append((percentile, best_pitcher, score, f"{best_pitcher.era:.2f} ERA, {best_pitcher.whip:.2f} WHIP, {best_pitcher.stat(StatCategory.IP):.0f} IP"))
 
             _, best, score, label = max(candidates, key=lambda c: c[0])
             winners.append(AwardWinner(

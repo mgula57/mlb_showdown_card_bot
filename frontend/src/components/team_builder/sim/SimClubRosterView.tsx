@@ -6,7 +6,7 @@ import { useCardMap } from '../../../hooks/useCardMap';
 import { useAuth } from '../../auth/AuthContext';
 import { realCardId } from '../../../domain/adapters/simBoxscore';
 import { FieldView } from '../FieldView';
-import { formatStat, simVsReal, SIM_STATS_TOOLTIP } from './simStatColumns';
+import { seasonBadge, SIM_STATS_TOOLTIP } from './simStatColumns';
 import { withSimTeamColors } from './simCardColors';
 
 type Props = {
@@ -16,13 +16,6 @@ type Props = {
     /** The club's branding - its players' cards are recolored to it. */
     identity?: SimTeamIdentity | null;
 };
-
-/** The headline stat for a player's season, in the card's bottom-left corner: OPS for a hitter,
- *  ERA for a pitcher, with a green/red caret against the card's real-life season when it's known. */
-function seasonBadge(line: SimStatLine, card: CardDatabaseRecord | null | undefined): CardItemStatBadge {
-    const { key, simValue, diff, title } = simVsReal(line, card);
-    return { label: key.toUpperCase(), value: formatStat(key, simValue), placement: 'corner', trend: diff, title };
-}
 
 /**
  * A club's season depth chart - a takeover club's drafted roster as it ran, or a real club's

@@ -212,7 +212,8 @@ simulated vote — there's no ballot model. A few notable choices baked into tho
 - **MVP** leans on overall offensive value (wRC+) scaled by playing time, with a small bonus for
   defensive value and net stolen bases — not just raw counting stats.
 - **Cy Young** is built around *runs saved relative to a league-average pitcher, scaled by innings
-  pitched* rather than plain ERA. That's specifically so a reliever who was brilliant in a tiny
+  pitched* rather than plain ERA. ERA is most of it, and WHIP counts too, so keeping runners off
+  base is worth something on its own. That's specifically so a reliever who was brilliant in a tiny
   sample can't out-rank a true workhorse starter's full season.
 - **Silver Slugger** at the outfield corners is awarded based on which position — left or right —
   a player actually logged more playing time at *that specific season*, not just whatever position

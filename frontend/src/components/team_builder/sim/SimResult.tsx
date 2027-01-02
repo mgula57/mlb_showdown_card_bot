@@ -236,8 +236,8 @@ export function SimResult({ summary, challengeResult, renderSummary, onRunAgain,
 
                 {/* Awards */}
                 {hasAwards && summary.awards && (
-                    <Tabs.Content value="awards" className="focus:outline-none px-2 pt-3">
-                        <SimAwardsList awards={summary.awards} identities={summary.identities} />
+                    <Tabs.Content value="awards" className="focus:outline-none px-4 pt-3">
+                        <SimAwardsList awards={summary.awards} identities={summary.identities} managers={managers} highlightAbbr={teamKey} />
                     </Tabs.Content>
                 )}
 

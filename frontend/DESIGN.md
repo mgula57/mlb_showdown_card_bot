@@ -193,6 +193,10 @@ A season's Schedule tab (`SimScheduleTab`, `team_builder/sim/`) shows one month 
 
 A season's Postseason tab (`SimBracket`, `team_builder/sim/`) goes champion, bracket, then one series' games. Hairlines join each series to the one it feeds, and the page's team gets a tinted row and a navy trail as far as it got. Two leagues meet in the middle; a bracket without leagues reads left to right. Where the container is too narrow for that it's a list of rounds, the last on top, never a sideways scroll. One series is always picked, at first the one being played or the final, and `SeriesDetail` shows its games as tiles with each side's starter and score. Teams keep the same order in every tile, whoever's at home.
 
+### Season awards
+
+A season's Awards tab (`SimAwardsList`, `team_builder/sim/`) has a `SectionCard` each for MVP, Cy Young and Rookie of the Year side by side, then the postseason MVPs, then the Silver Sluggers on a `FieldView` per league. Each winner is a full `CardItem` with the simulated stats, under its league or round, its team and what won it. The page's own team gets the bracket's navy tint. How an award is decided goes in the section's `info`. Silver Sluggers carry their OPS in the card's corner (`seasonBadge`), which takes the command's place on a phone's narrow cards.
+
 ### On-screen keyboard
 
 A phone's keyboard covers the page without resizing it, so `dvh` and `bottom-0` reach behind it. `--keyboard-top` and `--keyboard-bottom` (kept by `functions/keyboardInsets.ts`, 0px without a keyboard) are what it takes from each end of the screen. `Modal`, `SlideOver`, `BottomSheet`, `SideDrawer` and `FullScreenPage` already inset themselves, so build on those. Only a new fixed overlay, or a `dvh` height with a field pinned at its bottom, needs them directly. Ordinary pages don't: the browser scrolls the field into view. Fields keep their small type on phones, since `index.html` turns off iOS's zoom on focus.

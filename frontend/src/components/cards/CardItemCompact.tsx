@@ -241,6 +241,8 @@ export const CardItemCompact = ({
     const isRedacted = card?.isEmpty || false;
     const commandStatBadge = statBadge && statBadge.placement !== 'corner' ? statBadge : undefined;
     const cornerStatBadge = statBadge?.placement === 'corner' ? statBadge : undefined;
+    // A card too narrow for its bottom row (a field on a phone) has room for the corner badge or the command, not both
+    const commandVisibility = cornerStatBadge ? 'invisible @[95px]:visible' : '';
 
     const shownCost = ptsCost ?? (ptsMultiplier && shownPoints != null ? shownPoints * ptsMultiplier : undefined);
 
@@ -294,7 +296,7 @@ export const CardItemCompact = ({
                 </div>
             ) : !hideCommand && pitchingSide ? (
                 // Both sides: On-Base over Control
-                <div className="shrink-0 flex flex-col gap-0.5">
+                <div className={`shrink-0 flex flex-col gap-0.5 ${commandVisibility}`}>
                     <CardCommand isPitcher={false} primaryColor={primaryColor} secondaryColor={secondaryColor} command={card?.command} team={card?.team || 'N/A'} className="w-5 h-5" />
                     <CardCommand isPitcher primaryColor={primaryColor} secondaryColor={secondaryColor} command={pitchingSide.command} team={card?.team || 'N/A'} className="w-5 h-5" />
                 </div>
@@ -305,7 +307,7 @@ export const CardItemCompact = ({
                     secondaryColor={secondaryColor}
                     command={card?.command}
                     team={card?.team || 'N/A'}
-                    className={`w-5 h-5 @[75px]:w-6 @[75px]:h-6 shrink-0 ${hideDetails ? '' : '@[70px]:mt-0.5'}`}
+                    className={`w-5 h-5 @[75px]:w-6 @[75px]:h-6 shrink-0 ${hideDetails ? '' : '@[70px]:mt-0.5'} ${commandVisibility}`}
                 />
             )}
 

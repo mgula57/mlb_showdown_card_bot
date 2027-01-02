@@ -494,8 +494,8 @@ export function FieldView<Slot extends RosterSlotRef = TeamRosterSlot>({
                 <>
                     {field}
                     {sectionList}
-                    {/* Add padding at the end */}
-                    <div className="h-48" />
+                    {/* Room to scroll past a roster's last rows. A showcase of just the field has none */}
+                    {rosterData && <div className="h-48" />}
                 </>
             )}
 

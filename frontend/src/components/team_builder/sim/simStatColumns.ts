@@ -1,5 +1,6 @@
 import type { SimStatLine } from '../../../api/sim';
 import type { CardDatabaseRecord } from '../../../api/card_db/cardDatabase';
+import type { CardItemStatBadge } from '../../cards/CardItemCompact';
 
 // Column sets mirror HITTER_CATEGORIES / PITCHER_CATEGORIES in reporting.py so the web tables
 // and the CLI tables never drift. Keys are StatCategory values.
@@ -276,4 +277,11 @@ export function simVsReal(line: SimStatLine, card: CardDatabaseRecord | null | u
         diff: computeDiff(simValue - realValue, { lowerIsBetter: key === 'era', flatThreshold: SIM_VS_REAL_FLAT_THRESHOLD[key] }),
         title: `Sim ${label} ${formatStat(key, simValue)} vs. real ${formatStat(key, realValue)}`,
     };
+}
+
+/** The headline stat for a player's season, in the card's bottom-left corner: OPS for a hitter,
+ *  ERA for a pitcher, with a green/red caret against the card's real-life season when it's known. */
+export function seasonBadge(line: SimStatLine, card: CardDatabaseRecord | null | undefined): CardItemStatBadge {
+    const { key, simValue, diff, title } = simVsReal(line, card);
+    return { label: key.toUpperCase(), value: formatStat(key, simValue), placement: 'corner', trend: diff, title };
 }

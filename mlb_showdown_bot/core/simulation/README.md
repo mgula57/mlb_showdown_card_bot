@@ -160,7 +160,7 @@ it inherits everything about that club's season without any special-casing elsew
 
 End-of-season awards are deterministic formulas, not simulated ballots — there's no all-star voting
 model. MVP is wRC+ scaled by playing time with small bonuses for defensive rating and net stolen
-bases; Cy Young is *runs saved below league-average ERA, scaled by innings pitched* rather than raw
+bases; Cy Young is *runs saved versus the league-average ERA (70%) and WHIP (30%), scaled by innings pitched* rather than raw
 ERA, specifically so a reliever's small dominant sample can't out-rank a full, excellent starter's
 season; Rookie of the Year reuses those two scores but ranks rookie candidates by percentile within
 their own player-type pool so a hitter and a pitcher can be compared on the same footing; Silver
@@ -338,7 +338,7 @@ any special-casing elsewhere.
 `AwardsBuilder` computes MVP / Cy Young / Rookie of the Year / Silver Slugger per league from the
 finished season's full player pool. None of these are real award criteria (no ballots) — each
 picks a single deciding stat already available in the pipeline (wRC+ × playing time × a small
-defense bump for MVP, lowest ERA for Cy Young, most points among flagged rookies for RoY, highest
+defense bump for MVP, runs saved by ERA and WHIP over his innings for Cy Young, most points among flagged rookies for RoY, highest
 OPS per position for Silver Slugger). See the class docstring for the exact caveats (RoY is only
 reliable for 2026+ MLB-API-sourced seasons; outfield gets one combined `LF/RF` award since the
 engine never assigns a bare LF or RF).
